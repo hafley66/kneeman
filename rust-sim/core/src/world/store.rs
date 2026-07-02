@@ -2,7 +2,9 @@
 //! pure; save/load lives here. Two impls: `MemStore` (tests / the RAM cache) and `SqliteStore` (real,
 //! rusqlite bundled — the min-db, per-peer, SQLite-everywhere decision).
 
-use crate::world::{canon, event_id, world_id, AssetId, EventId, Node, Schema, Seed, Seq, WorldEvent, WorldId};
+use crate::world::{
+    canon, event_id, world_id, AssetId, EventId, Node, Schema, Seed, Seq, WorldEvent, WorldId,
+};
 use serde::{Deserialize, Serialize};
 
 /// Current write schema. Read dispatches on the stored per-event schema (upcast); writes stamp this.
@@ -94,7 +96,12 @@ impl WorldStore for MemStore {
         let parent = log.last().map(|n| n.id);
         let eid = next_id(parent, &canon(ev));
         if log.iter().all(|n| n.id != eid) {
-            log.push(Node { id: eid, parent, seq: Seq(log.len() as u64), ev: ev.clone() });
+            log.push(Node {
+                id: eid,
+                parent,
+                seq: Seq(log.len() as u64),
+                ev: ev.clone(),
+            });
         }
         eid
     }
@@ -115,7 +122,9 @@ impl WorldStore for MemStore {
         }
     }
     fn has(&self, id: WorldId, ev: EventId) -> bool {
-        self.logs.get(&id).is_some_and(|l| l.iter().any(|n| n.id == ev))
+        self.logs
+            .get(&id)
+            .is_some_and(|l| l.iter().any(|n| n.id == ev))
     }
     fn put_snapshot(&mut self, id: WorldId, upto: EventId, blob: &[u8]) {
         self.snaps.insert(id, (upto, blob.to_vec()));
@@ -152,7 +161,10 @@ impl WorldStore for MemStore {
         }
     }
     fn cache_bytes(&self, id: WorldId) -> u64 {
-        let log: usize = self.logs.get(&id).map_or(0, |l| l.iter().map(|n| canon(&n.ev).len()).sum());
+        let log: usize = self
+            .logs
+            .get(&id)
+            .map_or(0, |l| l.iter().map(|n| canon(&n.ev).len()).sum());
         let snap: usize = self.snaps.get(&id).map_or(0, |(_, b)| b.len());
         let assets: usize = self.assets.values().map(|b| b.len()).sum(); // assets are shared, not per-world
         (log + snap + assets) as u64
@@ -221,7 +233,9 @@ impl WorldStore for SqliteStore {
     }
     fn seed(&self, id: WorldId) -> Option<Seed> {
         self.conn
-            .query_row("SELECT seed FROM world WHERE id=?1", [&id.0[..]], |r| r.get::<_, Vec<u8>>(0))
+            .query_row("SELECT seed FROM world WHERE id=?1", [&id.0[..]], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
             .ok()
             .map(|b| bincode::deserialize(&b).expect("seed decode"))
     }
@@ -231,7 +245,11 @@ impl WorldStore for SqliteStore {
         let eid = next_id(parent, &payload);
         let seq: i64 = self
             .conn
-            .query_row("SELECT COUNT(*) FROM world_event WHERE world_id=?1", [&id.0[..]], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM world_event WHERE world_id=?1",
+                [&id.0[..]],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         let parent_blob: Option<&[u8]> = parent.as_ref().map(|p| &p.0[..]);
         self.conn
@@ -252,14 +270,20 @@ impl WorldStore for SqliteStore {
     }
     fn head(&self, id: WorldId) -> Option<EventId> {
         self.conn
-            .query_row("SELECT head FROM world_head WHERE world_id=?1", [&id.0[..]], |r| r.get::<_, Vec<u8>>(0))
+            .query_row(
+                "SELECT head FROM world_head WHERE world_id=?1",
+                [&id.0[..]],
+                |r| r.get::<_, Vec<u8>>(0),
+            )
             .ok()
             .map(|b| EventId(to32(b)))
     }
     fn since(&self, id: WorldId, from: Option<EventId>) -> Vec<Node> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, parent, seq, payload FROM world_event WHERE world_id=?1 ORDER BY seq")
+            .prepare(
+                "SELECT id, parent, seq, payload FROM world_event WHERE world_id=?1 ORDER BY seq",
+            )
             .expect("prepare since");
         let all: Vec<Node> = stmt
             .query_map([&id.0[..]], |r| {
@@ -305,9 +329,16 @@ impl WorldStore for SqliteStore {
     }
     fn get_snapshot(&self, id: WorldId) -> Option<(EventId, Vec<u8>)> {
         self.conn
-            .query_row("SELECT upto, blob FROM world_snapshot WHERE world_id=?1", [&id.0[..]], |r| {
-                Ok((EventId(to32(r.get::<_, Vec<u8>>(0)?)), r.get::<_, Vec<u8>>(1)?))
-            })
+            .query_row(
+                "SELECT upto, blob FROM world_snapshot WHERE world_id=?1",
+                [&id.0[..]],
+                |r| {
+                    Ok((
+                        EventId(to32(r.get::<_, Vec<u8>>(0)?)),
+                        r.get::<_, Vec<u8>>(1)?,
+                    ))
+                },
+            )
             .ok()
     }
     fn compact(&mut self, id: WorldId, upto: EventId) {
@@ -332,13 +363,18 @@ impl WorldStore for SqliteStore {
     fn put_asset(&mut self, bytes: &[u8]) -> AssetId {
         let id = AssetId(*blake3::hash(bytes).as_bytes());
         self.conn
-            .execute("INSERT OR IGNORE INTO asset(id, bytes) VALUES(?1, ?2)", rusqlite::params![&id.0[..], bytes])
+            .execute(
+                "INSERT OR IGNORE INTO asset(id, bytes) VALUES(?1, ?2)",
+                rusqlite::params![&id.0[..], bytes],
+            )
             .expect("put_asset");
         id
     }
     fn get_asset(&self, id: AssetId) -> Option<Vec<u8>> {
         self.conn
-            .query_row("SELECT bytes FROM asset WHERE id=?1", [&id.0[..]], |r| r.get::<_, Vec<u8>>(0))
+            .query_row("SELECT bytes FROM asset WHERE id=?1", [&id.0[..]], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
             .ok()
     }
     fn put_slot(&mut self, id: WorldId, slot: &Slot) {
@@ -353,7 +389,9 @@ impl WorldStore for SqliteStore {
     fn slots(&self, id: WorldId) -> Vec<Slot> {
         let mut stmt = self
             .conn
-            .prepare("SELECT label, at_ms, head, seq FROM world_slot WHERE world_id=?1 ORDER BY at_ms")
+            .prepare(
+                "SELECT label, at_ms, head, seq FROM world_slot WHERE world_id=?1 ORDER BY at_ms",
+            )
             .expect("prepare slots");
         stmt.query_map([&id.0[..]], |r| {
             Ok(Slot {
@@ -369,21 +407,36 @@ impl WorldStore for SqliteStore {
     }
     fn del_slot(&mut self, id: WorldId, label: &str) {
         self.conn
-            .execute("DELETE FROM world_slot WHERE world_id=?1 AND label=?2", rusqlite::params![&id.0[..], label])
+            .execute(
+                "DELETE FROM world_slot WHERE world_id=?1 AND label=?2",
+                rusqlite::params![&id.0[..], label],
+            )
             .expect("del_slot");
     }
     fn cache_bytes(&self, id: WorldId) -> u64 {
         let log: i64 = self
             .conn
-            .query_row("SELECT COALESCE(SUM(LENGTH(payload)),0) FROM world_event WHERE world_id=?1", [&id.0[..]], |r| r.get(0))
+            .query_row(
+                "SELECT COALESCE(SUM(LENGTH(payload)),0) FROM world_event WHERE world_id=?1",
+                [&id.0[..]],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         let snap: i64 = self
             .conn
-            .query_row("SELECT COALESCE(LENGTH(blob),0) FROM world_snapshot WHERE world_id=?1", [&id.0[..]], |r| r.get(0))
+            .query_row(
+                "SELECT COALESCE(LENGTH(blob),0) FROM world_snapshot WHERE world_id=?1",
+                [&id.0[..]],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         let assets: i64 = self
             .conn
-            .query_row("SELECT COALESCE(SUM(LENGTH(bytes)),0) FROM asset", [], |r| r.get(0))
+            .query_row(
+                "SELECT COALESCE(SUM(LENGTH(bytes)),0) FROM asset",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         (log + snap + assets).max(0) as u64
     }
@@ -407,8 +460,14 @@ mod tests {
 
     fn sample_events() -> Vec<WorldEvent> {
         vec![
-            WorldEvent::SetRule { key: RuleKey(1), val: RuleVal(0.5) },
-            WorldEvent::SetRule { key: RuleKey(2), val: RuleVal(9.0) },
+            WorldEvent::SetRule {
+                key: RuleKey(1),
+                val: RuleVal(0.5),
+            },
+            WorldEvent::SetRule {
+                key: RuleKey(2),
+                val: RuleVal(9.0),
+            },
         ]
     }
 
@@ -457,7 +516,12 @@ mod tests {
         use crate::world::WorldEvent;
         let mut s = SqliteStore::in_memory().unwrap();
         let id = s.publish(&seed());
-        let evs: Vec<WorldEvent> = (0..5).map(|k| WorldEvent::SetRule { key: RuleKey(k), val: RuleVal(k as f32) }).collect();
+        let evs: Vec<WorldEvent> = (0..5)
+            .map(|k| WorldEvent::SetRule {
+                key: RuleKey(k),
+                val: RuleVal(k as f32),
+            })
+            .collect();
         for ev in &evs {
             s.append(id, ev);
         }

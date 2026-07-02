@@ -27,7 +27,10 @@ pub struct Bridge {
 
 impl Default for Bridge {
     fn default() -> Self {
-        Bridge { last_drained: -1, base: SimGeo::new() }
+        Bridge {
+            last_drained: -1,
+            base: SimGeo::new(),
+        }
     }
 }
 
@@ -71,7 +74,18 @@ mod tests {
     use super::*;
 
     fn geo(handles: &[(Handle, f32)]) -> SimGeo {
-        handles.iter().map(|(h, x)| (*h, PlatParams { at: Vector2::new(*x, 0.0), len: 32.0 })).collect()
+        handles
+            .iter()
+            .map(|(h, x)| {
+                (
+                    *h,
+                    PlatParams {
+                        at: Vector2::new(*x, 0.0),
+                        len: 32.0,
+                    },
+                )
+            })
+            .collect()
     }
 
     #[test]
@@ -96,10 +110,14 @@ mod tests {
     #[test]
     fn confirmed_additions_emit_once_and_are_idempotent() {
         let mut b = Bridge::new();
-        let frames = vec![(1, geo(&[])), (2, geo(&[(1, 10.0)])), (3, geo(&[(1, 10.0), (2, 20.0)]))];
+        let frames = vec![
+            (1, geo(&[])),
+            (2, geo(&[(1, 10.0)])),
+            (3, geo(&[(1, 10.0), (2, 20.0)])),
+        ];
         let out = b.advance(&frames, 3);
         assert_eq!(out.len(), 2); // A at f2, B at f3
-        // re-draining the same confirmed frame yields nothing (already windowed out).
+                                  // re-draining the same confirmed frame yields nothing (already windowed out).
         assert!(b.advance(&frames, 3).is_empty());
     }
 }

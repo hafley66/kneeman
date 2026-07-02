@@ -15,8 +15,8 @@ pub mod throw;
 pub use special::*;
 pub use throw::*;
 
-use crate::{CharState, Fighter, Tune, Vector2, DUMMY_R, ECB_HALF_H};
 use self::special::special_slot;
+use crate::{CharState, Fighter, Tune, Vector2, DUMMY_R, ECB_HALF_H};
 use serde::{Deserialize, Serialize};
 
 /// Hitboxes per move (Brawl-ish cap). Fixed so `AttackData` stays `Copy` + snapshot-cheap.
@@ -27,24 +27,34 @@ pub const MAX_HB: usize = 4;
 /// sweetspot/sourspot, sex-kicks, and rapid multi-hit are all "more boxes", never new states.
 #[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hitbox {
-    pub id: u8,             // priority; lowest LIVE overlapping id wins per victim (sweetspot first)
-    pub start: i64,         // first active frame, relative to state start
-    pub len: i64,           // active duration; live for [start, start + len). 0 = inert box
-    pub off: Vector2,       // center offset from fighter pos (x is forward, flipped by facing)
-    pub r: f32,             // radius
-    pub damage: f32,        // % added on connect
-    pub angle: f32,         // launch angle° (0 fwd, 90 up, negative = spike)
-    pub bkb: f32,           // base knockback (community/PM BKB), in KB units
-    pub kbg: f32,           // knockback growth (community/PM KBG; % scaling of the ramp)
-    pub set_kb: f32,        // weight-independent fixed knockback (KB units); 0 = use the growth formula
+    pub id: u8,       // priority; lowest LIVE overlapping id wins per victim (sweetspot first)
+    pub start: i64,   // first active frame, relative to state start
+    pub len: i64,     // active duration; live for [start, start + len). 0 = inert box
+    pub off: Vector2, // center offset from fighter pos (x is forward, flipped by facing)
+    pub r: f32,       // radius
+    pub damage: f32,  // % added on connect
+    pub angle: f32,   // launch angle° (0 fwd, 90 up, negative = spike)
+    pub bkb: f32,     // base knockback (community/PM BKB), in KB units
+    pub kbg: f32,     // knockback growth (community/PM KBG; % scaling of the ramp)
+    pub set_kb: f32,  // weight-independent fixed knockback (KB units); 0 = use the growth formula
     pub transcendent: bool, // skips the clank check (projectiles; aerials are de-facto transcendent)
     pub refresh: i64,       // frames a victim is immune to THIS box after a connect (multi-hit gap)
 }
 
 impl Hitbox {
     pub const NONE: Self = Self {
-        id: 0, start: 0, len: 0, off: Vector2::ZERO, r: 0.0, damage: 0.0,
-        angle: 0.0, bkb: 0.0, kbg: 0.0, set_kb: 0.0, transcendent: false, refresh: 0,
+        id: 0,
+        start: 0,
+        len: 0,
+        off: Vector2::ZERO,
+        r: 0.0,
+        damage: 0.0,
+        angle: 0.0,
+        bkb: 0.0,
+        kbg: 0.0,
+        set_kb: 0.0,
+        transcendent: false,
+        refresh: 0,
     };
 
     /// Is this box live at `frame` (relative to state start)? Inert boxes (`len == 0`) never are.
@@ -59,16 +69,21 @@ impl Hitbox {
 /// length so the timer and the hitboxes stay in lockstep.
 #[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AttackData {
-    pub startup: i64,            // animation lead-in (no box before this); boxes key off the same f.frame
-    pub recovery: i64,          // endlag after the last box closes
-    pub boxes: [Hitbox; MAX_HB],// id-ordered, fixed cap
-    pub nbox: u8,               // how many of `boxes` are real (the rest are Hitbox::NONE)
+    pub startup: i64, // animation lead-in (no box before this); boxes key off the same f.frame
+    pub recovery: i64, // endlag after the last box closes
+    pub boxes: [Hitbox; MAX_HB], // id-ordered, fixed cap
+    pub nbox: u8,     // how many of `boxes` are real (the rest are Hitbox::NONE)
 }
 
 impl AttackData {
     /// Helper: build from a slice of boxes, padding to `MAX_HB` with inert boxes.
     pub const fn new(startup: i64, recovery: i64, boxes: [Hitbox; MAX_HB], nbox: u8) -> Self {
-        Self { startup, recovery, boxes, nbox }
+        Self {
+            startup,
+            recovery,
+            boxes,
+            nbox,
+        }
     }
 
     /// Single-window attack: one box opening at `startup`. The common shape (jab/dair/dash/specials).
@@ -77,7 +92,12 @@ impl AttackData {
         b.id = 0;
         b.start = startup;
         b.len = active;
-        Self { startup, recovery, boxes: [b, Hitbox::NONE, Hitbox::NONE, Hitbox::NONE], nbox: 1 }
+        Self {
+            startup,
+            recovery,
+            boxes: [b, Hitbox::NONE, Hitbox::NONE, Hitbox::NONE],
+            nbox: 1,
+        }
     }
 
     /// The real boxes (drops the inert padding).
@@ -88,7 +108,11 @@ impl AttackData {
     /// Last frame any box is still live (= max start+len). Used both by `total()` and by moves that
     /// gate motion on "still swinging" (the dash-attack slide).
     pub fn active_end(&self) -> i64 {
-        self.live_boxes().iter().map(|b| b.start + b.len).max().unwrap_or(self.startup)
+        self.live_boxes()
+            .iter()
+            .map(|b| b.start + b.len)
+            .max()
+            .unwrap_or(self.startup)
     }
 
     /// FSM state length: last box close, then recovery.
@@ -115,18 +139,51 @@ impl AttackData {
         startup: 3,
         recovery: 12,
         boxes: [
-            Hitbox { id: 0, start: 3, len: 2, off: Vector2::new(44.0, -64.0), r: 32.0,
-                damage: 3.0, angle: 80.0, bkb: 8.0, kbg: 0.0, set_kb: 6.0,
-                transcendent: false, refresh: 0 },
-            Hitbox { id: 1, start: 9, len: 2, off: Vector2::new(48.0, -64.0), r: 32.0,
-                damage: 3.0, angle: 80.0, bkb: 8.0, kbg: 0.0, set_kb: 7.0,
-                transcendent: false, refresh: 0 },
+            Hitbox {
+                id: 0,
+                start: 3,
+                len: 2,
+                off: Vector2::new(44.0, -64.0),
+                r: 32.0,
+                damage: 3.0,
+                angle: 80.0,
+                bkb: 8.0,
+                kbg: 0.0,
+                set_kb: 6.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 9,
+                len: 2,
+                off: Vector2::new(48.0, -64.0),
+                r: 32.0,
+                damage: 3.0,
+                angle: 80.0,
+                bkb: 8.0,
+                kbg: 0.0,
+                set_kb: 7.0,
+                transcendent: false,
+                refresh: 0,
+            },
             // launcher: pops near-vertical so a 0% triple-jab leaves the victim above you, in range
             // to follow up with a rising aerial (the sex-kick juggle). Low growth keeps it a true
             // combo at low %, not a blow-away.
-            Hitbox { id: 2, start: 15, len: 3, off: Vector2::new(54.0, -60.0), r: 36.0,
-                damage: 6.0, angle: 78.0, bkb: 30.0, kbg: 40.0, set_kb: 0.0,
-                transcendent: false, refresh: 0 },
+            Hitbox {
+                id: 2,
+                start: 15,
+                len: 3,
+                off: Vector2::new(54.0, -60.0),
+                r: 36.0,
+                damage: 6.0,
+                angle: 78.0,
+                bkb: 30.0,
+                kbg: 40.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
             Hitbox::NONE,
         ],
         nbox: 3,
@@ -137,13 +194,36 @@ impl AttackData {
         startup: 5,
         recovery: 14,
         boxes: [
-            Hitbox { id: 0, start: 5, len: 5, off: Vector2::new(26.0, -60.0), r: 52.0,
-                damage: 8.0, angle: 45.0, bkb: 22.0, kbg: 42.0, set_kb: 0.0,
-                transcendent: true, refresh: 0 },
-            Hitbox { id: 1, start: 10, len: 7, off: Vector2::new(26.0, -60.0), r: 52.0,
-                damage: 5.0, angle: 30.0, bkb: 14.0, kbg: 26.0, set_kb: 0.0,
-                transcendent: true, refresh: 0 },
-            Hitbox::NONE, Hitbox::NONE,
+            Hitbox {
+                id: 0,
+                start: 5,
+                len: 5,
+                off: Vector2::new(26.0, -60.0),
+                r: 52.0,
+                damage: 8.0,
+                angle: 45.0,
+                bkb: 22.0,
+                kbg: 42.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 10,
+                len: 7,
+                off: Vector2::new(26.0, -60.0),
+                r: 52.0,
+                damage: 5.0,
+                angle: 30.0,
+                bkb: 14.0,
+                kbg: 26.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
+            Hitbox::NONE,
+            Hitbox::NONE,
         ],
         nbox: 2,
     };
@@ -158,42 +238,117 @@ impl AttackData {
         recovery: 8,
         boxes: [
             // foot at tuck-exit: spike opens, near waist height. (radii scaled 1.5x for reach)
-            Hitbox { id: 0, start: 6, len: 2, off: Vector2::new(10.0, 5.0), r: 54.0,
-                damage: 12.0, angle: -80.0, bkb: 18.0, kbg: 36.0, set_kb: 0.0,
-                transcendent: true, refresh: 0 },
+            Hitbox {
+                id: 0,
+                start: 6,
+                len: 2,
+                off: Vector2::new(10.0, 5.0),
+                r: 54.0,
+                damage: 12.0,
+                angle: -80.0,
+                bkb: 18.0,
+                kbg: 36.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
             // foot mid-extension: same id, next window, driven further down-and-out.
-            Hitbox { id: 0, start: 8, len: 2, off: Vector2::new(14.0, 38.0), r: 57.0,
-                damage: 12.0, angle: -80.0, bkb: 18.0, kbg: 36.0, set_kb: 0.0,
-                transcendent: true, refresh: 0 },
+            Hitbox {
+                id: 0,
+                start: 8,
+                len: 2,
+                off: Vector2::new(14.0, 38.0),
+                r: 57.0,
+                damage: 12.0,
+                angle: -80.0,
+                bkb: 18.0,
+                kbg: 36.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
             // foot near full extension: spike closes out.
-            Hitbox { id: 0, start: 10, len: 2, off: Vector2::new(18.0, 66.0), r: 60.0,
-                damage: 12.0, angle: -80.0, bkb: 18.0, kbg: 36.0, set_kb: 0.0,
-                transcendent: true, refresh: 0 },
+            Hitbox {
+                id: 0,
+                start: 10,
+                len: 2,
+                off: Vector2::new(18.0, 66.0),
+                r: 60.0,
+                damage: 12.0,
+                angle: -80.0,
+                bkb: 18.0,
+                kbg: 36.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
             // sourspot tail: foot fully extended, sends up-and-away on whiffed spike timing.
-            Hitbox { id: 1, start: 12, len: 5, off: Vector2::new(20.0, 74.0), r: 54.0,
-                damage: 6.0, angle: 60.0, bkb: 10.0, kbg: 22.0, set_kb: 0.0,
-                transcendent: true, refresh: 0 },
+            Hitbox {
+                id: 1,
+                start: 12,
+                len: 5,
+                off: Vector2::new(20.0, 74.0),
+                r: 54.0,
+                damage: 6.0,
+                angle: 60.0,
+                bkb: 10.0,
+                kbg: 22.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
         ],
         nbox: 4,
     };
     pub(crate) const DASH_ATTACK: Self = Self::one(
-        8, 38,
+        8,
+        38,
         6,
-        Hitbox { damage: 11.0, off: Vector2::new(100.0, -58.0), r: 54.0,
-            angle: 30.0, bkb: 24.0, kbg: 39.0, ..Hitbox::NONE },
+        Hitbox {
+            damage: 11.0,
+            off: Vector2::new(100.0, -58.0),
+            r: 54.0,
+            angle: 30.0,
+            bkb: 24.0,
+            kbg: 39.0,
+            ..Hitbox::NONE
+        },
     );
     // Game & Watch "Manhole" down-tilt: a fast low pop with a lingering second window (juggle setup).
     pub(crate) const DTILT: Self = Self {
         startup: 5,
         recovery: 10,
         boxes: [
-            Hitbox { id: 0, start: 5, len: 3, off: Vector2::new(40.0, 2.0), r: 30.0,
-                damage: 6.0, angle: 80.0, bkb: 14.0, kbg: 32.0, set_kb: 0.0,
-                transcendent: false, refresh: 0 },
-            Hitbox { id: 1, start: 8, len: 6, off: Vector2::new(40.0, 2.0), r: 30.0,
-                damage: 4.0, angle: 88.0, bkb: 10.0, kbg: 22.0, set_kb: 0.0,
-                transcendent: false, refresh: 0 },
-            Hitbox::NONE, Hitbox::NONE,
+            Hitbox {
+                id: 0,
+                start: 5,
+                len: 3,
+                off: Vector2::new(40.0, 2.0),
+                r: 30.0,
+                damage: 6.0,
+                angle: 80.0,
+                bkb: 14.0,
+                kbg: 32.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 8,
+                len: 6,
+                off: Vector2::new(40.0, 2.0),
+                r: 30.0,
+                damage: 4.0,
+                angle: 88.0,
+                bkb: 10.0,
+                kbg: 22.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox::NONE,
+            Hitbox::NONE,
         ],
         nbox: 2,
     };
@@ -274,7 +429,9 @@ pub fn hurtbox(f: &Fighter) -> (Vector2, f32) {
         // floored: lying low and compact until getup.
         CharState::Knockdown => (base * 0.40, DUMMY_R * 0.88),
         // airborne poses tuck the legs up: center rides a little higher than standing.
-        CharState::Nair | CharState::Dair | CharState::Air | CharState::Helpless => (base - 6.0, DUMMY_R),
+        CharState::Nair | CharState::Dair | CharState::Air | CharState::Helpless => {
+            (base - 6.0, DUMMY_R)
+        }
         _ => (base, DUMMY_R),
     };
     (f.pos + Vector2::new(0.0, dy), r)

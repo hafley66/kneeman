@@ -2,7 +2,10 @@
 //! Trajectory DI, air drift, air dodge, ledge snap, plus the unit/threshold constants and the
 //! scalar math helpers. Pure value-in/value-out; re-exported at the crate root.
 
-use crate::{CharState, Fighter, InputFrame, Lane, Tune, Vector2, DT, FPS, GROUND_Y, LEDGE_HANG_DY, PX_PER_UNIT};
+use crate::{
+    CharState, Fighter, InputFrame, Lane, Tune, Vector2, DT, FPS, GROUND_Y, LEDGE_HANG_DY,
+    PX_PER_UNIT,
+};
 
 pub(crate) const DASH_THRESH: f32 = 0.5; // |stick| past this from neutral = dash (keyboard digital is always 1.0)
 pub(crate) const WALK_THRESH: f32 = 0.25; // |stick| past this but under DASH = walk (needs analog stick)
@@ -10,8 +13,8 @@ pub(crate) const STOP_EPS: f32 = 1.0; // |vel.x| under this in a braking state s
 pub(crate) const WALL_TILT_FRAMES: i64 = 12; // how long after a wall bounce the shell tilts the sprite (cosmetic)
 pub(crate) const LEDGE_FALL_EPS: f32 = 150.0; // must be falling at least this fast to snap a ledge
 pub(crate) const DUMMY_FRICTION: f32 = 1200.0; // px/s^2 the dummy's knockback slide bleeds
-pub(crate) const HITLAG_PER_DMG: f32 = 0.8;  // impact-freeze frames per point of damage
-// units/frame      -> px/s    (a velocity)
+pub(crate) const HITLAG_PER_DMG: f32 = 0.8; // impact-freeze frames per point of damage
+                                            // units/frame      -> px/s    (a velocity)
 pub(crate) fn vel(u: f32) -> f32 {
     u * FPS * PX_PER_UNIT
 }

@@ -188,8 +188,18 @@ impl Harness {
 #[test]
 fn two_peers_same_lobby_both_reach_running() {
     let mut h = Harness::new(Tune::default(), Tune::default());
-    h.push(0, Event::Matchmake { room: Some("lobby-v1".into()) });
-    h.push(1, Event::Matchmake { room: Some("lobby-v1".into()) });
+    h.push(
+        0,
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+    );
+    h.push(
+        1,
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+    );
     h.settle();
 
     assert_eq!(h.phase(0), Phase::Running, "host never reached Running");
@@ -201,7 +211,10 @@ fn two_peers_same_lobby_both_reach_running() {
     assert_eq!(guest.role, Role::Guest);
     // Both start from the SAME seed (fresh spawn here) -> ggrs frame 0 is identical. `SimState` has
     // no `Debug`, so compare with `==` rather than `assert_eq!`.
-    assert!(host.seed == guest.seed, "peers seeded from different states");
+    assert!(
+        host.seed == guest.seed,
+        "peers seeded from different states"
+    );
 }
 
 /// The tune handshake: the guest boots with a DIFFERENT ruleset, and must adopt the host's before it
@@ -218,8 +231,18 @@ fn guest_adopts_host_tune_before_session_start() {
     );
 
     let mut h = Harness::new(host_tune, custom);
-    h.push(0, Event::Matchmake { room: Some("lobby-v1".into()) });
-    h.push(1, Event::Matchmake { room: Some("lobby-v1".into()) });
+    h.push(
+        0,
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+    );
+    h.push(
+        1,
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+    );
     h.settle();
 
     let host = h.began[0].as_ref().unwrap();
@@ -243,17 +266,35 @@ fn guest_waits_for_tune_even_if_channel_opens_first() {
     let mut guest = Lobby::new(Tune::default(), 0xB2, "build-1");
     let mut out = Vec::new();
 
-    guest.reduce(Event::Matchmake { room: Some("lobby-v1".into()) }, &mut out);
+    guest.reduce(
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+        &mut out,
+    );
     guest.reduce(Event::Recv(Signal::Matched { role: Role::Guest }), &mut out);
     guest.reduce(Event::ChannelOpen, &mut out); // channel up, but no tune yet
-    assert_eq!(guest.phase, Phase::Signaling, "guest began before tune landed");
+    assert_eq!(
+        guest.phase,
+        Phase::Signaling,
+        "guest began before tune landed"
+    );
     assert!(
         !out.iter().any(|e| matches!(e, Effect::BeginSession { .. })),
         "guest emitted BeginSession before the tune gate cleared"
     );
 
-    guest.reduce(Event::Recv(Signal::Tune { tune: Tune::default() }), &mut out);
-    assert_eq!(guest.phase, Phase::Running, "tune landed but guest never began");
+    guest.reduce(
+        Event::Recv(Signal::Tune {
+            tune: Tune::default(),
+        }),
+        &mut out,
+    );
+    assert_eq!(
+        guest.phase,
+        Phase::Running,
+        "tune landed but guest never began"
+    );
     assert!(out.iter().any(|e| matches!(e, Effect::BeginSession { .. })));
 }
 
@@ -262,8 +303,18 @@ fn guest_waits_for_tune_even_if_channel_opens_first() {
 #[test]
 fn channel_drop_reconnects_and_resumes_from_host_snapshot() {
     let mut h = Harness::new(Tune::default(), Tune::default());
-    h.push(0, Event::Matchmake { room: Some("lobby-v1".into()) });
-    h.push(1, Event::Matchmake { room: Some("lobby-v1".into()) });
+    h.push(
+        0,
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+    );
+    h.push(
+        1,
+        Event::Matchmake {
+            room: Some("lobby-v1".into()),
+        },
+    );
     h.settle();
     assert_eq!(h.phase(0), Phase::Running);
     assert_eq!(h.phase(1), Phase::Running);
@@ -271,8 +322,20 @@ fn channel_drop_reconnects_and_resumes_from_host_snapshot() {
 
     // Transport dies on both sides at the same tick.
     let now = h.clock;
-    h.push(0, Event::ChannelClosed { last_state: h.live_state[0], now_ms: now });
-    h.push(1, Event::ChannelClosed { last_state: h.live_state[1], now_ms: now });
+    h.push(
+        0,
+        Event::ChannelClosed {
+            last_state: h.live_state[0],
+            now_ms: now,
+        },
+    );
+    h.push(
+        1,
+        Event::ChannelClosed {
+            last_state: h.live_state[1],
+            now_ms: now,
+        },
+    );
     h.settle();
 
     // Back in a match, resumed from the host's authoritative snapshot.
@@ -299,16 +362,36 @@ fn reconnect_window_expires_to_offline() {
     assert_eq!(lobby.phase, Phase::Running);
     out.clear();
 
-    lobby.reduce(Event::ChannelClosed { last_state: SimState::spawn(), now_ms: 1_000 }, &mut out);
+    lobby.reduce(
+        Event::ChannelClosed {
+            last_state: SimState::spawn(),
+            now_ms: 1_000,
+        },
+        &mut out,
+    );
     assert_eq!(lobby.phase, Phase::Reconnecting);
 
     // Within the window: still reconnecting.
-    lobby.reduce(Event::Tick { now_ms: 1_000 + smash_net::lobby::RECONNECT_WINDOW_MS - 1 }, &mut out);
+    lobby.reduce(
+        Event::Tick {
+            now_ms: 1_000 + smash_net::lobby::RECONNECT_WINDOW_MS - 1,
+        },
+        &mut out,
+    );
     assert_eq!(lobby.phase, Phase::Reconnecting);
 
     // Past the window: offline.
-    lobby.reduce(Event::Tick { now_ms: 1_000 + smash_net::lobby::RECONNECT_WINDOW_MS + 1 }, &mut out);
-    assert_eq!(lobby.phase, Phase::Offline, "reconnect window never expired");
+    lobby.reduce(
+        Event::Tick {
+            now_ms: 1_000 + smash_net::lobby::RECONNECT_WINDOW_MS + 1,
+        },
+        &mut out,
+    );
+    assert_eq!(
+        lobby.phase,
+        Phase::Offline,
+        "reconnect window never expired"
+    );
     assert!(lobby.room.is_none(), "room not freed on give-up");
 }
 
@@ -326,7 +409,10 @@ fn open_matchmaking_mints_and_propagates_room_code() {
     let host_room = h.peers[0].room.as_ref().map(|r| r.code.clone());
     let guest_room = h.peers[1].room.as_ref().map(|r| r.code.clone());
     assert!(host_room.is_some(), "host never minted a room");
-    assert_eq!(host_room, guest_room, "guest didn't adopt the host's reconnect room");
+    assert_eq!(
+        host_room, guest_room,
+        "guest didn't adopt the host's reconnect room"
+    );
 }
 
 /// Determinism: the happy path replayed twice lands on byte-identical begin-session seeds. Guards the
@@ -335,10 +421,26 @@ fn open_matchmaking_mints_and_propagates_room_code() {
 fn handshake_is_deterministic_across_runs() {
     fn run() -> (SimState, SimState) {
         let mut h = Harness::new(Tune::default(), Tune::default());
-        h.push(0, Event::Matchmake { room: Some("lobby-v1".into()) });
-        h.push(1, Event::Matchmake { room: Some("lobby-v1".into()) });
+        h.push(
+            0,
+            Event::Matchmake {
+                room: Some("lobby-v1".into()),
+            },
+        );
+        h.push(
+            1,
+            Event::Matchmake {
+                room: Some("lobby-v1".into()),
+            },
+        );
         h.settle();
-        (h.began[0].as_ref().unwrap().seed, h.began[1].as_ref().unwrap().seed)
+        (
+            h.began[0].as_ref().unwrap().seed,
+            h.began[1].as_ref().unwrap().seed,
+        )
     }
-    assert!(run() == run(), "handshake seeds differ across identical runs");
+    assert!(
+        run() == run(),
+        "handshake seeds differ across identical runs"
+    );
 }

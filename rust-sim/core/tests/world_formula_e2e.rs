@@ -27,7 +27,18 @@ fn seed() -> Seed {
 }
 
 fn geo(handles: &[(u32, f32)]) -> SimGeo {
-    handles.iter().map(|(h, x)| (*h, PlatParams { at: Vector2::new(*x, 0.0), len: 32.0 })).collect()
+    handles
+        .iter()
+        .map(|(h, x)| {
+            (
+                *h,
+                PlatParams {
+                    at: Vector2::new(*x, 0.0),
+                    len: 32.0,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Two platforms get placed and confirmed; the durable world reconstructed from sqlite matches.

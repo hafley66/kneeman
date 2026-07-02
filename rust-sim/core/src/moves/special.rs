@@ -62,10 +62,20 @@ impl SpecialMove {
     // Default kit (Falcon-ish): heavy neutral-B punch, a side lunge, a rising recovery, a down drive.
     pub(crate) const PUNCH: Self = Self {
         kind: SpecialKind::Punch,
-        hit: AttackData::one(14, 4, 26, Hitbox {
-            off: Vector2::new(58.0, -60.0), r: 46.0, damage: 22.0,
-            angle: 38.0, bkb: 30.0, kbg: 84.0, ..Hitbox::NONE
-        }),
+        hit: AttackData::one(
+            14,
+            4,
+            26,
+            Hitbox {
+                off: Vector2::new(58.0, -60.0),
+                r: 46.0,
+                damage: 22.0,
+                angle: 38.0,
+                bkb: 30.0,
+                kbg: 84.0,
+                ..Hitbox::NONE
+            },
+        ),
         // Falcon-punch surge: lunge forward into the hit, not a mid-air hover. Grounded, friction
         // bleeds it to the planted step; aerial, gravity arcs him down after the lunge.
         move_x: 380.0,
@@ -74,30 +84,60 @@ impl SpecialMove {
     };
     pub(crate) const LUNGE: Self = Self {
         kind: SpecialKind::Lunge,
-        hit: AttackData::one(8, 6, 22, Hitbox {
-            off: Vector2::new(60.0, -58.0), r: 42.0, damage: 9.0,
-            angle: 55.0, bkb: 20.0, kbg: 52.0, ..Hitbox::NONE
-        }),
+        hit: AttackData::one(
+            8,
+            6,
+            22,
+            Hitbox {
+                off: Vector2::new(60.0, -58.0),
+                r: 42.0,
+                damage: 9.0,
+                angle: 55.0,
+                bkb: 20.0,
+                kbg: 52.0,
+                ..Hitbox::NONE
+            },
+        ),
         move_x: 900.0,
         move_y: -120.0,
         no_gravity: false,
     };
     pub(crate) const RISE: Self = Self {
         kind: SpecialKind::Rise,
-        hit: AttackData::one(6, 8, 22, Hitbox {
-            off: Vector2::new(20.0, -90.0), r: 44.0, damage: 7.0,
-            angle: 80.0, bkb: 24.0, kbg: 38.0, ..Hitbox::NONE
-        }),
+        hit: AttackData::one(
+            6,
+            8,
+            22,
+            Hitbox {
+                off: Vector2::new(20.0, -90.0),
+                r: 44.0,
+                damage: 7.0,
+                angle: 80.0,
+                bkb: 24.0,
+                kbg: 38.0,
+                ..Hitbox::NONE
+            },
+        ),
         move_x: 380.0,
         move_y: -1500.0,
         no_gravity: false,
     };
     pub(crate) const DROP: Self = Self {
         kind: SpecialKind::Fall,
-        hit: AttackData::one(8, 10, 18, Hitbox {
-            off: Vector2::new(24.0, 10.0), r: 44.0, damage: 10.0,
-            angle: -68.0, bkb: 22.0, kbg: 42.0, ..Hitbox::NONE // downward: a spike
-        }),
+        hit: AttackData::one(
+            8,
+            10,
+            18,
+            Hitbox {
+                off: Vector2::new(24.0, 10.0),
+                r: 44.0,
+                damage: 10.0,
+                angle: -68.0,
+                bkb: 22.0,
+                kbg: 42.0,
+                ..Hitbox::NONE // downward: a spike
+            },
+        ),
         move_x: 220.0,
         move_y: 700.0,
         no_gravity: false,
@@ -139,7 +179,11 @@ pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune
     let m = t.specials[slot];
     // Up-B lifts off on frame 0 (instant recovery, no ground-snap); the rest burst at the active
     // window. The hitbox window (startup..) is independent of this movement timing.
-    let launch_frame = if m.kind == SpecialKind::Rise { 0 } else { m.hit.startup };
+    let launch_frame = if m.kind == SpecialKind::Rise {
+        0
+    } else {
+        m.hit.startup
+    };
     if n.frame == launch_frame {
         // Every kind fires its impulse vector (facing-relative, or stick-relative for the recovery).
         // Punch/Lunge/Fall drive along facing; Rise aims with the stick. Lunge/Rise leave the ground.
@@ -183,4 +227,3 @@ pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune
         };
     }
 }
-

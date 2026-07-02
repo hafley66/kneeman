@@ -56,7 +56,11 @@ pub enum Signal {
     /// Guest -> host SDP answer.
     Answer { sdp: String, hash: String },
     /// A single ICE candidate (counted only; the transport handles the real thing).
-    Ice { media: String, index: i32, name: String },
+    Ice {
+        media: String,
+        index: i32,
+        name: String,
+    },
     /// Host mints the private reconnect room and ships the code; guest stores it.
     Room { code: String },
     /// Reconnect resume: the (new) host ships the authoritative sim snapshot to rebuild from.
@@ -106,7 +110,11 @@ pub enum Effect {
     /// Add a received ICE candidate.
     AddIce,
     /// Channel is open and all gates cleared: start the rollback session from `seed` under `tune`.
-    BeginSession { seed: SimState, tune: Tune, role: Role },
+    BeginSession {
+        seed: SimState,
+        tune: Tune,
+        role: Role,
+    },
     /// Drop the live transport (pc / channel / ggrs session).
     Teardown,
 }
@@ -175,7 +183,10 @@ impl Lobby {
                 if self.phase != Phase::Offline {
                     return;
                 }
-                self.room = room.clone().map(|code| Room { code, deadline_ms: None });
+                self.room = room.clone().map(|code| Room {
+                    code,
+                    deadline_ms: None,
+                });
                 self.resume = None;
                 self.got_resume = false;
                 self.got_tune = false;
@@ -190,7 +201,9 @@ impl Lobby {
                 self.channel_open = true;
                 self.try_begin(out);
             }
-            Event::ChannelClosed { last_state, now_ms } => self.begin_reconnect(last_state, now_ms, out),
+            Event::ChannelClosed { last_state, now_ms } => {
+                self.begin_reconnect(last_state, now_ms, out)
+            }
             Event::Tick { now_ms } => {
                 if self.phase == Phase::Reconnecting {
                     let expired = self
@@ -213,19 +226,26 @@ impl Lobby {
             Signal::Matched { role } => self.setup_peer(role, out),
             // Guest applies the host's offer; the transport auto-generates the answer, which we send.
             Signal::Offer { .. } => {
-                out.push(Effect::SetRemote { kind: SdpKind::Offer });
+                out.push(Effect::SetRemote {
+                    kind: SdpKind::Offer,
+                });
                 out.push(Effect::Send(Signal::Answer {
                     sdp: "answer".into(),
                     hash: self.build.clone(),
                 }));
             }
             // Host applies the guest's answer.
-            Signal::Answer { .. } => out.push(Effect::SetRemote { kind: SdpKind::Answer }),
+            Signal::Answer { .. } => out.push(Effect::SetRemote {
+                kind: SdpKind::Answer,
+            }),
             Signal::Ice { .. } => out.push(Effect::AddIce),
             // Guest stores the host's minted reconnect room (ignore once we already have one).
             Signal::Room { code } => {
                 if !code.is_empty() && self.room.is_none() {
-                    self.room = Some(Room { code, deadline_ms: None });
+                    self.room = Some(Room {
+                        code,
+                        deadline_ms: None,
+                    });
                 }
             }
             // Host's authoritative resume snapshot releases the guest's reconnect gate.
@@ -254,7 +274,10 @@ impl Lobby {
             if self.room.is_none() {
                 let code = self.mint_code();
                 out.push(Effect::Send(Signal::Room { code: code.clone() }));
-                self.room = Some(Room { code, deadline_ms: None });
+                self.room = Some(Room {
+                    code,
+                    deadline_ms: None,
+                });
             } else if let Some(seed) = self.resume {
                 out.push(Effect::Send(Signal::Resume { seed }));
             }
@@ -292,7 +315,11 @@ impl Lobby {
         if let Some(r) = self.room.as_mut() {
             r.deadline_ms = None; // back in a match; close the reconnect window
         }
-        out.push(Effect::BeginSession { seed, tune: self.tune, role });
+        out.push(Effect::BeginSession {
+            seed,
+            tune: self.tune,
+            role,
+        });
     }
 
     /// Peer dropped mid-match: keep the room, capture the resume seed, re-dial, open the reconnect
@@ -309,8 +336,13 @@ impl Lobby {
         self.role = None;
         out.push(Effect::Teardown);
         out.push(Effect::CloseWs);
-        out.push(Effect::Dial { room: Some(code.clone()) });
-        self.room = Some(Room { code, deadline_ms: Some(now_ms + RECONNECT_WINDOW_MS) });
+        out.push(Effect::Dial {
+            room: Some(code.clone()),
+        });
+        self.room = Some(Room {
+            code,
+            deadline_ms: Some(now_ms + RECONNECT_WINDOW_MS),
+        });
         self.phase = Phase::Reconnecting;
     }
 

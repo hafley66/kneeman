@@ -3,7 +3,9 @@
 //! polyline of segments — so stage geometry and ink share this module. Everything here is pure and
 //! `Copy`-friendly so it rides inside the rolled-back `SimState`. Re-exported at the crate root.
 
-use crate::{geo, knockback_units, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG};
+use crate::{
+    geo, knockback_units, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG,
+};
 use serde::{Deserialize, Serialize};
 
 // Battlefield-style stage: one solid main platform (with grabbable ledges) + soft platforms
@@ -15,9 +17,9 @@ pub(crate) const FLOOR_RIGHT: f32 = 1050.0; // main platform = 900 wide, centere
 
 pub(crate) const LEDGE_REACH_X: f32 = 70.0; // how far past an edge the snap zone extends
 pub(crate) const LEDGE_HANG_DY: f32 = 44.0; // hang this far below the lip while holding
-// Blast zones: cross any edge = KO -> respawn. Side/top sit well outside the stage so only a
-// launched (knocked-back) fighter reaches them; this is what makes horizontal/vertical knockback
-// actually kill (kill moves). Bottom is the classic fall-off death.
+                                            // Blast zones: cross any edge = KO -> respawn. Side/top sit well outside the stage so only a
+                                            // launched (knocked-back) fighter reaches them; this is what makes horizontal/vertical knockback
+                                            // actually kill (kill moves). Bottom is the classic fall-off death.
 pub const BLAST_Y: f32 = 1600.0; // below this = death (fall off the bottom)
 pub const BLAST_TOP: f32 = -520.0; // above this = death (launched off the top)
 pub const BLAST_LEFT: f32 = -420.0; // left of this = death
@@ -41,10 +43,30 @@ pub struct Platform {
 
 /// Index 0 is always the solid main stage (ledges live on it). The rest are soft platforms.
 pub const PLATFORMS: [Platform; 4] = [
-    Platform { left: FLOOR_LEFT, right: FLOOR_RIGHT, y: GROUND_Y, solid: true },
-    Platform { left: 280.0, right: 540.0, y: 575.0, solid: false }, // left
-    Platform { left: 660.0, right: 920.0, y: 575.0, solid: false }, // right
-    Platform { left: 470.0, right: 730.0, y: 410.0, solid: false }, // top center
+    Platform {
+        left: FLOOR_LEFT,
+        right: FLOOR_RIGHT,
+        y: GROUND_Y,
+        solid: true,
+    },
+    Platform {
+        left: 280.0,
+        right: 540.0,
+        y: 575.0,
+        solid: false,
+    }, // left
+    Platform {
+        left: 660.0,
+        right: 920.0,
+        y: 575.0,
+        solid: false,
+    }, // right
+    Platform {
+        left: 470.0,
+        right: 730.0,
+        y: 410.0,
+        solid: false,
+    }, // top center
 ];
 
 /// A platform's top face as a `geo` segment (left..right at its y), in world space. The landing
@@ -54,7 +76,10 @@ pub const PLATFORMS: [Platform; 4] = [
 pub fn platform_top(p: &Platform) -> (geo::Iso, geo::Shape) {
     (
         geo::Iso::at(Vector2::ZERO),
-        geo::Shape::Segment { a: Vector2::new(p.left, p.y), b: Vector2::new(p.right, p.y) },
+        geo::Shape::Segment {
+            a: Vector2::new(p.left, p.y),
+            b: Vector2::new(p.right, p.y),
+        },
     )
 }
 
@@ -63,8 +88,20 @@ pub fn platform_top(p: &Platform) -> (geo::Iso, geo::Shape) {
 pub fn stage_walls() -> [(geo::Iso, geo::Shape); 2] {
     let z = geo::Iso::at(Vector2::ZERO);
     [
-        (z, geo::Shape::Segment { a: Vector2::new(FLOOR_LEFT, GROUND_Y), b: Vector2::new(FLOOR_LEFT, STAGE_BOTTOM) }),
-        (z, geo::Shape::Segment { a: Vector2::new(FLOOR_RIGHT, GROUND_Y), b: Vector2::new(FLOOR_RIGHT, STAGE_BOTTOM) }),
+        (
+            z,
+            geo::Shape::Segment {
+                a: Vector2::new(FLOOR_LEFT, GROUND_Y),
+                b: Vector2::new(FLOOR_LEFT, STAGE_BOTTOM),
+            },
+        ),
+        (
+            z,
+            geo::Shape::Segment {
+                a: Vector2::new(FLOOR_RIGHT, GROUND_Y),
+                b: Vector2::new(FLOOR_RIGHT, STAGE_BOTTOM),
+            },
+        ),
     ]
 }
 
@@ -75,7 +112,7 @@ pub fn stage_walls() -> [(geo::Iso, geo::Shape); 2] {
 // that emits these same points — never in the tick — so it can't break determinism. See the
 // `ink-paths` skill for the full architecture.
 pub const MAX_PATH_PTS: usize = 24; // points per path → up to MAX_PATH_PTS-1 segments
-pub const MAX_DRAWN: usize = 12;    // simultaneous live paths (drawn ink + loaded stage strokes)
+pub const MAX_DRAWN: usize = 12; // simultaneous live paths (drawn ink + loaded stage strokes)
 
 /// What one segment collides as. Computed ONCE at finalize by `classify` and cached on the path, so
 /// the per-tick collision read is O(segments) with no trig. Grabbability lives here: a `Ledge` is a
@@ -83,7 +120,7 @@ pub const MAX_DRAWN: usize = 12;    // simultaneous live paths (drawn ink + load
 #[derive(Copy, Clone, PartialEq, Eq, Serialize, Deserialize, Default, Debug)]
 pub enum SegClass {
     #[default]
-    None,  // too short / a too-steep ramp: pass-through (no surface)
+    None, // too short / a too-steep ramp: pass-through (no surface)
     Floor, // shallow enough to walk + land on (top face)
     Wall,  // near-vertical: blocks / reflects (only when the stroke is solid)
     Ledge, // a Floor tip with a sharp corner: grabbable lip
@@ -100,8 +137,8 @@ pub struct StrokeProps {
     pub ledge_curve: f32, // Δangle between adjacent segments at a Floor tip ≥ this ⇒ grabbable Ledge
     pub min_seg: f32,     // segments shorter than this (px) classify as None
     pub bounce: f32,      // wall restitution if `solid`
-    pub density: f32,     // mass per px of stroke length (finalize: mass = Σ|seg| · density); 0 = never a body
-    pub solid: bool,      // true = blocks all sides; false = soft (land from above, drop through w/ down)
+    pub density: f32, // mass per px of stroke length (finalize: mass = Σ|seg| · density); 0 = never a body
+    pub solid: bool, // true = blocks all sides; false = soft (land from above, drop through w/ down)
     pub force_wall: bool, // classify EVERY segment as Wall (ignore slope) — a pure wall pen, no hollow bits
     pub zone: bool,       // still ink of this material EXTENDS the blast zone (the zone-maker pen)
 }
@@ -113,15 +150,15 @@ impl StrokeProps {
     /// finish. No segment is left as an empty None surface, so the whole stroke is a real collision face.
     pub const PEN: Self = Self {
         stroke_life: 240, // ~4s at 60fps after the stroke is finished, then it vanishes whole
-        floor_tol: 0.55, // ~31° — flat enough to just stand
-        wall_tol: 1.20,  // ~69° — steep enough to be a blocking wall
+        floor_tol: 0.55,  // ~31° — flat enough to just stand
+        wall_tol: 1.20,   // ~69° — steep enough to be a blocking wall
         ledge_curve: 0.7, // ~40° corner makes a lip grabbable
         min_seg: 10.0,
         bounce: 0.4,
-        density: 1.0,      // 1 mass unit per px: a 300px stroke weighs 300 (kb formula rescales)
-        solid: true,       // solid surface: land on it, never fade/drop through
+        density: 1.0, // 1 mass unit per px: a 300px stroke weighs 300 (kb formula rescales)
+        solid: true,  // solid surface: land on it, never fade/drop through
         force_wall: false, // classify by slope (flat Floor / steep Wall / mid sloped Floor)
-        zone: false,       // the prototype pencil: temporary ink, does NOT grow the blast zone
+        zone: false,  // the prototype pencil: temporary ink, does NOT grow the blast zone
     };
 
     /// Permanent piece material (the tetris gun): never times out (`stroke_life < 0` is the
@@ -182,7 +219,7 @@ impl StrokeRegistry {
 #[derive(Copy, Clone, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
 pub enum ToolKind {
     #[default]
-    TrailPen,    // lays nodes along the drawer's own movement (hold attack while you run/jump)
+    TrailPen, // lays nodes along the drawer's own movement (hold attack while you run/jump)
     CursorBrush, // stick steers a cursor offset from the body; attack plants at the cursor
     StrokeRuler, // one straight stroke per press, aimed by the stick, length = remaining budget
 }
@@ -229,7 +266,11 @@ impl DrawTool for StrokeRuler {
         // straight stroke: from the body, step one min_seg in the aimed direction each frame until
         // budget runs out (the caller stops us). First node anchors at the body.
         let aim = Vector2::new(i.dir, i.aim_y);
-        let dir = if aim.length() > 0.3 { aim / aim.length() } else { Vector2::new(f.facing, 0.0) };
+        let dir = if aim.length() > 0.3 {
+            aim / aim.length()
+        } else {
+            Vector2::new(f.facing, 0.0)
+        };
         match path.last() {
             None => Some(f.pos),
             Some(prev) => Some(prev + dir * path.props.min_seg),
@@ -238,7 +279,13 @@ impl DrawTool for StrokeRuler {
 }
 
 /// Static-dispatch shim: where (if anywhere) a tool plants a node this frame.
-pub fn tool_sample(k: ToolKind, f: &Fighter, i: &InputFrame, p: &InkPath, t: &Tune) -> Option<Vector2> {
+pub fn tool_sample(
+    k: ToolKind,
+    f: &Fighter,
+    i: &InputFrame,
+    p: &InkPath,
+    t: &Tune,
+) -> Option<Vector2> {
     match k {
         ToolKind::TrailPen => TrailPen::sample(f, i, p, t),
         ToolKind::CursorBrush => CursorBrush::sample(f, i, p, t),
@@ -255,23 +302,23 @@ pub fn tool_sample(k: ToolKind, f: &Fighter, i: &InputFrame, p: &InkPath, t: &Tu
 /// Translation-only body, no rotation (see plans/ink-billiards.md).
 #[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InkPath {
-    pub pts: [Vector2; MAX_PATH_PTS],   // node offsets from `pos` (world = pts[i] + pos), 0..len
-    pub born: [u64; MAX_PATH_PTS],      // global tick each node was laid (per-node expiry)
+    pub pts: [Vector2; MAX_PATH_PTS], // node offsets from `pos` (world = pts[i] + pos), 0..len
+    pub born: [u64; MAX_PATH_PTS],    // global tick each node was laid (per-node expiry)
     pub class: [SegClass; MAX_PATH_PTS], // class of the segment STARTING at node i (i<len-1 valid)
-    pub len: u8,                         // live node count
+    pub len: u8,                      // live node count
     pub kind: ToolKind,
     pub props: StrokeProps,
-    pub owner: i8,                       // who drew it (-1 = baked stage stroke, never expires/draws)
-    pub drawing: bool,                   // true while the owner is still laying it
-    pub budget: f32,                     // remaining length budget (px); ≤0 = finalize
+    pub owner: i8,     // who drew it (-1 = baked stage stroke, never expires/draws)
+    pub drawing: bool, // true while the owner is still laying it
+    pub budget: f32,   // remaining length budget (px); ≤0 = finalize
     // ── rigid body (translation only) ──
-    pub pos: Vector2,                    // reference point (centroid at finalize), world space
-    pub vel: Vector2,                    // px/s; ZERO = still, nonzero = traveling
-    pub hp: f32,                         // damage %, scales knockback taken (fighters' formula)
-    pub mass: f32,                       // Σ|seg|·density at finalize; 0.0 = not a body (baked/drawing)
-    pub shake: i64,                      // hitstun frames left from a too-weak strike (cosmetic jitter)
-    pub rot: f32,                        // orientation (rad) — nonzero ONLY in flight; settle bakes it
-    pub omega: f32,                      // angular vel (rad/frame): spin from an off-center hit / the lob
+    pub pos: Vector2, // reference point (centroid at finalize), world space
+    pub vel: Vector2, // px/s; ZERO = still, nonzero = traveling
+    pub hp: f32,      // damage %, scales knockback taken (fighters' formula)
+    pub mass: f32,    // Σ|seg|·density at finalize; 0.0 = not a body (baked/drawing)
+    pub shake: i64,   // hitstun frames left from a too-weak strike (cosmetic jitter)
+    pub rot: f32,     // orientation (rad) — nonzero ONLY in flight; settle bakes it
+    pub omega: f32,   // angular vel (rad/frame): spin from an off-center hit / the lob
 }
 
 impl InkPath {
@@ -320,7 +367,10 @@ impl InkPath {
     /// Bounding circle for coarse (billiard) passes: `pos` + the farthest local node.
     /// No thickness pad yet — the capsule radius arrives with the hurtbox work.
     pub fn bound_circle(&self) -> (Vector2, f32) {
-        let r = self.pts[..self.len as usize].iter().map(|p| p.length()).fold(0.0, f32::max);
+        let r = self.pts[..self.len as usize]
+            .iter()
+            .map(|p| p.length())
+            .fold(0.0, f32::max);
         (self.pos, r)
     }
 
@@ -403,10 +453,14 @@ pub fn classify(p: &mut InkPath) {
         if p.class[s] != SegClass::Floor {
             continue;
         }
-        let a = (p.pts[s + 1] - p.pts[s]).y.atan2((p.pts[s + 1] - p.pts[s]).x);
+        let a = (p.pts[s + 1] - p.pts[s])
+            .y
+            .atan2((p.pts[s + 1] - p.pts[s]).x);
         let open_end = !closed && (s == 0 || s == n - 2);
         let corner = if s + 2 < n {
-            let b = (p.pts[s + 2] - p.pts[s + 1]).y.atan2((p.pts[s + 2] - p.pts[s + 1]).x);
+            let b = (p.pts[s + 2] - p.pts[s + 1])
+                .y
+                .atan2((p.pts[s + 2] - p.pts[s + 1]).x);
             ang_diff(a, b) >= p.props.ledge_curve
         } else {
             false
@@ -437,7 +491,11 @@ pub(crate) fn ink_floor_y_at(p: &InkPath, x: f32) -> Option<f32> {
             continue;
         }
         let span = hi.x - lo.x;
-        let y = if span < 1e-3 { lo.y.min(hi.y) } else { lo.y + (hi.y - lo.y) * (x - lo.x) / span };
+        let y = if span < 1e-3 {
+            lo.y.min(hi.y)
+        } else {
+            lo.y + (hi.y - lo.y) * (x - lo.x) / span
+        };
         best = Some(best.map_or(y, |by| by.min(y))); // smaller y = higher surface
     }
     best
@@ -473,7 +531,11 @@ pub(crate) fn ink_wall_block(
         }
         let span = hi.y - lo.y;
         // Wall class guarantees dy dominates, so x(y) along the segment is single-valued.
-        let wx = if span < 1e-3 { lo.x.min(hi.x) } else { lo.x + (hi.x - lo.x) * (cy - lo.y) / span };
+        let wx = if span < 1e-3 {
+            lo.x.min(hi.x)
+        } else {
+            lo.x + (hi.x - lo.x) * (cy - lo.y) / span
+        };
         // Approaching from the left: was fully left (right vert not past wx), now the right vert reaches
         // it. Pin the right vert to the wall. Symmetric for the right side. Tunneling (prev fully on one
         // side, now fully on the other) is caught by these same two tests, so it can't slip through.
@@ -516,7 +578,10 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
         let pen = holding >= 0 && n.items[holding as usize].kind.is_pen();
         let inp = inputs[idx];
         let want = pen && (inp.attack || inp.attack_held);
-        let active_slot = n.paths.iter().position(|p| p.drawing && p.owner == idx as i8);
+        let active_slot = n
+            .paths
+            .iter()
+            .position(|p| p.drawing && p.owner == idx as i8);
         if want {
             let tool = n.items[holding as usize].tool;
             let slot = match active_slot {
@@ -687,22 +752,44 @@ pub const TETROMINO_SHAPES: u8 = 5;
 /// first vertex, so every side is a real collision segment (top = Floor to stand on, sides = Wall).
 fn tetromino_outline(shape: u8) -> &'static [Vector2] {
     const I: &[Vector2] = &[
-        Vector2::new(0.0, 0.0), Vector2::new(4.0, 0.0), Vector2::new(4.0, 1.0), Vector2::new(0.0, 1.0),
+        Vector2::new(0.0, 0.0),
+        Vector2::new(4.0, 0.0),
+        Vector2::new(4.0, 1.0),
+        Vector2::new(0.0, 1.0),
     ];
     const O: &[Vector2] = &[
-        Vector2::new(0.0, 0.0), Vector2::new(2.0, 0.0), Vector2::new(2.0, 2.0), Vector2::new(0.0, 2.0),
+        Vector2::new(0.0, 0.0),
+        Vector2::new(2.0, 0.0),
+        Vector2::new(2.0, 2.0),
+        Vector2::new(0.0, 2.0),
     ];
     const T: &[Vector2] = &[
-        Vector2::new(0.0, 0.0), Vector2::new(3.0, 0.0), Vector2::new(3.0, 1.0), Vector2::new(2.0, 1.0),
-        Vector2::new(2.0, 2.0), Vector2::new(1.0, 2.0), Vector2::new(1.0, 1.0), Vector2::new(0.0, 1.0),
+        Vector2::new(0.0, 0.0),
+        Vector2::new(3.0, 0.0),
+        Vector2::new(3.0, 1.0),
+        Vector2::new(2.0, 1.0),
+        Vector2::new(2.0, 2.0),
+        Vector2::new(1.0, 2.0),
+        Vector2::new(1.0, 1.0),
+        Vector2::new(0.0, 1.0),
     ];
     const L: &[Vector2] = &[
-        Vector2::new(0.0, 0.0), Vector2::new(1.0, 0.0), Vector2::new(1.0, 2.0), Vector2::new(2.0, 2.0),
-        Vector2::new(2.0, 3.0), Vector2::new(0.0, 3.0),
+        Vector2::new(0.0, 0.0),
+        Vector2::new(1.0, 0.0),
+        Vector2::new(1.0, 2.0),
+        Vector2::new(2.0, 2.0),
+        Vector2::new(2.0, 3.0),
+        Vector2::new(0.0, 3.0),
     ];
     const S: &[Vector2] = &[
-        Vector2::new(1.0, 0.0), Vector2::new(3.0, 0.0), Vector2::new(3.0, 1.0), Vector2::new(2.0, 1.0),
-        Vector2::new(2.0, 2.0), Vector2::new(0.0, 2.0), Vector2::new(0.0, 1.0), Vector2::new(1.0, 1.0),
+        Vector2::new(1.0, 0.0),
+        Vector2::new(3.0, 0.0),
+        Vector2::new(3.0, 1.0),
+        Vector2::new(2.0, 1.0),
+        Vector2::new(2.0, 2.0),
+        Vector2::new(0.0, 2.0),
+        Vector2::new(0.0, 1.0),
+        Vector2::new(1.0, 1.0),
     ];
     match shape % TETROMINO_SHAPES {
         0 => I,
@@ -716,10 +803,16 @@ fn tetromino_outline(shape: u8) -> &'static [Vector2] {
 /// Build a finalized tetromino ink body centered on `at`, already Traveling (`vel` px/FRAME —
 /// spawned finalized + moving is the plan's "fired ink" lifecycle: it arcs, stacks/settles, and
 /// then lives exactly like drawn ink: standable terrain, strikeable one-bone body, persistable.
-pub fn tetromino_path(shape: u8, at: Vector2, vel: Vector2, props: StrokeProps, owner: i8, tick: u64) -> InkPath {
+pub fn tetromino_path(
+    shape: u8,
+    at: Vector2,
+    vel: Vector2,
+    props: StrokeProps,
+    owner: i8,
+    tick: u64,
+) -> InkPath {
     let outline = tetromino_outline(shape);
-    let center =
-        outline.iter().copied().fold(Vector2::ZERO, |a, b| a + b) / outline.len() as f32;
+    let center = outline.iter().copied().fold(Vector2::ZERO, |a, b| a + b) / outline.len() as f32;
     let mut p = InkPath::EMPTY;
     p.owner = owner;
     p.drawing = true; // local == world while pushing, like a live draw
@@ -791,7 +884,14 @@ pub fn mass_as_weight(mass: f32) -> f32 {
 /// (auto-fire weakness, blast falloff). `contact` is the world point the hit landed at: an
 /// off-center contact torques the body (rigid-body ω = r×v / |r|²), so clipping a piece's corner
 /// sends it tumbling — the Brawl soccer ball.
-pub fn resolve_hit_ink(hb: &Hitbox, dmg: f32, facing: f32, contact: Vector2, ink: &mut InkPath, t: &Tune) {
+pub fn resolve_hit_ink(
+    hb: &Hitbox,
+    dmg: f32,
+    facing: f32,
+    contact: Vector2,
+    ink: &mut InkPath,
+    t: &Tune,
+) {
     if ink.mass <= 0.0 || ink.drawing {
         return; // baked stage / still-being-authored ink is not a body
     }
@@ -806,7 +906,8 @@ pub fn resolve_hit_ink(hb: &Hitbox, dmg: f32, facing: f32, contact: Vector2, ink
         let rr = r.length_squared();
         if rr > 1.0 {
             // spin as if the launch impulse acted at the contact: ω matches the tangential rate there
-            ink.omega = ((r.x * ink.vel.y - r.y * ink.vel.x) / rr).clamp(-INK_MAX_SPIN, INK_MAX_SPIN);
+            ink.omega =
+                ((r.x * ink.vel.y - r.y * ink.vel.x) / rr).clamp(-INK_MAX_SPIN, INK_MAX_SPIN);
         }
         ink.shake = 0; // launched: the travel IS the reaction
     } else {
@@ -884,7 +985,11 @@ pub fn simplify_polyline(pts: &[Vector2], eps: f32) -> Vec<Vector2> {
             spans.push((worst, b));
         }
     }
-    pts.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| *p).collect()
+    pts.iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(p, _)| *p)
+        .collect()
 }
 
 /// Build a live sim path from a persisted stroke: world-space `pts` in, material off the registry,
@@ -927,423 +1032,4 @@ fn finalize_path(p: &mut InkPath) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Push some world points as a finished (non-drawing) stroke and classify, WITHOUT the
-    /// finalize rebase — the "old representation" (pos = ZERO, pts world) as a control.
-    fn raw_path(world: &[Vector2]) -> InkPath {
-        let mut p = InkPath::EMPTY;
-        p.owner = 0;
-        for (i, w) in world.iter().enumerate() {
-            p.push(*w, i as u64);
-        }
-        classify(&mut p);
-        p
-    }
-
-    #[test]
-    fn finalize_rebases_pos_to_centroid_without_moving_world_geometry() {
-        let world =
-            [Vector2::new(100.0, 50.0), Vector2::new(220.0, 64.0), Vector2::new(300.0, 40.0)];
-        let mut p = InkPath::EMPTY;
-        p.owner = 0;
-        p.drawing = true;
-        for (i, w) in world.iter().enumerate() {
-            p.push(*w, i as u64);
-        }
-        assert_eq!(p.pos, Vector2::ZERO, "while drawing local == world");
-        finalize_path(&mut p);
-        let c = (world[0] + world[1] + world[2]) / 3.0;
-        assert!((p.pos - c).length() < 1e-3, "pos is the node centroid");
-        for (i, w) in world.iter().enumerate() {
-            assert!((p.world_pt(i) - *w).length() < 1e-3, "world_pt {i} unmoved by rebase");
-        }
-    }
-
-    #[test]
-    fn rebased_path_collides_identically_to_world_space_path() {
-        let world = [
-            Vector2::new(100.0, 400.0),
-            Vector2::new(260.0, 400.0), // flat floor span
-            Vector2::new(262.0, 250.0), // near-vertical wall up
-        ];
-        let control = raw_path(&world); // pos = ZERO, pts world (the old representation)
-        let mut rebased = control;
-        finalize_path(&mut rebased);
-        for x in [100.0f32, 150.0, 200.0, 259.0] {
-            let a = ink_floor_y_at(&control, x);
-            let b = ink_floor_y_at(&rebased, x);
-            match (a, b) {
-                (Some(ya), Some(yb)) => assert!((ya - yb).abs() < 1e-3, "floor y at {x}"),
-                (a, b) => assert_eq!(a.is_some(), b.is_some(), "floor presence at {x}"),
-            }
-        }
-        // wall block: approach the near-vertical segment from the left at its mid height
-        let hit_c = ink_wall_block(&control, 220.0, Vector2::new(258.0, 340.0), 10.0, 20.0);
-        let hit_r = ink_wall_block(&rebased, 220.0, Vector2::new(258.0, 340.0), 10.0, 20.0);
-        match (hit_c, hit_r) {
-            (Some((xa, na)), Some((xb, nb))) => {
-                assert!((xa - xb).abs() < 1e-3);
-                assert_eq!(na, nb);
-            }
-            (a, b) => assert_eq!(a.is_some(), b.is_some(), "wall block presence"),
-        }
-    }
-
-
-    #[test]
-    fn finalize_computes_mass_from_length_times_density() {
-        let world =
-            [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(100.0, 50.0)];
-        let mut p = InkPath::EMPTY;
-        p.owner = 0;
-        p.drawing = true;
-        for (i, w) in world.iter().enumerate() {
-            p.push(*w, i as u64);
-        }
-        assert_eq!(p.mass, 0.0, "no mass while drawing");
-        finalize_path(&mut p);
-        assert!((p.mass - 150.0 * p.props.density).abs() < 1e-2, "mass = length x density, got {}", p.mass);
-
-        // a zero-density material never becomes a body, even finalized (baked stage preset shape)
-        let mut baked = InkPath::EMPTY;
-        baked.props.density = 0.0;
-        for (i, w) in world.iter().enumerate() {
-            baked.push(*w, i as u64);
-        }
-        finalize_path(&mut baked);
-        assert_eq!(baked.mass, 0.0);
-        assert!(!baked.traveling());
-    }
-
-
-    /// A small finalized body-stroke centered at `at` (a 60px flat bar), ready to fly.
-    fn body_at(at: Vector2) -> InkPath {
-        let mut p = InkPath::EMPTY;
-        p.owner = 0;
-        p.drawing = true;
-        p.push(at + Vector2::new(-30.0, 0.0), 0);
-        p.push(at + Vector2::new(30.0, 0.0), 1);
-        finalize_path(&mut p);
-        p
-    }
-
-    #[test]
-    fn traveling_ink_arcs_and_locks_on_the_ground() {
-        let t = crate::Tune::default();
-        let mut p = body_at(Vector2::new(600.0, 300.0));
-        p.vel = Vector2::new(2.0, -4.0); // lobbed up-right
-        let before = p.pos;
-        let empty = [InkPath::EMPTY; MAX_DRAWN];
-        let mut frames = 0;
-        while p.traveling() && frames < 1200 {
-            integrate_ink(&mut p, &empty, 0, &t);
-            frames += 1;
-        }
-        assert!(!p.traveling(), "ink settled within {frames} frames");
-        assert!(p.pos.x > before.x, "carried its horizontal momentum");
-        // roll spin can settle the body TILTED with an end hanging past the platform edge, so the
-        // guarantee is: the snapped node rests ON a top it spans — not that the whole body is flat.
-        let on_a_top = (0..p.len as usize).any(|i| {
-            let w = p.world_pt(i);
-            PLATFORMS.iter().any(|pl| (w.y - pl.y).abs() < 1e-2 && w.x >= pl.left && w.x <= pl.right)
-        });
-        assert!(on_a_top, "a node sits ON a platform top (pos {:?}, rot {})", p.pos, p.rot);
-    }
-
-    #[test]
-    fn off_stage_traveling_ink_falls_to_the_blast_floor_and_dies() {
-        let t = crate::Tune::default();
-        let mut p = body_at(Vector2::new(FLOOR_RIGHT + 400.0, 300.0)); // past the stage edge
-        p.vel = Vector2::new(0.0, 1.0);
-        let empty = [InkPath::EMPTY; MAX_DRAWN];
-        for _ in 0..2000 {
-            integrate_ink(&mut p, &empty, 0, &t);
-            if !p.active() {
-                break;
-            }
-        }
-        assert!(!p.active(), "no surface off-stage: ink falls past BLAST_Y and despawns");
-    }
-
-    #[test]
-    fn blast_zone_is_the_aabb_of_still_zone_ink_and_prunes_outsiders() {
-        let mut n = crate::SimState::spawn();
-        // zone ink: a bar around x=600 marks the zone
-        let mut zone_ink = body_at(Vector2::new(600.0, 500.0));
-        zone_ink.props.zone = true;
-        n.paths[0] = zone_ink;
-        // pencil ink inside the zone survives; pencil ink far outside dies
-        n.paths[1] = body_at(Vector2::new(600.0, 500.0));
-        n.paths[2] = body_at(Vector2::new(2500.0, 500.0));
-        // traveling ink outside is exempt until it settles
-        let mut flying = body_at(Vector2::new(2500.0, 200.0));
-        flying.vel = Vector2::new(1.0, 1.0);
-        n.paths[3] = flying;
-
-        let (lo, hi) = ink_blast_zone(&n.paths).expect("zone ink defines a zone");
-        assert!((lo.x - 570.0).abs() < 1e-3 && (hi.x - 630.0).abs() < 1e-3, "AABB of the zone bar");
-
-        prune_outside(&mut n);
-        assert!(n.paths[1].active(), "still ink inside the zone survives");
-        assert!(!n.paths[2].active(), "still ink outside the zone is pruned");
-        assert!(n.paths[3].active(), "traveling ink is exempt");
-    }
-
-    #[test]
-    fn without_zone_ink_the_static_blast_frame_bounds_pruning() {
-        let mut n = crate::SimState::spawn();
-        n.paths[0] = body_at(Vector2::new(600.0, 500.0)); // well inside the frame
-        n.paths[1] = body_at(Vector2::new(BLAST_RIGHT + 300.0, 500.0)); // past the right edge
-        assert!(ink_blast_zone(&n.paths).is_none(), "no zone material down");
-        prune_outside(&mut n);
-        assert!(n.paths[0].active());
-        assert!(!n.paths[1].active());
-    }
-
-    #[test]
-    fn empty_and_baked_paths_are_not_bodies() {
-        let p = InkPath::EMPTY;
-        assert_eq!(p.mass, 0.0);
-        assert!(!p.traveling());
-        let mut moving = p;
-        moving.vel = Vector2::new(5.0, 0.0);
-        assert!(!moving.traveling(), "mass 0 never travels even with vel set");
-    }
-
-    #[test]
-    fn tetris_material_never_expires() {
-        let t = crate::Tune::default();
-        assert!(t.strokes.get(StrokeRegistry::TETRIS_ROW) == StrokeProps::TETRIS, "registry row 1");
-        let mut n = crate::SimState::spawn();
-        let mut perm = body_at(Vector2::new(600.0, 500.0));
-        perm.props = StrokeProps::TETRIS;
-        n.paths[0] = perm;
-        n.paths[1] = body_at(Vector2::new(500.0, 500.0)); // control: a pencil stroke, expires
-        n.tick = StrokeProps::PEN.stroke_life as u64 + 100; // well past the pencil's life
-        let inputs = crate::InputFrame::default();
-        update_paths(&mut n, &[&inputs, &inputs], &t);
-        assert!(n.paths[0].active(), "stroke_life < 0 = never expires");
-        assert!(!n.paths[1].active(), "the pencil control decayed");
-    }
-
-    #[test]
-    fn weak_strike_shakes_without_unlocking_and_strong_strike_launches() {
-        let t = crate::Tune::default();
-        let mut ink = body_at(Vector2::new(600.0, 500.0));
-        // weak: the laser bolt's near-flat chip on a fresh stroke (center contact: no torque)
-        resolve_hit_ink(&t.laser.hit, t.laser.hit.damage, 1.0, ink.pos, &mut ink, &t);
-        assert_eq!(ink.vel, Vector2::ZERO, "below ink_launch_speed: still locked");
-        assert!(ink.shake > 0, "shakes as its hitstun");
-        assert!(ink.hp > 0.0, "chip damage builds hp");
-        // strong: the item-throw hit launches; an off-center contact spins it (the soccer ball)
-        let hp_before = ink.hp;
-        let corner = ink.world_pt(0);
-        resolve_hit_ink(&t.throw_item.hit, t.throw_item.hit.damage, 1.0, corner, &mut ink, &t);
-        assert!(ink.traveling(), "a real hit un-locks the body");
-        assert!(ink.vel.x > 0.0 && ink.vel.y < 0.0, "launched up-and-out toward facing");
-        assert!(ink.omega != 0.0, "an off-center hit torques the body");
-        assert!(ink.hp > hp_before);
-    }
-
-    #[test]
-    fn strikes_never_touch_baked_or_still_authored_ink() {
-        let t = crate::Tune::default();
-        let mut baked = body_at(Vector2::new(600.0, 500.0));
-        baked.mass = 0.0; // baked stage sentinel
-        resolve_hit_ink(&t.throw_item.hit, 9.0, 1.0, baked.pos, &mut baked, &t);
-        assert_eq!(baked.vel, Vector2::ZERO);
-        assert_eq!(baked.hp, 0.0);
-
-        let mut drawing = body_at(Vector2::new(600.0, 500.0));
-        drawing.drawing = true;
-        resolve_hit_ink(&t.throw_item.hit, 9.0, 1.0, drawing.pos, &mut drawing, &t);
-        assert_eq!(drawing.vel, Vector2::ZERO);
-        assert_eq!(drawing.hp, 0.0);
-    }
-
-    #[test]
-    fn simplify_drops_collinear_points_and_keeps_bends() {
-        // a flat run with redundant midpoints, then a sharp bend up
-        let pts = [
-            Vector2::new(0.0, 0.0),
-            Vector2::new(50.0, 0.1),  // ~collinear: dropped
-            Vector2::new(100.0, 0.0),
-            Vector2::new(150.0, 0.2), // ~collinear: dropped
-            Vector2::new(200.0, 0.0),
-            Vector2::new(200.0, -100.0), // the bend endpoint (kept: last)
-        ];
-        let out = simplify_polyline(&pts, 2.0);
-        assert_eq!(out.first(), Some(&pts[0]), "first endpoint kept");
-        assert_eq!(out.last(), Some(&pts[5]), "last endpoint kept");
-        assert!(out.contains(&pts[4]), "the corner vertex survives");
-        assert!(out.len() <= 3, "wobble collapses, got {:?}", out);
-        // a real curve keeps enough points to stay within eps
-        let arc: Vec<Vector2> =
-            (0..=10).map(|i| { let a = i as f32 * 0.31; Vector2::new(a.cos() * 100.0, a.sin() * 100.0) }).collect();
-        let slim = simplify_polyline(&arc, 6.0); // 2-segment sagitta ~4.8px < eps: alternates drop
-        assert!(slim.len() > 3 && slim.len() < arc.len(), "curve thins but keeps its bends: {}", slim.len());
-    }
-
-    #[test]
-    fn rehydrated_stroke_matches_a_drawn_one() {
-        let t = crate::Tune::default();
-        let world = [
-            Vector2::new(400.0, 500.0),
-            Vector2::new(500.0, 500.0),
-            Vector2::new(500.0, 400.0),
-        ];
-        let p = rehydrate_stroke(&world, StrokeRegistry::TETRIS_ROW, 0, &t);
-        assert!(p.active() && !p.drawing);
-        assert!(p.mass > 0.0, "a body on arrival");
-        assert!(p.props == StrokeProps::TETRIS, "material off the registry row");
-        for (i, w) in world.iter().enumerate() {
-            assert!((p.world_pt(i) - *w).length() < 1e-3, "world geometry preserved");
-        }
-        assert!(p.class[0] == SegClass::Floor || p.class[0] == SegClass::Ledge, "classified on load");
-    }
-
-    #[test]
-    fn tetromino_is_a_closed_traveling_body() {
-        let t = crate::Tune::default();
-        for shape in 0..TETROMINO_SHAPES {
-            let p = tetromino_path(
-                shape,
-                Vector2::new(600.0, 300.0),
-                Vector2::new(5.0, -8.0),
-                StrokeProps::TETRIS,
-                0,
-                7,
-            );
-            let n = p.len as usize;
-            assert!(p.traveling(), "shape {shape}: traveling from birth");
-            assert!(p.mass > 0.0, "shape {shape}: a real body");
-            assert!(
-                (p.world_pt(0) - p.world_pt(n - 1)).length() < 1e-3,
-                "shape {shape}: outline closes on itself"
-            );
-            assert!(
-                (0..n - 1).any(|s| p.class[s] == SegClass::Floor),
-                "shape {shape}: has a standable top"
-            );
-            // closed loop + TETRIS ledge_curve: no seam lips, no corner lips — all-Floor tops
-            // render blue, right-angle corners are never grabbable yellow.
-            assert!(
-                (0..n - 1).all(|s| p.class[s] != SegClass::Ledge),
-                "shape {shape}: a closed piece has no grabbable Ledge"
-            );
-        }
-        // the O piece is character-sized: 2 cells = 100px across
-        let o = tetromino_path(1, Vector2::new(600.0, 300.0), Vector2::ZERO, StrokeProps::TETRIS, 0, 0);
-        let xs: Vec<f32> = (0..o.len as usize).map(|i| o.world_pt(i).x).collect();
-        let w = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
-        assert!((w - 2.0 * TETRIS_CELL).abs() < 1e-3, "O width = 2 cells, got {w}");
-        let _ = t;
-    }
-
-    #[test]
-    fn lobbed_piece_stacks_on_still_ink() {
-        let t = crate::Tune::default();
-        let mut paths = [InkPath::EMPTY; MAX_DRAWN];
-        // a settled WIDE bar hovering above the floor (wider than the piece: settle tests nodes,
-        // so a pad narrower than the corner spacing would let corners straddle it). Placed at
-        // x=300 to stay clear of the stage's soft platforms.
-        let mut pad = InkPath::EMPTY;
-        pad.owner = 0;
-        pad.drawing = true;
-        pad.push(Vector2::new(150.0, 500.0), 0);
-        pad.push(Vector2::new(450.0, 500.0), 1);
-        finalize_path(&mut pad);
-        paths[0] = pad;
-        // an O piece dropped from above it
-        paths[1] = tetromino_path(1, Vector2::new(300.0, 300.0), Vector2::new(0.0, 1.0), StrokeProps::TETRIS, 0, 0);
-        let mut frames = 0;
-        while paths[1].traveling() && frames < 1200 {
-            let snap = paths;
-            integrate_ink(&mut paths[1], &snap, 1, &t);
-            frames += 1;
-        }
-        assert!(!paths[1].traveling(), "piece locked within {frames} frames");
-        let lowest = (0..paths[1].len as usize).map(|i| paths[1].world_pt(i).y).fold(f32::MIN, f32::max);
-        assert!(
-            (lowest - 500.0).abs() < 1e-2,
-            "piece bottom rests ON the bar (y=500), got {lowest} — the stack"
-        );
-    }
-
-    #[test]
-    fn firing_the_tetris_gun_spawns_a_piece_not_a_projectile() {
-        let t = crate::Tune::default();
-        let mut n = crate::SimState::spawn();
-        // hand P0 a tetris gun
-        crate::spawn_kind(&mut n, crate::ItemKind::TetrisGun, ToolKind::TrailPen, StrokeRegistry::TETRIS_ROW, &t);
-        let k = n.items.iter().position(|it| it.active()).unwrap();
-        n.items[k].owner = 0;
-        n.fighters[0].holding = k as i8;
-        let gas_before = n.items[k].gas;
-        crate::fire_gun(&mut n, 0, false, &t);
-        assert_eq!(n.items[k].gas, gas_before - 1.0, "one piece of ammo spent");
-        let piece = n.paths.iter().find(|p| p.active()).expect("a path slot claimed");
-        assert!(piece.traveling(), "the shot IS traveling ink");
-        assert!(piece.props == StrokeProps::TETRIS, "piece wears the permanent material");
-        assert_eq!(piece.owner, 0, "attributed to the shooter");
-        assert!(
-            n.items.iter().filter(|it| it.active()).count() == 1,
-            "no Item projectile spawned — the gun itself is the only item"
-        );
-    }
-
-    #[test]
-    fn full_board_evicts_the_oldest_stroke_and_a_dry_fire_keeps_ammo() {
-        let t = crate::Tune::default();
-        let mut n = crate::SimState::spawn();
-        crate::spawn_kind(&mut n, crate::ItemKind::TetrisGun, ToolKind::TrailPen, StrokeRegistry::TETRIS_ROW, &t);
-        let k = n.items.iter().position(|it| it.active()).unwrap();
-        n.items[k].owner = 0;
-        n.fighters[0].holding = k as i8;
-        // every path slot taken by a settled player stroke; slot 5 is the OLDEST (smallest born)
-        for i in 0..MAX_DRAWN {
-            let mut p = body_at(Vector2::new(200.0 + 40.0 * i as f32, 400.0));
-            p.born[0] = if i == 5 { 1 } else { 100 + i as u64 };
-            n.paths[i] = p;
-        }
-        let gas = n.items[k].gas;
-        crate::fire_gun(&mut n, 0, false, &t);
-        assert_eq!(n.items[k].gas, gas - 1.0, "the shot happened: ammo spent");
-        assert!(n.paths[5].traveling(), "the oldest stroke's slot now holds the flying piece");
-        assert!(n.paths[5].props == StrokeProps::TETRIS, "and it wears the piece material");
-
-        // nothing evictable (all baked stage strokes): the shot never happens, ammo stays
-        let mut n2 = crate::SimState::spawn();
-        crate::spawn_kind(&mut n2, crate::ItemKind::TetrisGun, ToolKind::TrailPen, StrokeRegistry::TETRIS_ROW, &t);
-        let k2 = n2.items.iter().position(|it| it.active()).unwrap();
-        n2.items[k2].owner = 0;
-        n2.fighters[0].holding = k2 as i8;
-        for i in 0..MAX_DRAWN {
-            let mut p = body_at(Vector2::new(200.0 + 40.0 * i as f32, 400.0));
-            p.owner = -1;
-            n2.paths[i] = p;
-        }
-        let gas2 = n2.items[k2].gas;
-        crate::fire_gun(&mut n2, 0, false, &t);
-        assert_eq!(n2.items[k2].gas, gas2, "dry fire against an un-evictable board keeps the ammo");
-        assert!(n2.paths.iter().all(|p| !p.traveling()), "and lobs nothing");
-    }
-
-    #[test]
-    fn strike_ink_hits_by_contact_and_reports_it() {
-        let t = crate::Tune::default();
-        let mut paths = [InkPath::EMPTY; MAX_DRAWN];
-        paths[0] = body_at(Vector2::new(600.0, 500.0)); // 60px bar at y=500
-        let hb = t.throw_item.hit;
-        // graze the bar's midpoint
-        assert!(strike_ink(&mut paths, Vector2::new(600.0, 510.0), hb.r, &hb, hb.damage, 1.0, &t));
-        assert!(paths[0].traveling());
-        // far away: no contact
-        let mut paths2 = [InkPath::EMPTY; MAX_DRAWN];
-        paths2[0] = body_at(Vector2::new(600.0, 500.0));
-        assert!(!strike_ink(&mut paths2, Vector2::new(100.0, 100.0), hb.r, &hb, hb.damage, 1.0, &t));
-        assert_eq!(paths2[0].hp, 0.0);
-    }
-}
+mod tests;

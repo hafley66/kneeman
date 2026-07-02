@@ -4,9 +4,11 @@
 //! restarts from a cached World (that is snapshot restore AND compaction). No IO, no clock, no RNG,
 //! deterministic iteration (BTreeMap). The rxjs analogue is `events$.pipe(scan(apply, genesis))`.
 
-use crate::world::{canon, event_id, AssetId, BuildVersion, EventId, Node, PlayerId, Schema, Seq, WorldEvent};
-use serde::{Deserialize, Serialize};
+use crate::world::{
+    canon, event_id, AssetId, BuildVersion, EventId, Node, PlayerId, Schema, Seq, WorldEvent,
+};
 use crate::{SegClass, Vector2};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// MVP built segment (subset of a real forge stroke): enough to prove place/erase/revert fold.
@@ -42,11 +44,11 @@ pub struct Player {
 /// `Serialize` so a snapshot blob (lock 6 / §4.5) is just `canon(&World)`.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct World {
-    pub version: BuildVersion,          // moves on `Upgrade` — fold HEAD == the world's version
+    pub version: BuildVersion, // moves on `Upgrade` — fold HEAD == the world's version
     pub players: BTreeMap<PlayerId, Player>, // players ARE world state; ink is owned by them
     pub platforms: BTreeMap<EventId, Plat>,
     pub rules: BTreeMap<u16, f32>,
-    pub bg: Option<AssetId>,            // content-addressed background; None = the stage's own backdrop
+    pub bg: Option<AssetId>, // content-addressed background; None = the stage's own backdrop
     pub strokes: BTreeMap<EventId, Stroke>, // permanent player ink, keyed like platforms (appended LAST: positional bincode)
 }
 
@@ -67,8 +69,22 @@ impl World {
 /// (git-revert), never a mutation of history.
 pub fn apply(w: &mut World, n: &Node) {
     match &n.ev {
-        WorldEvent::PlacePlatform { at, len, class, owner, .. } => {
-            w.platforms.insert(n.id, Plat { at: *at, len: *len, class: *class, owner: *owner });
+        WorldEvent::PlacePlatform {
+            at,
+            len,
+            class,
+            owner,
+            ..
+        } => {
+            w.platforms.insert(
+                n.id,
+                Plat {
+                    at: *at,
+                    len: *len,
+                    class: *class,
+                    owner: *owner,
+                },
+            );
         }
         WorldEvent::ErasePlatform { placed } => {
             w.platforms.remove(placed);
@@ -84,10 +100,21 @@ pub fn apply(w: &mut World, n: &Node) {
             w.version = *to;
         }
         WorldEvent::Reset { .. } => {} // no-op here; `fold` re-folds the prefix (needs the whole log)
-        WorldEvent::PlayerJoin { player, name, color, char_pick } => {
+        WorldEvent::PlayerJoin {
+            player,
+            name,
+            color,
+            char_pick,
+        } => {
             w.players.insert(
                 *player,
-                Player { id: *player, name: name.clone(), color: *color, char_pick: *char_pick, online: true },
+                Player {
+                    id: *player,
+                    name: name.clone(),
+                    color: *color,
+                    char_pick: *char_pick,
+                    online: true,
+                },
             );
         }
         WorldEvent::PlayerLeave { player } => {
@@ -99,7 +126,14 @@ pub fn apply(w: &mut World, n: &Node) {
             w.bg = *bg; // owner changed the backdrop; last write wins (folded, not the frozen seed)
         }
         WorldEvent::AddStroke { owner, stroke, pts } => {
-            w.strokes.insert(n.id, Stroke { owner: *owner, stroke: *stroke, pts: pts.clone() });
+            w.strokes.insert(
+                n.id,
+                Stroke {
+                    owner: *owner,
+                    stroke: *stroke,
+                    pts: pts.clone(),
+                },
+            );
         }
     }
 }
@@ -110,7 +144,10 @@ pub fn fold(build: BuildVersion, nodes: &[Node]) -> World {
     for (i, n) in nodes.iter().enumerate() {
         if let WorldEvent::Reset { to } = &n.ev {
             // cut = index just past `to` in the already-seen prefix; unknown target -> back to genesis.
-            let cut = nodes[..i].iter().position(|m| m.id == *to).map_or(0, |p| p + 1);
+            let cut = nodes[..i]
+                .iter()
+                .position(|m| m.id == *to)
+                .map_or(0, |p| p + 1);
             w = fold(build, &nodes[..cut]);
         } else {
             apply(&mut w, n);
@@ -135,7 +172,12 @@ pub fn chain(events: &[WorldEvent]) -> Vec<Node> {
     for (i, ev) in events.iter().enumerate() {
         let payload = canon(ev);
         let id = event_id(parent, Schema(1), &payload);
-        out.push(Node { id, parent, seq: Seq(i as u64), ev: ev.clone() });
+        out.push(Node {
+            id,
+            parent,
+            seq: Seq(i as u64),
+            ev: ev.clone(),
+        });
         parent = Some(id);
     }
     out
@@ -164,8 +206,12 @@ pub struct Ingestor {
 
 impl Ingestor {
     pub fn ingest(&mut self, incoming: &[Node]) {
-        let known: HashSet<EventId> =
-            self.chain.iter().chain(self.orphans.iter()).map(|n| n.id).collect();
+        let known: HashSet<EventId> = self
+            .chain
+            .iter()
+            .chain(self.orphans.iter())
+            .map(|n| n.id)
+            .collect();
         for n in incoming {
             if !known.contains(&n.id) {
                 self.orphans.push(n.clone());
@@ -279,7 +325,10 @@ mod tests {
 
     #[test]
     fn upgrade_moves_the_version() {
-        let nodes = chain(&[WorldEvent::Upgrade { to: BuildVersion(7), mig: crate::world::MigrationId(1) }]);
+        let nodes = chain(&[WorldEvent::Upgrade {
+            to: BuildVersion(7),
+            mig: crate::world::MigrationId(1),
+        }]);
         assert_eq!(fold(B, &nodes).version, BuildVersion(7)); // fold HEAD == world version
     }
 
@@ -294,12 +343,20 @@ mod tests {
             owner: pid,
         };
         let nodes = chain(&[
-            WorldEvent::PlayerJoin { player: pid, name: "kip".into(), color: 0xAABBCCDD, char_pick: 2 },
+            WorldEvent::PlayerJoin {
+                player: pid,
+                name: "kip".into(),
+                color: 0xAABBCCDD,
+                char_pick: 2,
+            },
             owned,
             WorldEvent::PlayerLeave { player: pid },
         ]);
         let w = fold(B, &nodes);
-        let p = w.players.get(&pid).expect("player still an entity after leaving");
+        let p = w
+            .players
+            .get(&pid)
+            .expect("player still an entity after leaving");
         assert!(!p.online); // settled leave marks offline
         assert_eq!(p.name, "kip"); // display data preserved
         assert_eq!(w.platforms.len(), 1); // logging off is NOT a delete — their ink stays
@@ -316,7 +373,10 @@ mod tests {
         ]);
         assert_eq!(fold(B, &nodes).bg, Some(b));
         // clearing back to the stage default is just another event
-        let cleared = chain(&[WorldEvent::SetBackground { bg: Some(a) }, WorldEvent::SetBackground { bg: None }]);
+        let cleared = chain(&[
+            WorldEvent::SetBackground { bg: Some(a) },
+            WorldEvent::SetBackground { bg: None },
+        ]);
         assert_eq!(fold(B, &cleared).bg, None);
     }
 
@@ -343,8 +403,14 @@ mod tests {
     #[test]
     fn setrule_folds() {
         let nodes = chain(&[
-            WorldEvent::SetRule { key: RuleKey(3), val: RuleVal(1.0) },
-            WorldEvent::SetRule { key: RuleKey(3), val: RuleVal(2.0) }, // last write wins
+            WorldEvent::SetRule {
+                key: RuleKey(3),
+                val: RuleVal(1.0),
+            },
+            WorldEvent::SetRule {
+                key: RuleKey(3),
+                val: RuleVal(2.0),
+            }, // last write wins
         ]);
         assert_eq!(fold(B, &nodes).rules.get(&3), Some(&2.0));
     }
@@ -377,7 +443,12 @@ mod tests {
         let mk = |x: f32| {
             let ev = place(x);
             let id = event_id(Some(base[1].id), Schema(1), &crate::world::canon(&ev));
-            Node { id, parent: Some(base[1].id), seq: crate::world::Seq(2), ev }
+            Node {
+                id,
+                parent: Some(base[1].id),
+                seq: crate::world::Seq(2),
+                ev,
+            }
         };
         let (a, b) = (mk(3.0), mk(4.0));
         let mut pool = base.clone();

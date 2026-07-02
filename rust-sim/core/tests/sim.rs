@@ -72,7 +72,11 @@ fn settled() -> (SimState, Tune) {
     for _ in 0..120 {
         s = step(&s, &[&idle(), &idle()], &t);
     }
-    assert_eq!(s.fighters[0].state, CharState::Stand, "fighter should settle to Stand");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Stand,
+        "fighter should settle to Stand"
+    );
     (s, t)
 }
 
@@ -105,7 +109,8 @@ fn replay_is_deterministic() {
     let b = drive(&script);
     assert_eq!(a, b, "same input log must produce an identical trace");
     assert!(
-        a.iter().all(|s| s.px.iter().chain(&s.py).all(|v| v.is_finite())),
+        a.iter()
+            .all(|s| s.px.iter().chain(&s.py).all(|v| v.is_finite())),
         "sim produced a non-finite position"
     );
 }
@@ -116,8 +121,11 @@ fn neutral_input_settles_on_the_floor() {
     let a = trace[trace.len() - 2];
     let b = trace[trace.len() - 1];
     // ignore `tick` (a free-running counter); everything physical should be at a fixed point.
-    assert_eq!((a.state, a.px, a.py, a.dmg, a.holding), (b.state, b.px, b.py, b.dmg, b.holding),
-        "with neutral input the sim should reach a fixed point");
+    assert_eq!(
+        (a.state, a.px, a.py, a.dmg, a.holding),
+        (b.state, b.px, b.py, b.dmg, b.holding),
+        "with neutral input the sim should reach a fixed point"
+    );
     assert_eq!(b.state[0], CharState::Stand as u8, "settles into Stand");
 }
 
@@ -128,13 +136,26 @@ fn jump_leaves_the_ground() {
     let (mut s, t) = settled();
     let ground = s.fighters[0].pos.y;
     // full hop: press + hold for the jumpsquat, then keep holding through takeoff.
-    s = step(&s, &[&press(|i| { i.jump = true; i.jump_held = true; }), &idle()], &t);
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
     let mut lowest = s.fighters[0].pos.y;
     for _ in 0..40 {
         s = step(&s, &[&press(|i| i.jump_held = true), &idle()], &t);
         lowest = lowest.min(s.fighters[0].pos.y);
     }
-    assert!(lowest < ground - 50.0, "fighter should rise well above the floor (got {lowest} vs {ground})");
+    assert!(
+        lowest < ground - 50.0,
+        "fighter should rise well above the floor (got {lowest} vs {ground})"
+    );
 }
 
 // These three lock the buffer feel the unit tests above don't reach: the auto-short-hop aerial
@@ -145,7 +166,18 @@ fn jump_leaves_the_ground() {
 fn jump_plus_attack_autohops_into_an_aerial() {
     let (mut s, t) = settled();
     // same-frame jump + attack with empty hands = auto short-hop aerial
-    s = step(&s, &[&press(|i| { i.jump = true; i.jump_held = true; i.attack = true; }), &idle()], &t);
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
     let mut saw_aerial = false;
     for _ in 0..14 {
         s = step(&s, &[&press(|i| i.jump_held = true), &idle()], &t);
@@ -155,59 +187,129 @@ fn jump_plus_attack_autohops_into_an_aerial() {
         }
     }
     assert!(saw_aerial, "jump+attack should auto-hop into an aerial");
-    assert!(s.fighters[0].autohop_aerial, "the auto-hop aerial should be tagged for reduced damage");
+    assert!(
+        s.fighters[0].autohop_aerial,
+        "the auto-hop aerial should be tagged for reduced damage"
+    );
 }
 
 #[test]
 fn second_jump_in_air_is_an_air_jump() {
     let (mut s, t) = settled();
-    s = step(&s, &[&press(|i| { i.jump = true; i.jump_held = true; }), &idle()], &t);
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
     for _ in 0..8 {
         s = step(&s, &[&press(|i| i.jump_held = true), &idle()], &t);
     }
-    assert_eq!(s.fighters[0].state, CharState::Air, "should be airborne after the hop");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Air,
+        "should be airborne after the hop"
+    );
     let before = s.fighters[0].air_jumps;
     s = step(&s, &[&idle(), &idle()], &t); // release
-    s = step(&s, &[&press(|i| { i.jump = true; i.jump_held = true; }), &idle()], &t);
-    assert_eq!(s.fighters[0].air_jumps, before - 1, "the second jump should spend an air jump");
-    assert!(s.fighters[0].vel.y < 0.0, "the air jump should drive the fighter upward");
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(
+        s.fighters[0].air_jumps,
+        before - 1,
+        "the second jump should spend an air jump"
+    );
+    assert!(
+        s.fighters[0].vel.y < 0.0,
+        "the air jump should drive the fighter upward"
+    );
 }
 
 #[test]
 fn airdodge_into_the_ground_wavedashes() {
     let (mut s, t) = settled();
     // jump, then airdodge down-toward during the jumpsquat = wavedash out of the squat
-    s = step(&s, &[&press(|i| { i.jump = true; i.jump_held = true; }), &idle()], &t);
-    s = step(&s, &[&press(|i| {
-        i.shield_pressed = true;
-        i.dir = 1.0;
-        i.aim_y = 1.0; // down-forward (screen y is positive downward)
-    }), &idle()], &t);
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.shield_pressed = true;
+                i.dir = 1.0;
+                i.aim_y = 1.0; // down-forward (screen y is positive downward)
+            }),
+            &idle(),
+        ],
+        &t,
+    );
     let mut grounded_with_slide = false;
     for _ in 0..20 {
         s = step(&s, &[&idle(), &idle()], &t);
         let f = &s.fighters[0];
-        if !matches!(f.state, CharState::Air | CharState::AirDodge | CharState::JumpSquat)
-            && f.vel.x.abs() > 1.0
+        if !matches!(
+            f.state,
+            CharState::Air | CharState::AirDodge | CharState::JumpSquat
+        ) && f.vel.x.abs() > 1.0
         {
             grounded_with_slide = true;
             break;
         }
     }
-    assert!(grounded_with_slide, "an airdodge into the floor should slide along the ground");
+    assert!(
+        grounded_with_slide,
+        "an airdodge into the floor should slide along the ground"
+    );
 }
 
 #[test]
 fn grounded_attack_enters_jab() {
     let (s, t) = settled();
     let after = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
-    assert_eq!(after.fighters[0].state, CharState::Jab, "grounded attack should start a jab");
+    assert_eq!(
+        after.fighters[0].state,
+        CharState::Jab,
+        "grounded attack should start a jab"
+    );
 }
 
 #[test]
 fn down_plus_attack_enters_dtilt() {
     let (s, t) = settled();
-    let after = step(&s, &[&press(|i| { i.attack = true; i.down = true; }), &idle()], &t);
+    let after = step(
+        &s,
+        &[
+            &press(|i| {
+                i.attack = true;
+                i.down = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
     assert_eq!(
         after.fighters[0].state,
         CharState::Dtilt,
@@ -228,8 +330,15 @@ fn on_soft_platform() -> (SimState, Tune) {
     for _ in 0..60 {
         s = step(&s, &[&idle(), &idle()], &t);
     }
-    assert_eq!(s.fighters[0].state, CharState::Stand, "should land + settle on the soft platform");
-    assert_eq!(s.fighters[0].ground_plat, 1, "should be standing on the left soft platform");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Stand,
+        "should land + settle on the soft platform"
+    );
+    assert_eq!(
+        s.fighters[0].ground_plat, 1,
+        "should be standing on the left soft platform"
+    );
     (s, t)
 }
 
@@ -241,13 +350,26 @@ fn down_tap_drops_through_a_soft_platform() {
     let mut dropped = false;
     for f in 0..(t.plat_drop_window as usize + 4) {
         let tap = f == 0; // rising edge only on the first frame
-        s = step(&s, &[&press(|i| { i.down = true; i.down_pressed = tap; }), &idle()], &t);
+        s = step(
+            &s,
+            &[
+                &press(|i| {
+                    i.down = true;
+                    i.down_pressed = tap;
+                }),
+                &idle(),
+            ],
+            &t,
+        );
         if s.fighters[0].state == CharState::Air && s.fighters[0].ground_plat < 0 {
             dropped = true;
             break;
         }
     }
-    assert!(dropped, "a Down tap on a soft platform should drop through within the tilt-window");
+    assert!(
+        dropped,
+        "a Down tap on a soft platform should drop through within the tilt-window"
+    );
 }
 
 #[test]
@@ -263,20 +385,57 @@ fn holding_down_drops_even_without_a_press_edge() {
             break;
         }
     }
-    assert!(dropped, "holding Down on a soft platform must drop even if down_pressed never fired");
+    assert!(
+        dropped,
+        "holding Down on a soft platform must drop even if down_pressed never fired"
+    );
 }
 
 #[test]
 fn down_attack_in_the_window_dtilts_instead_of_dropping() {
     let (mut s, t) = on_soft_platform();
     // Frame 0: the Down tap crouches and arms the buffer — it must NOT drop yet.
-    s = step(&s, &[&press(|i| { i.down = true; i.down_pressed = true; }), &idle()], &t);
-    assert_eq!(s.fighters[0].state, CharState::Crouch, "the Down tap crouches first, no instant drop");
-    assert_eq!(s.fighters[0].ground_plat, 1, "still on the platform after the entry tap");
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.down = true;
+                i.down_pressed = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Crouch,
+        "the Down tap crouches first, no instant drop"
+    );
+    assert_eq!(
+        s.fighters[0].ground_plat, 1,
+        "still on the platform after the entry tap"
+    );
     // Frame 1 (inside plat_drop_window): Down + Attack converts to a Dtilt and cancels the drop.
-    s = step(&s, &[&press(|i| { i.down = true; i.attack = true; }), &idle()], &t);
-    assert_eq!(s.fighters[0].state, CharState::Dtilt, "Down+Attack in the window should dtilt");
-    assert_eq!(s.fighters[0].ground_plat, 1, "the dtilt must NOT drop through the platform");
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.down = true;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Dtilt,
+        "Down+Attack in the window should dtilt"
+    );
+    assert_eq!(
+        s.fighters[0].ground_plat, 1,
+        "the dtilt must NOT drop through the platform"
+    );
 }
 
 #[test]
@@ -289,8 +448,16 @@ fn classify_caches_floor_wall_and_grabbable_lip() {
     p.pts[2] = Vector2::new(120.0, 200.0);
     p.len = 3;
     classify(&mut p);
-    assert_eq!(p.class[0], SegClass::Ledge, "the flat open-end shelf is a grabbable lip");
-    assert_eq!(p.class[1], SegClass::Wall, "the steep drop classifies as a wall");
+    assert_eq!(
+        p.class[0],
+        SegClass::Ledge,
+        "the flat open-end shelf is a grabbable lip"
+    );
+    assert_eq!(
+        p.class[1],
+        SegClass::Wall,
+        "the steep drop classifies as a wall"
+    );
 }
 
 #[test]
@@ -307,16 +474,26 @@ fn fighter_lands_and_stands_on_a_drawn_ink_floor() {
     shelf.pts[1] = Vector2::new(260.0, 400.0);
     shelf.len = 2;
     classify(&mut shelf); // caches Floor/Ledge so collision can read it
-    assert!(matches!(shelf.class[0], SegClass::Floor | SegClass::Ledge), "flat shelf is walkable");
+    assert!(
+        matches!(shelf.class[0], SegClass::Floor | SegClass::Ledge),
+        "flat shelf is walkable"
+    );
     s.paths[0] = shelf;
     // fighter 0 now drops straight down onto the shelf and settles.
     for _ in 0..120 {
         s = step(&s, &[&idle(), &idle()], &t);
     }
     let f = &s.fighters[0];
-    assert_eq!(f.ground_ink, 0, "should be standing on the ink path, not fallen through");
+    assert_eq!(
+        f.ground_ink, 0,
+        "should be standing on the ink path, not fallen through"
+    );
     assert_eq!(f.state, CharState::Stand, "settles into Stand on the ink");
-    assert!((f.pos.y - 400.0).abs() < 2.0, "feet pinned to the ink surface (400), got {}", f.pos.y);
+    assert!(
+        (f.pos.y - 400.0).abs() < 2.0,
+        "feet pinned to the ink surface (400), got {}",
+        f.pos.y
+    );
 }
 
 #[test]
@@ -324,7 +501,7 @@ fn a_drawn_ink_wall_blocks_horizontal_movement() {
     let (mut s, t) = settled();
     let start = s.fighters[0].pos;
     let wall_x = start.x + 60.0; // just to the right, within a few walk-frames
-    // a near-vertical finalized ink stroke spanning the fighter's torso (feet at start.y, ECB ~140 tall).
+                                 // a near-vertical finalized ink stroke spanning the fighter's torso (feet at start.y, ECB ~140 tall).
     let mut wall = InkPath::EMPTY;
     wall.props = StrokeProps::PEN;
     wall.owner = 0;
@@ -332,7 +509,11 @@ fn a_drawn_ink_wall_blocks_horizontal_movement() {
     wall.pts[1] = Vector2::new(wall_x, start.y + 40.0);
     wall.len = 2;
     classify(&mut wall);
-    assert_eq!(wall.class[0], SegClass::Wall, "vertical stroke classifies as a wall");
+    assert_eq!(
+        wall.class[0],
+        SegClass::Wall,
+        "vertical stroke classifies as a wall"
+    );
     s.paths[0] = wall;
     // walk right into the wall for a while; the ECB right vert (38px) must stop at wall_x.
     for _ in 0..40 {
@@ -344,7 +525,10 @@ fn a_drawn_ink_wall_blocks_horizontal_movement() {
         "fighter should be pinned left of the ink wall (wall {wall_x}, got {})",
         f.pos.x
     );
-    assert!(f.pos.x > start.x, "but should have walked right up to the wall, not stayed put");
+    assert!(
+        f.pos.x > start.x,
+        "but should have walked right up to the wall, not stayed put"
+    );
 }
 
 #[test]
@@ -352,17 +536,26 @@ fn stroke_registry_resolves_by_id_and_falls_back_to_default() {
     // probe with force_wall: no built-in preset sets it, so it marks row 1 unambiguously
     // (solid stopped distinguishing rows when PEN itself became solid).
     let mut reg = StrokeRegistry::DEFAULT;
-    reg.presets[1] = StrokeProps { force_wall: true, ..StrokeProps::PEN };
+    reg.presets[1] = StrokeProps {
+        force_wall: true,
+        ..StrokeProps::PEN
+    };
     assert!(reg.get(1).force_wall, "id 1 resolves to its own preset");
     assert!(!reg.get(0).force_wall, "row 0 is the untouched default");
-    assert!(!reg.get(99).force_wall, "an out-of-range id falls back to the default row");
+    assert!(
+        !reg.get(99).force_wall,
+        "an out-of-range id falls back to the default row"
+    );
 }
 
 #[test]
 fn a_pen_stamps_its_registry_preset_onto_the_path() {
     let (mut s, mut t) = settled();
     // preset row 2 differs from the default (solid); the pen selects it via StrokeId.
-    t.strokes.presets[2] = StrokeProps { solid: true, ..StrokeProps::PEN };
+    t.strokes.presets[2] = StrokeProps {
+        solid: true,
+        ..StrokeProps::PEN
+    };
     s.fighters[0].holding = 0;
     s.items[0] = Item {
         kind: ItemKind::Pen,
@@ -373,10 +566,27 @@ fn a_pen_stamps_its_registry_preset_onto_the_path() {
         ..Item::EMPTY
     };
     for _ in 0..20 {
-        s = step(&s, &[&press(|i| { i.attack_held = true; i.dir = 1.0; }), &idle()], &t);
+        s = step(
+            &s,
+            &[
+                &press(|i| {
+                    i.attack_held = true;
+                    i.dir = 1.0;
+                }),
+                &idle(),
+            ],
+            &t,
+        );
     }
-    let path = s.paths.iter().find(|p| p.active() && p.owner == 0).expect("pen laid a path");
-    assert!(path.props.solid, "the path should inherit preset 2's material (solid), not the default");
+    let path = s
+        .paths
+        .iter()
+        .find(|p| p.active() && p.owner == 0)
+        .expect("pen laid a path");
+    assert!(
+        path.props.solid,
+        "the path should inherit preset 2's material (solid), not the default"
+    );
 }
 
 #[test]
@@ -399,8 +609,14 @@ fn holding_a_pen_and_attacking_lays_an_ink_path() {
         s = step(&s, &[&p0, &idle()], &t);
     }
     let path = s.paths.iter().find(|p| p.active() && p.owner == 0);
-    assert!(path.is_some(), "holding a pen and attacking should lay an ink path");
-    assert!(path.unwrap().len >= 2, "a moving trail pen should plant multiple nodes");
+    assert!(
+        path.is_some(),
+        "holding a pen and attacking should lay an ink path"
+    );
+    assert!(
+        path.unwrap().len >= 2,
+        "a moving trail pen should plant multiple nodes"
+    );
 }
 
 #[test]
@@ -420,8 +636,15 @@ fn attack_over_gun_picks_it_up() {
         thrown: false,
     };
     let after = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
-    assert_eq!(after.fighters[0].holding, 0, "attack over an unowned gun should pick it up");
-    assert_ne!(after.fighters[0].state, CharState::Jab, "pickup should not also jab");
+    assert_eq!(
+        after.fighters[0].holding, 0,
+        "attack over an unowned gun should pick it up"
+    );
+    assert_ne!(
+        after.fighters[0].state,
+        CharState::Jab,
+        "pickup should not also jab"
+    );
 }
 
 #[test]
@@ -441,8 +664,15 @@ fn grab_over_an_item_picks_it_up() {
         thrown: false,
     };
     let after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
-    assert_eq!(after.fighters[0].holding, 0, "grab over an unowned item should pick it up");
-    assert_ne!(after.fighters[0].state, CharState::Grab, "item grab should not start a fighter-grab");
+    assert_eq!(
+        after.fighters[0].holding, 0,
+        "grab over an unowned item should pick it up"
+    );
+    assert_ne!(
+        after.fighters[0].state,
+        CharState::Grab,
+        "item grab should not start a fighter-grab"
+    );
 }
 
 #[test]
@@ -464,7 +694,11 @@ fn firing_a_held_gun_spawns_a_bolt_and_spends_ammo() {
         thrown: false,
     };
     let after = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
-    let bolts = after.items.iter().filter(|x| x.kind == ItemKind::LaserBolt).count();
+    let bolts = after
+        .items
+        .iter()
+        .filter(|x| x.kind == ItemKind::LaserBolt)
+        .count();
     assert_eq!(bolts, 1, "one bolt should spawn");
     assert_eq!(after.items[0].gas, 15.0, "gas should decrement by one shot");
 }
@@ -488,7 +722,10 @@ fn grab_drops_a_held_gun() {
         thrown: false,
     };
     let after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
-    assert_eq!(after.fighters[0].holding, -1, "grab should drop the held item");
+    assert_eq!(
+        after.fighters[0].holding, -1,
+        "grab should drop the held item"
+    );
     assert!(after.items[0].owner < 0, "dropped gun becomes unowned");
 }
 
@@ -500,7 +737,10 @@ fn falling_past_the_blast_zone_respawns() {
     s.fighters[0].pos.y = 5000.0; // way past BLAST_Y
     s.fighters[0].damage = 88.0;
     let after = step(&s, &[&idle(), &idle()], &t);
-    assert!(after.fighters[0].pos.y <= spawn_y + 1.0, "should respawn back at the top");
+    assert!(
+        after.fighters[0].pos.y <= spawn_y + 1.0,
+        "should respawn back at the top"
+    );
     assert_eq!(after.fighters[0].damage, 0.0, "respawn resets damage");
 }
 
@@ -520,7 +760,10 @@ fn an_unowned_gun_off_stage_keeps_falling_and_despawns_at_the_blast_zone() {
     // downward velocity instead of dead-stopping.
     s = step(&s, &[&idle(), &idle()], &t);
     assert!(s.items[0].active(), "still in flight after one step");
-    assert!(s.items[0].vel.y > 0.0, "gravity pulls it down instead of resting on an invisible floor");
+    assert!(
+        s.items[0].vel.y > 0.0,
+        "gravity pulls it down instead of resting on an invisible floor"
+    );
     let mut fell_past_floor = false;
     let mut gone = false;
     for _ in 0..600 {
@@ -533,7 +776,10 @@ fn an_unowned_gun_off_stage_keeps_falling_and_despawns_at_the_blast_zone() {
             break;
         }
     }
-    assert!(fell_past_floor, "the gun should fall past GROUND_Y (no invisible floor off the span)");
+    assert!(
+        fell_past_floor,
+        "the gun should fall past GROUND_Y (no invisible floor off the span)"
+    );
     assert!(gone, "the gun should despawn after crossing the blast zone");
     assert!(!s.items[0].active(), "despawn = empty slot, quietly");
 }
@@ -556,8 +802,14 @@ fn a_bomb_off_stage_despawns_quietly_without_exploding() {
     let dmg0 = [s.fighters[0].damage, s.fighters[1].damage];
     // first step: it arcs down, it does not detonate on the invisible floor off the span.
     s = step(&s, &[&idle(), &idle()], &t);
-    assert!(s.items[0].active(), "bomb still falling after one step (no invisible-floor detonation)");
-    assert!(s.items[0].pos.y > 700.0, "bomb falls off the span instead of resting/detonating");
+    assert!(
+        s.items[0].active(),
+        "bomb still falling after one step (no invisible-floor detonation)"
+    );
+    assert!(
+        s.items[0].pos.y > 700.0,
+        "bomb falls off the span instead of resting/detonating"
+    );
     let mut gone = false;
     for _ in 0..600 {
         s = step(&s, &[&idle(), &idle()], &t);
@@ -566,10 +818,14 @@ fn a_bomb_off_stage_despawns_quietly_without_exploding() {
             break;
         }
     }
-    assert!(gone, "the bomb should despawn after crossing the blast zone");
+    assert!(
+        gone,
+        "the bomb should despawn after crossing the blast zone"
+    );
     assert!(!s.items[0].active(), "quiet despawn = empty slot");
     assert_eq!(
-        [s.fighters[0].damage, s.fighters[1].damage], dmg0,
+        [s.fighters[0].damage, s.fighters[1].damage],
+        dmg0,
         "a bomb that fell out of bounds must not explode or damage anyone"
     );
 }
@@ -605,7 +861,10 @@ fn an_empty_pen_settles_on_the_ground_then_despawns() {
             break;
         }
     }
-    assert!(gone, "an empty pen should despawn once it settles idle on the ground");
+    assert!(
+        gone,
+        "an empty pen should despawn once it settles idle on the ground"
+    );
 
     // a FULL pen resting on the floor must NOT unload — only an empty one does.
     let (mut s2, t2) = settled();
@@ -620,7 +879,10 @@ fn an_empty_pen_settles_on_the_ground_then_despawns() {
     for _ in 0..120 {
         s2 = step(&s2, &[&idle(), &idle()], &t2);
     }
-    assert!(s2.items[0].active(), "a full pen resting on the ground stays (only an empty pen unloads)");
+    assert!(
+        s2.items[0].active(),
+        "a full pen resting on the ground stays (only an empty pen unloads)"
+    );
     assert_eq!(s2.items[0].pos.y, 760.0, "the full pen rests on the floor");
 }
 
@@ -652,7 +914,10 @@ fn throwing_a_held_item_knocks_back_a_victim() {
         i.dir = 1.0;
     });
     s = step(&s, &[&throw, &idle()], &t);
-    assert!(s.items[0].thrown, "grab + a stick direction arms the held item as a throw");
+    assert!(
+        s.items[0].thrown,
+        "grab + a stick direction arms the held item as a throw"
+    );
     assert!(s.fighters[0].holding < 0, "the thrower released the item");
     // let it fly into the victim; it should damage + knock them back, then despawn.
     let mut hit = false;
@@ -663,8 +928,14 @@ fn throwing_a_held_item_knocks_back_a_victim() {
             break;
         }
     }
-    assert!(hit, "a thrown item should damage + knock back the victim it hits");
-    assert!(s.fighters[1].hitstun > 0 || s.fighters[1].vel.length() > 1.0, "victim took knockback");
+    assert!(
+        hit,
+        "a thrown item should damage + knock back the victim it hits"
+    );
+    assert!(
+        s.fighters[1].hitstun > 0 || s.fighters[1].vel.length() > 1.0,
+        "victim took knockback"
+    );
 }
 
 #[test]
@@ -682,8 +953,14 @@ fn a_neutral_grab_while_holding_soft_tosses_instead_of_throwing() {
     };
     // neutral grab (no stick): the gentle drop, NOT an armed throw.
     let after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
-    assert!(after.fighters[0].holding < 0, "neutral grab drops the held item");
-    assert!(!after.items[0].thrown, "a neutral grab is the soft toss, not an armed throw");
+    assert!(
+        after.fighters[0].holding < 0,
+        "neutral grab drops the held item"
+    );
+    assert!(
+        !after.items[0].thrown,
+        "a neutral grab is the soft toss, not an armed throw"
+    );
     assert!(after.items[0].owner < 0, "soft-tossed item is unowned");
 }
 
@@ -706,9 +983,19 @@ fn a_tumbling_body_bounces_off_the_floor() {
             break;
         }
     }
-    assert!(bounced, "a fast tumbling body should bounce (vel.y flips upward) off the floor");
-    assert_eq!(s.fighters[0].state, CharState::Air, "it stays airborne after the bounce (no Landing)");
-    assert!(s.fighters[0].ground_plat < 0, "the bounce did not pin it to a platform");
+    assert!(
+        bounced,
+        "a fast tumbling body should bounce (vel.y flips upward) off the floor"
+    );
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Air,
+        "it stays airborne after the bounce (no Landing)"
+    );
+    assert!(
+        s.fighters[0].ground_plat < 0,
+        "the bounce did not pin it to a platform"
+    );
 }
 
 #[test]
@@ -737,7 +1024,10 @@ fn special_on_ink_stays_pinned_to_the_ink() {
     }
     assert_eq!(s.fighters[0].ground_ink, 0, "standing on the drawn bar");
     let surf = s.fighters[0].pos.y;
-    assert!((surf - 600.0).abs() < 2.0, "feet on the ink surface, got {surf}");
+    assert!(
+        (surf - 600.0).abs() < 2.0,
+        "feet on the ink surface, got {surf}"
+    );
     // press B (neutral special) and ride the whole move out: never leave the bar's surface
     s = step(&s, &[&press(|i| i.special = true), &idle()], &t);
     for _ in 0..60 {
@@ -770,5 +1060,9 @@ fn a_jab_strikes_the_ink_it_touches() {
     for _ in 0..12 {
         s = step(&s, &[&idle(), &idle()], &t);
     }
-    assert!(s.paths[0].hp > 0.0, "the jab connected with the ink (hp = {})", s.paths[0].hp);
+    assert!(
+        s.paths[0].hp > 0.0,
+        "the jab connected with the ink (hp = {})",
+        s.paths[0].hp
+    );
 }

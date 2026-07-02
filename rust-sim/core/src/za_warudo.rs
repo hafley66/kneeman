@@ -5,13 +5,12 @@
 
 use crate::geo;
 use crate::{
-    Act, Action, CharState, Fighter, InkPath, InputFrame, Item, Lane, ThrowDir, Tune, Vector2,
-    DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y,
-    KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS, PLATFORMS, STAGE_BOTTOM,
-    STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, grab_ledge,
-    ink_floor_y_at, ink_wall_block, is_special, move_toward, nearest_pickup, out_of_bounds, respawn,
-    run_special, sign, try_special,
+    ink_floor_y_at, ink_wall_block, is_special, move_toward, nearest_pickup, out_of_bounds,
+    respawn, run_special, sign, try_special, Act, Action, CharState, Fighter, InkPath, InputFrame,
+    Item, Lane, ThrowDir, Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W,
+    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN,
+    MAX_ITEMS, PLATFORMS, STAGE_BOTTOM, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
@@ -20,7 +19,13 @@ const SLOPE_SLIDE_ACCEL: f32 = 900.0;
 
 /// Advance ONE fighter by one frame from its own input: buffer, state machine, integrate +
 /// stage collision. No cross-fighter combat (that is `resolve_combat`). Mutates in place.
-pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], paths: &[InkPath; MAX_DRAWN], i: &InputFrame, t: &Tune) -> Act {
+pub(crate) fn reduce_next_state(
+    f: &mut Fighter,
+    items: &[Item; MAX_ITEMS],
+    paths: &[InkPath; MAX_DRAWN],
+    i: &InputFrame,
+    t: &Tune,
+) -> Act {
     let mut n = *f;
     let prev = n.state;
     let mut force_reset = false; // re-enter same state (dash-dance) -> reset the frame timer
@@ -86,8 +91,10 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
         // wall hit, not skimming the stage top). Bounce arms a short tilt window the shell reads.
         let cy = n.pos.y - ECB_HALF_H;
         if n.tumble && cy > GROUND_Y && cy < STAGE_BOTTOM {
-            let hit_left = n.pos.x < FLOOR_LEFT && n.pos.x + ECB_HALF_W > FLOOR_LEFT && n.vel.x > 0.0;
-            let hit_right = n.pos.x > FLOOR_RIGHT && n.pos.x - ECB_HALF_W < FLOOR_RIGHT && n.vel.x < 0.0;
+            let hit_left =
+                n.pos.x < FLOOR_LEFT && n.pos.x + ECB_HALF_W > FLOOR_LEFT && n.vel.x > 0.0;
+            let hit_right =
+                n.pos.x > FLOOR_RIGHT && n.pos.x - ECB_HALF_W < FLOOR_RIGHT && n.vel.x < 0.0;
             if hit_left || hit_right {
                 let (px, normal) = if hit_left {
                     (FLOOR_LEFT - ECB_HALF_W, Vector2::new(-1.0, 0.0))
@@ -220,7 +227,11 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
     //   holding: grab=drop, attack(held)=fire (full-auto, weaker when held not freshly tapped)
     //   empty + grounded over an item: attack=pickup; else attack=jab/aerial as normal
     let holding = n.holding >= 0;
-    let pickup_target = if holding { None } else { nearest_pickup(&n, items, t) };
+    let pickup_target = if holding {
+        None
+    } else {
+        nearest_pickup(&n, items, t)
+    };
     let grab = n.live(Lane::Grab) == Action::Grab;
     let mut act = Act::None;
     let held_pen = holding && items[n.holding as usize].kind.is_pen();
@@ -235,7 +246,9 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
         } else if held_pen && (i.attack || i.attack_held) {
             act = Act::Draw; // a pen draws instead of firing
         } else if !held_pen && (i.attack || i.attack_held) {
-            act = Act::Fire { auto: i.attack_held && !i.attack };
+            act = Act::Fire {
+                auto: i.attack_held && !i.attack,
+            };
         }
     } else if (i.attack || grab) && pickup_target.is_some() {
         // item grab: attack OR the grab button claims an item you're standing over (empty-handed).
@@ -246,7 +259,7 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
     let grabbing = matches!(act, Act::Pickup | Act::Drop | Act::Throw { .. });
     let drawing_act = matches!(act, Act::Draw);
     let atk = i.attack && !fire && !grabbing && !drawing_act; // effective attack for jab/aerial
-    // grab button with empty hands + no item interaction = a fighter-grab attempt (grounded only).
+                                                              // grab button with empty hands + no item interaction = a fighter-grab attempt (grounded only).
     let grab_now = grab && !grabbing && !holding;
 
     // ── input buffer (part 2): the attack edge, now that item context (fire/grab) is resolved.
@@ -308,7 +321,11 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
                 } else {
                     // fighting your own momentum (vel still points the old way) brakes at
                     // dash_turn_accel; once vel agrees with facing, normal dash accel toward run.
-                    let a = if sign(n.vel.x) == -n.facing { t.dash_turn_accel } else { t.ground_accel };
+                    let a = if sign(n.vel.x) == -n.facing {
+                        t.dash_turn_accel
+                    } else {
+                        t.ground_accel
+                    };
                     n.vel.x = move_toward(n.vel.x, n.facing * t.run_speed, a * DT);
                     if n.frame >= t.dash_window {
                         n.state = CharState::Run;
@@ -396,14 +413,22 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
         CharState::SpotDodge => {
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
             if n.frame >= t.spotdodge_frames {
-                n.state = if i.shield_held { CharState::Shield } else { CharState::Stand };
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
             }
         }
         CharState::Roll => {
             // hold the roll velocity, then end (intangible mid-roll via the i-frame window)
             if n.frame >= t.roll_frames {
                 n.vel.x = 0.0;
-                n.state = if i.shield_held { CharState::Shield } else { CharState::Stand };
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
             }
         }
         CharState::JumpSquat => {
@@ -435,7 +460,11 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
                         n.full_hop = false;
                         n.autohop_aerial = true;
                     }
-                    n.vel.y = if n.full_hop { t.fullhop_v } else { t.shorthop_v };
+                    n.vel.y = if n.full_hop {
+                        t.fullhop_v
+                    } else {
+                        t.shorthop_v
+                    };
                     // keep ground momentum * carry, ADD stick contribution, clamp to a cap
                     // that sits ABOVE run speed so a dash-jump does NOT lose speed.
                     let h = n.vel.x * t.momentum_carry + i.dir * t.jump_h_init;
@@ -566,7 +595,11 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * 3.0 * DT);
             let atk = attack_for(t, CharState::Jab).unwrap();
             if n.frame >= atk.total() - 1 {
-                n.state = if i.shield_held { CharState::Shield } else { CharState::Stand };
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
             }
         }
         CharState::Dtilt => {
@@ -575,7 +608,11 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * 3.0 * DT);
             let atk = attack_for(t, CharState::Dtilt).unwrap();
             if n.frame >= atk.total() - 1 {
-                n.state = if i.down { CharState::Crouch } else { CharState::Stand };
+                n.state = if i.down {
+                    CharState::Crouch
+                } else {
+                    CharState::Stand
+                };
             }
         }
         CharState::DashAttack => {
@@ -583,10 +620,18 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
             // brake hard once the endlag starts so the commitment still plants you. No steering.
             let atk = attack_for(t, CharState::DashAttack).unwrap();
             let sliding = n.frame < atk.active_end(); // still swinging = the drive; then brake
-            let fric = if sliding { t.dashstop_friction * 0.12 } else { t.dashstop_friction };
+            let fric = if sliding {
+                t.dashstop_friction * 0.12
+            } else {
+                t.dashstop_friction
+            };
             n.vel.x = move_toward(n.vel.x, 0.0, fric * DT);
             if n.frame >= atk.total() - 1 {
-                n.state = if i.shield_held { CharState::Shield } else { CharState::Stand };
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
             }
         }
         CharState::Grab => {
@@ -596,7 +641,11 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * 3.0 * DT);
             let total = t.grab_startup + t.grab_active + t.grab_recovery;
             if n.frame >= total - 1 {
-                n.state = if i.shield_held { CharState::Shield } else { CharState::Stand };
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
             }
         }
         // held states are early-returned above; arms exist only for match exhaustiveness.
@@ -744,7 +793,9 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
         // held down, like a soft platform.
         if airborne(n.state) && n.vel.y >= 0.0 {
             for (idx, p) in paths.iter().enumerate() {
-                let Some(surf) = ink_floor_y_at(p, n.pos.x) else { continue };
+                let Some(surf) = ink_floor_y_at(p, n.pos.x) else {
+                    continue;
+                };
                 let crossed = prev_y <= surf + 1.0 && n.pos.y >= surf;
                 let land = p.props.solid || !i.down || n.state == CharState::AirDodge;
                 if crossed && land {
@@ -814,7 +865,9 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
                 // drawn ink catches an aerial special too (mirrors the airborne ink landing above)
                 if n.state != CharState::Landing {
                     for (idx, p) in paths.iter().enumerate() {
-                        let Some(surf) = ink_floor_y_at(p, n.pos.x) else { continue };
+                        let Some(surf) = ink_floor_y_at(p, n.pos.x) else {
+                            continue;
+                        };
                         let crossed = prev_y <= surf + 1.0 && n.pos.y >= surf;
                         if crossed && (p.props.solid || !i.down) {
                             n.pos.y = surf;
@@ -861,7 +914,10 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
         let p = paths[n.ground_ink as usize];
         n.pos.x += n.vel.x * DT;
         // soft ink drops through via the same tilt-window buffer as a soft platform.
-        match (drop_through(&mut n, i, t, !p.props.solid), ink_floor_y_at(&p, n.pos.x)) {
+        match (
+            drop_through(&mut n, i, t, !p.props.solid),
+            ink_floor_y_at(&p, n.pos.x),
+        ) {
             (false, Some(y)) => {
                 n.pos.y = y;
                 n.vel.y = 0.0;
@@ -870,9 +926,10 @@ pub(crate) fn reduce_next_state(f: &mut Fighter, items: &[Item; MAX_ITEMS], path
                 // flat floor (tilt ≤ floor_tol) adds nothing, so you stand. `sign(dy)` is the downhill
                 // x-direction (y grows downward, so a surface that drops to the right slides you right).
                 let eps = 6.0;
-                if let (Some(ya), Some(yb)) =
-                    (ink_floor_y_at(&p, n.pos.x - eps), ink_floor_y_at(&p, n.pos.x + eps))
-                {
+                if let (Some(ya), Some(yb)) = (
+                    ink_floor_y_at(&p, n.pos.x - eps),
+                    ink_floor_y_at(&p, n.pos.x + eps),
+                ) {
                     let dy = yb - ya;
                     let tilt = dy.atan2(2.0 * eps).abs();
                     if tilt > p.props.floor_tol {

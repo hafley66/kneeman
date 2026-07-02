@@ -113,7 +113,13 @@ pub struct Seed {
 pub enum WorldEvent {
     /// Lay a built platform/wall segment (Forge / platform-gun). `class` decides collision role;
     /// `owner` is the player who placed it (`PlayerId::WORLD` = authored/system geometry).
-    PlacePlatform { at: Vector2, len: f32, class: SegClass, stroke: StrokeId, owner: PlayerId },
+    PlacePlatform {
+        at: Vector2,
+        len: f32,
+        class: SegClass,
+        stroke: StrokeId,
+        owner: PlayerId,
+    },
     /// Remove a previously placed segment by its event id. This IS git-revert for a placement: a new
     /// forward event that negates a prior one; both stay in history. `Revert`/`Reset` generalize it.
     ErasePlatform { placed: EventId },
@@ -130,7 +136,12 @@ pub enum WorldEvent {
     /// A player enters the world (first join, or a SETTLED reconnect): binds their id to display data;
     /// fold marks them online. `name` is human text (len-prefixed bincode, hash-stable) — the only
     /// variable-length field on the wire. DEBOUNCED upstream: a transient wire blip must NOT emit this.
-    PlayerJoin { player: PlayerId, name: String, color: u32, char_pick: u16 },
+    PlayerJoin {
+        player: PlayerId,
+        name: String,
+        color: u32,
+        char_pick: u16,
+    },
     /// A player leaves SETTLED (clean quit, or the reconnect window expired). Fold marks them offline
     /// and KEEPS their owned geometry — logging off is not a delete. Debounced upstream.
     PlayerLeave { player: PlayerId },
@@ -142,7 +153,11 @@ pub enum WorldEvent {
     /// vertices IS the interpolation, so a smooth curve costs a handful of points, not per-pixel).
     /// A struck stroke that re-settles elsewhere is a `Revert{target}` of the old placement plus a
     /// fresh `AddStroke` — forward events, history kept, same as platform erase.
-    AddStroke { owner: PlayerId, stroke: StrokeId, pts: Vec<Vector2> },
+    AddStroke {
+        owner: PlayerId,
+        stroke: StrokeId,
+        pts: Vec<Vector2>,
+    },
     // APPEND NEW VARIANTS HERE, at the end. Never reorder, never remove.
 }
 
@@ -265,7 +280,10 @@ mod tests {
 
     #[test]
     fn event_id_chains_and_dedupes() {
-        let payload = canon(&WorldEvent::SetRule { key: RuleKey(3), val: RuleVal(1.5) });
+        let payload = canon(&WorldEvent::SetRule {
+            key: RuleKey(3),
+            val: RuleVal(1.5),
+        });
         let a = event_id(None, Schema(1), &payload);
         let a2 = event_id(None, Schema(1), &payload);
         assert_eq!(a, a2); // identical append -> identical id (dedupe)
@@ -289,15 +307,42 @@ mod golden {
 
     fn frozen_events() -> Vec<WorldEvent> {
         vec![
-            WorldEvent::PlacePlatform { at: Vector2::new(1.0, 2.0), len: 32.0, class: SegClass::Floor, stroke: 0, owner: PlayerId::WORLD },
-            WorldEvent::ErasePlatform { placed: EventId([1u8; 32]) },
-            WorldEvent::Revert { target: EventId([2u8; 32]) },
-            WorldEvent::SetRule { key: RuleKey(3), val: RuleVal(1.5) },
-            WorldEvent::Upgrade { to: BuildVersion(2), mig: MigrationId(1) },
-            WorldEvent::Reset { to: EventId([3u8; 32]) },
-            WorldEvent::PlayerJoin { player: PlayerId([4u8; 32]), name: "ann".to_string(), color: 0x11223344, char_pick: 5 },
-            WorldEvent::PlayerLeave { player: PlayerId([4u8; 32]) },
-            WorldEvent::SetBackground { bg: Some(AssetId([5u8; 32])) },
+            WorldEvent::PlacePlatform {
+                at: Vector2::new(1.0, 2.0),
+                len: 32.0,
+                class: SegClass::Floor,
+                stroke: 0,
+                owner: PlayerId::WORLD,
+            },
+            WorldEvent::ErasePlatform {
+                placed: EventId([1u8; 32]),
+            },
+            WorldEvent::Revert {
+                target: EventId([2u8; 32]),
+            },
+            WorldEvent::SetRule {
+                key: RuleKey(3),
+                val: RuleVal(1.5),
+            },
+            WorldEvent::Upgrade {
+                to: BuildVersion(2),
+                mig: MigrationId(1),
+            },
+            WorldEvent::Reset {
+                to: EventId([3u8; 32]),
+            },
+            WorldEvent::PlayerJoin {
+                player: PlayerId([4u8; 32]),
+                name: "ann".to_string(),
+                color: 0x11223344,
+                char_pick: 5,
+            },
+            WorldEvent::PlayerLeave {
+                player: PlayerId([4u8; 32]),
+            },
+            WorldEvent::SetBackground {
+                bg: Some(AssetId([5u8; 32])),
+            },
             WorldEvent::AddStroke {
                 owner: PlayerId([6u8; 32]),
                 stroke: 1,

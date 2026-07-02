@@ -110,7 +110,9 @@ impl Geometry for NaiveGeom {
     }
 
     fn distance(&self, a: (Iso, Shape), b: (Iso, Shape)) -> f32 {
-        self.contact(a, b, f32::MAX).map(|c| c.dist.max(0.0)).unwrap_or(f32::MAX)
+        self.contact(a, b, f32::MAX)
+            .map(|c| c.dist.max(0.0))
+            .unwrap_or(f32::MAX)
     }
 
     fn contact(&self, a: (Iso, Shape), b: (Iso, Shape), prediction: f32) -> Option<Contact> {
@@ -126,7 +128,11 @@ impl Geometry for NaiveGeom {
                 let (p1, p2) = closest_seg_seg(a0, a1, b0, b1);
                 let delta = p2 - p1;
                 let d = delta.length();
-                let n = if d > EPS { delta / d } else { default_normal(a0, a1) };
+                let n = if d > EPS {
+                    delta / d
+                } else {
+                    default_normal(a0, a1)
+                };
                 let c = Contact {
                     point1: p1 + n * ra,
                     point2: p2 - n * rb,
@@ -254,7 +260,11 @@ pub fn closest_seg_seg(p1: Vector2, q1: Vector2, p2: Vector2, q2: Vector2) -> (V
         } else {
             let b = d1.dot(d2);
             let denom = a * e - b * b;
-            s = if denom > EPS { ((b * f - c * e) / denom).clamp(0.0, 1.0) } else { 0.0 };
+            s = if denom > EPS {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             t = (b * s + f) / e;
             if t < 0.0 {
                 t = 0.0;
@@ -411,8 +421,22 @@ mod tests {
     #[test]
     fn capsules_use_core_distance() {
         let g = NaiveGeom;
-        let a = (Iso::at(Vector2::ZERO), Shape::Capsule { a: Vector2::new(0.0, -30.0), b: Vector2::new(0.0, 30.0), r: 8.0 });
-        let b = (Iso::at(Vector2::new(40.0, 0.0)), Shape::Capsule { a: Vector2::new(0.0, -30.0), b: Vector2::new(0.0, 30.0), r: 8.0 });
+        let a = (
+            Iso::at(Vector2::ZERO),
+            Shape::Capsule {
+                a: Vector2::new(0.0, -30.0),
+                b: Vector2::new(0.0, 30.0),
+                r: 8.0,
+            },
+        );
+        let b = (
+            Iso::at(Vector2::new(40.0, 0.0)),
+            Shape::Capsule {
+                a: Vector2::new(0.0, -30.0),
+                b: Vector2::new(0.0, 30.0),
+                r: 8.0,
+            },
+        );
         // cores are 40 apart, minus 16 of radius -> 24.
         assert!((g.distance(a, b) - 24.0).abs() < 1e-3);
     }
@@ -423,10 +447,19 @@ mod tests {
         // feet ball at y=0 falling +y, platform top segment at y=100. radius 6 -> touch at y=94.
         let feet = ball(Vector2::new(0.0, 0.0), 6.0);
         let top = seg(Vector2::new(-200.0, 100.0), Vector2::new(200.0, 100.0));
-        let hit = g.cast_shapes(feet, Vector2::new(0.0, 100.0), top, Vector2::ZERO, 1.0).unwrap();
+        let hit = g
+            .cast_shapes(feet, Vector2::new(0.0, 100.0), top, Vector2::ZERO, 1.0)
+            .unwrap();
         // travels 100/frame; reaches contact (94 of center travel) at t≈0.94.
-        assert!((hit.time_of_impact - 0.94).abs() < 1e-2, "toi {}", hit.time_of_impact);
-        assert!(hit.normal1.y < 0.0, "normal should point up out of the platform");
+        assert!(
+            (hit.time_of_impact - 0.94).abs() < 1e-2,
+            "toi {}",
+            hit.time_of_impact
+        );
+        assert!(
+            hit.normal1.y < 0.0,
+            "normal should point up out of the platform"
+        );
     }
 
     #[test]
@@ -435,7 +468,9 @@ mod tests {
         let feet = ball(Vector2::new(0.0, 0.0), 6.0);
         let top = seg(Vector2::new(-200.0, 100.0), Vector2::new(200.0, 100.0));
         // moving sideways, never descends to the platform.
-        assert!(g.cast_shapes(feet, Vector2::new(100.0, 0.0), top, Vector2::ZERO, 1.0).is_none());
+        assert!(g
+            .cast_shapes(feet, Vector2::new(100.0, 0.0), top, Vector2::ZERO, 1.0)
+            .is_none());
     }
 
     #[test]

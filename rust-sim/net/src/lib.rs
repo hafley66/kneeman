@@ -65,7 +65,11 @@ pub fn encode(i: &InputFrame) -> NetInput {
     b.set(Buttons::GRAB, i.grab);
     b.set(Buttons::ATTACK_HELD, i.attack_held);
     b.set(Buttons::SPECIAL, i.special);
-    NetInput { buttons: b, stick_x: q(i.dir), stick_y: q(i.aim_y) }
+    NetInput {
+        buttons: b,
+        stick_x: q(i.dir),
+        stick_y: q(i.aim_y),
+    }
 }
 
 /// Wire -> sim input. Both peers decode identically, so the sim sees identical floats.
@@ -274,7 +278,10 @@ pub struct Game<S: RollbackSim> {
 impl<S: RollbackSim> Game<S> {
     /// Fresh match from the locked config.
     pub fn new(cfg: S::Config) -> Self {
-        Self { state: S::initial(&cfg), cfg }
+        Self {
+            state: S::initial(&cfg),
+            cfg,
+        }
     }
 
     /// Resume from a given snapshot (reconnect: both peers rebuild from the same state).
@@ -289,7 +296,11 @@ impl<S: RollbackSim> Game<S> {
         for req in requests {
             match req {
                 GgrsRequest::SaveGameState { cell, frame } => {
-                    cell.save(frame, Some(self.state.clone()), Some(S::checksum(&self.state)));
+                    cell.save(
+                        frame,
+                        Some(self.state.clone()),
+                        Some(S::checksum(&self.state)),
+                    );
                 }
                 GgrsRequest::LoadGameState { cell, .. } => {
                     self.state = cell.load().expect("ggrs load on a saved frame");
@@ -344,7 +355,12 @@ pub struct GgrsNetplay<S: RollbackSim> {
 
 impl<S: RollbackSim> GgrsNetplay<S> {
     pub fn new(session: P2PSession<GgrsConfig<S>>, game: Game<S>, local_handle: usize) -> Self {
-        Self { session, game, local_handle, peer_gone: false }
+        Self {
+            session,
+            game,
+            local_handle,
+            peer_gone: false,
+        }
     }
 }
 
@@ -372,7 +388,11 @@ impl<S: RollbackSim> Netplay for GgrsNetplay<S> {
         if !self.running() {
             return Advance::Stalled; // still synchronizing; hold the last rendered frame
         }
-        if self.session.add_local_input(self.local_handle, local).is_err() {
+        if self
+            .session
+            .add_local_input(self.local_handle, local)
+            .is_err()
+        {
             return Advance::Stalled;
         }
         match self.session.advance_frame() {
@@ -452,8 +472,8 @@ pub mod transport {
     use ggrs::{Message, NonBlockingSocket, SessionBuilder};
     // Re-export the ggrs + matchbox types a frontend names, so it only needs to depend on smash_net.
     pub use ggrs::{GgrsError, P2PSession, PlayerType, SessionState};
-    pub use matchbox_socket::{MessageLoopFuture, PeerId, PeerState, WebRtcChannel, WebRtcSocket};
     use matchbox_socket::ChannelConfig;
+    pub use matchbox_socket::{MessageLoopFuture, PeerId, PeerState, WebRtcChannel, WebRtcSocket};
 
     /// Wraps a matchbox channel so ggrs can send/receive its `Message`s over WebRTC. bincode for
     /// the wire; an unreliable+unordered channel (ggrs has its own reliability layer).
@@ -488,10 +508,19 @@ pub mod transport {
         let Some(me) = socket.id() else {
             return vec![PlayerType::Local];
         };
-        let mut ids: Vec<PeerId> = socket.connected_peers().chain(std::iter::once(me)).collect();
+        let mut ids: Vec<PeerId> = socket
+            .connected_peers()
+            .chain(std::iter::once(me))
+            .collect();
         ids.sort();
         ids.into_iter()
-            .map(|id| if id == me { PlayerType::Local } else { PlayerType::Remote(id) })
+            .map(|id| {
+                if id == me {
+                    PlayerType::Local
+                } else {
+                    PlayerType::Remote(id)
+                }
+            })
             .collect()
     }
 
@@ -578,141 +607,4 @@ pub mod replay {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::replay::{replay, InputLog};
-
-    /// Deterministic pseudo-random input stream so the sim visits many states (move, jump, dash,
-    /// shield, attack, dodge) under rollback. Same seed -> same stream on both "peers".
-    fn gen_input(seed: &mut u64) -> NetInput {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let r = (*seed >> 33) as u32;
-        NetInput {
-            buttons: Buttons::from_bits_truncate((r & 0x7ff) as u16), // 11 button bits now
-            stick_x: ((r >> 10) & 0xff) as i8,
-            stick_y: ((r >> 18) & 0xff) as i8,
-        }
-    }
-
-    #[test]
-    fn synctest_runs_deterministic() {
-        let mut sess = synctest_session(2);
-        let mut game = Game::new(Tune::default());
-        let mut s0 = 0x1234_5678u64;
-        let mut s1 = 0x9abc_def0u64;
-
-        // 1200 frames = 20s. Any non-determinism in step() trips MismatchedChecksum.
-        for frame in 0..1200 {
-            sess.add_local_input(0, gen_input(&mut s0)).expect("p0 input");
-            sess.add_local_input(1, gen_input(&mut s1)).expect("p1 input");
-            let requests = sess
-                .advance_frame()
-                .unwrap_or_else(|e| panic!("desync at frame {frame}: {e:?}"));
-            game.handle(requests);
-        }
-    }
-
-    /// Build a deterministic two-player input log (the "captured session" fixture).
-    fn fixture_log(frames: usize) -> InputLog {
-        let mut log = InputLog::default();
-        let mut s0 = 0xfeed_face_u64;
-        let mut s1 = 0x0bad_c0de_u64;
-        for _ in 0..frames {
-            log.push(gen_input(&mut s0), gen_input(&mut s1));
-        }
-        log
-    }
-
-    #[test]
-    fn replay_is_deterministic_across_runs() {
-        let t = Tune::default();
-        let log = fixture_log(900);
-        let a = replay(&log, &t);
-        let b = replay(&log, &t);
-        assert_eq!(a, b, "same log + tune must replay to the same checksum stream");
-        assert_eq!(a.len(), 900);
-    }
-
-    #[test]
-    fn fixture_survives_serialize_roundtrip_and_replays_identically() {
-        let t = Tune::default();
-        let log = fixture_log(600);
-        // serialize the captured log to bytes and reload it (a fixture file would do the same).
-        let bytes = log.to_bytes();
-        let reloaded = InputLog::from_bytes(&bytes).expect("reload captured log");
-        assert!(reloaded == log, "log survives a bincode round-trip"); // InputLog has no Debug
-        assert_eq!(
-            replay(&log, &t),
-            replay(&reloaded, &t),
-            "the reloaded fixture replays to the identical state stream",
-        );
-    }
-
-    #[test]
-    fn pure_replay_matches_the_ggrs_handler() {
-        // The rollback handler (Game::handle) and a straight pure replay must agree frame-for-frame,
-        // so the SyncTest path and offline play can never diverge.
-        let t = Tune::default();
-        let log = fixture_log(500);
-        let pure = replay(&log, &t);
-
-        let mut sess = synctest_session(2);
-        let mut game = Game::new(t);
-        let mut handler = Vec::with_capacity(log.frames.len());
-        for (frame, &(p0, p1)) in log.frames.iter().enumerate() {
-            sess.add_local_input(0, p0).expect("p0 input");
-            sess.add_local_input(1, p1).expect("p1 input");
-            let requests = sess
-                .advance_frame()
-                .unwrap_or_else(|e| panic!("desync at frame {frame}: {e:?}"));
-            game.handle(requests);
-            handler.push(checksum(&game.state));
-        }
-        assert_eq!(pure, handler, "pure replay and the ggrs handler must produce identical states");
-    }
-
-    #[test]
-    fn encode_decode_roundtrip() {
-        let i = InputFrame {
-            dir: 1.0,
-            aim_y: -1.0,
-            jump: true,
-            jump_held: true,
-            shorthop: false,
-            shield_held: true,
-            shield_pressed: false,
-            down: true,
-            down_pressed: false,
-            attack: true,
-            attack_held: true,
-            grab: true,
-            special: true,
-        };
-        let d = decode(encode(&i));
-        assert_eq!(d.jump, i.jump);
-        assert_eq!(d.attack, i.attack);
-        assert_eq!(d.grab, i.grab);
-        assert_eq!(d.special, i.special);
-        assert_eq!(d.shield_held, i.shield_held);
-        assert_eq!(d.down, i.down);
-        assert!((d.dir - 1.0).abs() < 0.02);
-        assert!((d.aim_y + 1.0).abs() < 0.02);
-    }
-
-    /// The reconnect resume ships a `SimState` snapshot as bincode; a mid-match state must survive
-    /// the round-trip byte-for-byte, or the two rebuilt sessions start from different states.
-    #[test]
-    fn simstate_bincode_roundtrip_resumes_identically() {
-        // Run a stepped, non-spawn state so fighters, items, tick and rng are all populated.
-        let t = Tune::default();
-        let log = fixture_log(300);
-        let mut s = SimState::spawn();
-        for &(p0, p1) in &log.frames {
-            s = step(&s, &[&decode(p0), &decode(p1)], &t);
-        }
-        let bytes = bincode::serialize(&s).expect("serialize SimState");
-        let back: SimState = bincode::deserialize(&bytes).expect("deserialize SimState");
-        assert!(s == back, "snapshot must round-trip exactly"); // SimState has no Debug
-        assert_eq!(checksum(&s), checksum(&back), "checksum must match after resume decode");
-    }
-}
+mod tests;

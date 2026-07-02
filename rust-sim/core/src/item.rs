@@ -19,7 +19,7 @@ pub struct ItemConfig {
     pub autofire_cd: i64,  // frames between shots while holding (shorter = drains faster)
     pub autofire_dmg: f32, // damage multiplier for held auto-fire bolts (< 1 = weaker)
     pub speed: f32,        // projectile speed (px/s)
-    pub range: i64,        // projectile lifetime in frames before it fizzles (for the bomb = its fuse)
+    pub range: i64, // projectile lifetime in frames before it fizzles (for the bomb = its fuse)
     pub proj_gravity: f32, // px/s^2 pulling the projectile down (0 = straight laser; >0 = arcing lob)
     pub blast_r: f32,      // explosion radius on detonation (0 = single-target bolt, no AoE)
     pub model_id: u8,      // shell sprite key (rendering only; sim ignores it)
@@ -30,8 +30,8 @@ impl ItemConfig {
     pub const LASER: Self = Self {
         spawn_weight: 1.0,
         ammo: 16,
-        cooldown: 6,      // ~10 shots/sec on clean taps
-        autofire_cd: 4,   // ~15 shots/sec while held — drains the mag faster
+        cooldown: 6,       // ~10 shots/sec on clean taps
+        autofire_cd: 4,    // ~15 shots/sec while held — drains the mag faster
         autofire_dmg: 0.6, // held spray is weaker per bolt (the funny tax)
         speed: 1400.0,
         range: 70,
@@ -39,8 +39,13 @@ impl ItemConfig {
         blast_r: 0.0,      // single-target
         model_id: 0,
         hit: Hitbox {
-            r: 12.0, damage: 2.5, angle: 12.0, // near-flat: lasers push, don't launch
-            bkb: 10.0, kbg: 18.0, transcendent: true, ..Hitbox::NONE
+            r: 12.0,
+            damage: 2.5,
+            angle: 12.0, // near-flat: lasers push, don't launch
+            bkb: 10.0,
+            kbg: 18.0,
+            transcendent: true,
+            ..Hitbox::NONE
         },
     };
 
@@ -50,8 +55,8 @@ impl ItemConfig {
     /// (piece-vs-fighter impact is the traveling-ink→fighter follow-up).
     pub const TETRIS: Self = Self {
         spawn_weight: 0.6,
-        ammo: 8,           // eight pieces per gun
-        cooldown: 30,      // deliberate lob, ~2/sec
+        ammo: 8,      // eight pieces per gun
+        cooldown: 30, // deliberate lob, ~2/sec
         autofire_cd: 30,
         autofire_dmg: 1.0,
         speed: 950.0,      // lobbed up-and-forward; ink gravity arcs it down
@@ -73,12 +78,16 @@ impl ItemConfig {
         speed: 900.0,      // lobbed forward, gravity drags it into an arc
         range: 110,        // ~1.8s fuse if it never touches anyone
         proj_gravity: 2400.0,
-        blast_r: 170.0,    // generous splash
-        model_id: 1,       // red model key (shell)
+        blast_r: 170.0, // generous splash
+        model_id: 1,    // red model key (shell)
         hit: Hitbox {
-            r: 22.0,        // contact radius of the bomb body
-            damage: 16.0, angle: 55.0, // up-and-out pop
-            bkb: 28.0, kbg: 88.0, transcendent: true, ..Hitbox::NONE // launches hard -> kills at mid %
+            r: 22.0, // contact radius of the bomb body
+            damage: 16.0,
+            angle: 55.0, // up-and-out pop
+            bkb: 28.0,
+            kbg: 88.0,
+            transcendent: true,
+            ..Hitbox::NONE // launches hard -> kills at mid %
         },
     };
 }
@@ -104,8 +113,13 @@ impl ThrowItem {
         up_speed: 1300.0,
         down_speed: 1700.0,
         hit: Hitbox {
-            r: 34.0, damage: 9.0, angle: 45.0, // up-and-out pop
-            bkb: 42.0, kbg: 92.0, transcendent: true, ..Hitbox::NONE // launches hard = a kill at mid %
+            r: 34.0,
+            damage: 9.0,
+            angle: 45.0, // up-and-out pop
+            bkb: 42.0,
+            kbg: 92.0,
+            transcendent: true,
+            ..Hitbox::NONE // launches hard = a kill at mid %
         },
     };
 }
@@ -118,8 +132,8 @@ pub enum ItemKind {
     LaserGun,  // pickup weapon: hold + attack to fire LaserBolts until ammo runs out
     LaserBolt, // the projectile a LaserGun fires
     BobGun,    // red pickup weapon: lobs an arcing explosive (Bob-omb-ish) per shot
-    Bomb,      // the arcing explosive a BobGun fires; detonates on contact or fuse with radial knockback
-    Pen,       // drawing tool: hold + attack to lay down an ink path (the tool is in `Item.tool`)
+    Bomb, // the arcing explosive a BobGun fires; detonates on contact or fuse with radial knockback
+    Pen,  // drawing tool: hold + attack to lay down an ink path (the tool is in `Item.tool`)
     TetrisGun, // lobs a whole closed tetromino ink body — instantly standable, strikeable terrain
 }
 
@@ -132,7 +146,10 @@ impl ItemKind {
 
     /// A held weapon that fires on the attack button. Guns count toward the one-pickup cap.
     pub fn is_gun(self) -> bool {
-        matches!(self, ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun)
+        matches!(
+            self,
+            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun
+        )
     }
 
     /// A held drawing tool: attack lays ink instead of firing. Counts toward the pickup cap, follows
@@ -202,9 +219,27 @@ pub struct ItemCard {
 
 /// The items the menu offers to spawn. Order here is the order the screen lists them.
 pub const MENU_ITEMS: &[ItemCard] = &[
-    ItemCard { kind: ItemKind::LaserGun, name: "Laser Gun", blurb: "hold attack to spray flat bolts", tool: ToolKind::TrailPen, stroke: 0 },
-    ItemCard { kind: ItemKind::BobGun, name: "Bob Gun", blurb: "lobs an arcing bomb that blasts", tool: ToolKind::TrailPen, stroke: 0 },
-    ItemCard { kind: ItemKind::Pen, name: "Pen", blurb: "draw ink terrain to stand on", tool: ToolKind::TrailPen, stroke: 0 },
+    ItemCard {
+        kind: ItemKind::LaserGun,
+        name: "Laser Gun",
+        blurb: "hold attack to spray flat bolts",
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+    },
+    ItemCard {
+        kind: ItemKind::BobGun,
+        name: "Bob Gun",
+        blurb: "lobs an arcing bomb that blasts",
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+    },
+    ItemCard {
+        kind: ItemKind::Pen,
+        name: "Pen",
+        blurb: "draw ink terrain to stand on",
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+    },
     ItemCard {
         kind: ItemKind::TetrisGun,
         name: "Tetris Gun",
@@ -217,8 +252,8 @@ pub const MENU_ITEMS: &[ItemCard] = &[
 // --- items ---------------------------------------------------------------------------------------
 
 const HOLD_OFFSET: Vector2 = Vector2::new(34.0, -56.0); // held item position relative to fighter feet
-const BOLT_R: f32 = 12.0;  // laser bolt collision radius
-const ITEM_R: f32 = 30.0;  // pickup reach: ground item within this of the body is grabbable
+const BOLT_R: f32 = 12.0; // laser bolt collision radius
+const ITEM_R: f32 = 30.0; // pickup reach: ground item within this of the body is grabbable
 const DROP_TOSS_X: f32 = 180.0; // forward velocity given to a dropped item
 const DROP_TOSS_Y: f32 = -120.0; // small upward pop on drop (negative = up); gravity arcs it down
 
@@ -288,7 +323,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
         timer: 0,
         facing: 1.0,
         tool: ToolKind::TrailPen, // todo: roll a random tool when more than one pen ships
-        stroke: 0, // default preset; roll/assign a StrokeId when more materials ship
+        stroke: 0,                // default preset; roll/assign a StrokeId when more materials ship
         thrown: false,
     };
 }
@@ -387,14 +422,18 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, t: &Tune) {
         // muzzle so a tall piece's bottom edge starts clear of the floor it must cross to settle.
         // A full board evicts the OLDEST settled player stroke (never a baked stage stroke, never
         // ink mid-draw or in flight); if even that fails, keep the ammo — the shot never happened.
-        let slot = n.paths.iter().position(|p| !p.active() && !p.drawing).or_else(|| {
-            n.paths
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| p.active() && !p.drawing && !p.traveling() && p.owner >= 0)
-                .min_by_key(|(_, p)| p.born[0])
-                .map(|(i, _)| i)
-        });
+        let slot = n
+            .paths
+            .iter()
+            .position(|p| !p.active() && !p.drawing)
+            .or_else(|| {
+                n.paths
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.active() && !p.drawing && !p.traveling() && p.owner >= 0)
+                    .min_by_key(|(_, p)| p.born[0])
+                    .map(|(i, _)| i)
+            });
         let Some(slot) = slot else { return };
         let shape = (next_rng(&mut n.rng) % TETROMINO_SHAPES as u64) as u8;
         let props = t.strokes.get(n.items[k].stroke);
@@ -406,7 +445,10 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, t: &Tune) {
     } else if let Some(slot) = n.items.iter().position(|x| !x.active()) {
         let (kind, vel) = if gun == ItemKind::BobGun {
             // lob up-and-forward; gravity in update_items bends it into an arc.
-            (ItemKind::Bomb, Vector2::new(f.facing * cfg.speed, -cfg.speed * 0.5))
+            (
+                ItemKind::Bomb,
+                Vector2::new(f.facing * cfg.speed, -cfg.speed * 0.5),
+            )
         } else {
             (ItemKind::LaserBolt, Vector2::new(f.facing * cfg.speed, 0.0))
         };
@@ -503,7 +545,9 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             continue;
         }
         match it.kind {
-            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen if it.thrown => {
+            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen
+                if it.thrown =>
+            {
                 // armed throw in flight: arc under gravity, damage the first non-thrower it grazes,
                 // then despawn. Landing without a hit disarms it into a normal unowned ground pickup.
                 let mut v = it.vel;
@@ -540,7 +584,9 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     n.items[k].owner = -1;
                 }
             }
-            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen if it.owner >= 0 => {
+            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen
+                if it.owner >= 0 =>
+            {
                 let o = it.owner as usize;
                 if n.fighters[o].holding != k as i8 {
                     n.items[k].owner = -1; // owner let go / died: drop to the ground where it is
@@ -598,8 +644,20 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     }
                 }
                 // bolts chip ink bodies (weak: shakes + builds hp, rarely launches). Bolt is spent.
-                let scale = if it.gas == 1.0 { t.laser.autofire_dmg } else { 1.0 };
-                if strike_ink(&mut n.paths, p, BOLT_R, &t.laser.hit, t.laser.hit.damage * scale, it.facing, t) {
+                let scale = if it.gas == 1.0 {
+                    t.laser.autofire_dmg
+                } else {
+                    1.0
+                };
+                if strike_ink(
+                    &mut n.paths,
+                    p,
+                    BOLT_R,
+                    &t.laser.hit,
+                    t.laser.hit.damage * scale,
+                    it.facing,
+                    t,
+                ) {
                     spent = true;
                 }
                 if spent {
@@ -640,7 +698,6 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
     }
 }
 
-
 /// Detonate the bomb: every fighter inside `blast_r` takes damage + radial knockback (away from the
 /// center, biased upward so it pops), scaled by `knockback_mult` and distance falloff. Spawn i-frames
 /// and active dodges shrug it off. Hits the thrower too -- standing in your own blast is on you.
@@ -662,7 +719,11 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
         f.damage += dmg;
         let kb = knockback_units(f.damage, dmg, t.weight, &atk) * falloff;
         let speed = kb * t.kb_speed * t.knockback_mult;
-        let radial = if dist > 1.0 { d / dist } else { Vector2::new(0.0, -1.0) };
+        let radial = if dist > 1.0 {
+            d / dist
+        } else {
+            Vector2::new(0.0, -1.0)
+        };
         f.vel = (radial + Vector2::new(0.0, -0.4)).normalize_or_zero() * speed; // up-biased pop
         f.hitstun = (kb * t.kb_hitstun) as i64;
         f.tumble = speed > t.tumble_speed;
@@ -696,7 +757,11 @@ fn apply_bolt_hit(b: &mut Fighter, bolt: &Item, t: &Tune) {
         return; // spawn i-frames / active dodge
     }
     let atk = t.laser.hit;
-    let scale = if bolt.gas == 1.0 { t.laser.autofire_dmg } else { 1.0 }; // auto-fire bolts are weaker
+    let scale = if bolt.gas == 1.0 {
+        t.laser.autofire_dmg
+    } else {
+        1.0
+    }; // auto-fire bolts are weaker
     let dmg = atk.damage * scale;
     b.damage += dmg;
     let kb = knockback_units(b.damage, dmg, t.weight, &atk);

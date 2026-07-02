@@ -1,7 +1,9 @@
 //! Grabs + throws: the `ThrowData` launch records, the grab catch/hold/pummel/mash-out resolution,
 //! and the throw release. Cross-fighter, so `resolve_grab` owns the held pair. Re-exported through `moves`.
 
-use crate::{hurtbox, sign, CharState, Fighter, InputFrame, Tune, Vector2, ECB_HALF_H, HITLAG_PER_DMG};
+use crate::{
+    hurtbox, sign, CharState, Fighter, InputFrame, Tune, Vector2, ECB_HALF_H, HITLAG_PER_DMG,
+};
 use serde::{Deserialize, Serialize};
 
 /// A throw's launch: the grab's payoff. No frame windows (the throw fires the frame it's chosen);
@@ -15,22 +17,46 @@ pub struct ThrowData {
 }
 
 impl ThrowData {
-    pub(crate) const FWD: Self = Self { damage: 8.0, kb_base: 520.0, kb_scale: 4.2, kb_angle: 42.0 };
-    pub(crate) const BACK: Self = Self { damage: 10.0, kb_base: 620.0, kb_scale: 4.6, kb_angle: 44.0 };
-    pub(crate) const UP: Self = Self { damage: 7.0, kb_base: 560.0, kb_scale: 4.4, kb_angle: 88.0 };
-    pub(crate) const DOWN: Self = Self { damage: 6.0, kb_base: 440.0, kb_scale: 3.6, kb_angle: 72.0 };
+    pub(crate) const FWD: Self = Self {
+        damage: 8.0,
+        kb_base: 520.0,
+        kb_scale: 4.2,
+        kb_angle: 42.0,
+    };
+    pub(crate) const BACK: Self = Self {
+        damage: 10.0,
+        kb_base: 620.0,
+        kb_scale: 4.6,
+        kb_angle: 44.0,
+    };
+    pub(crate) const UP: Self = Self {
+        damage: 7.0,
+        kb_base: 560.0,
+        kb_scale: 4.4,
+        kb_angle: 88.0,
+    };
+    pub(crate) const DOWN: Self = Self {
+        damage: 6.0,
+        kb_base: 440.0,
+        kb_scale: 3.6,
+        kb_angle: 72.0,
+    };
 }
 
 // --- grabs ---------------------------------------------------------------------------------------
 
-pub(crate) const GRAB_HELD_X: f32 = 64.0;  // how far in front of the grabber the victim is pinned
+pub(crate) const GRAB_HELD_X: f32 = 64.0; // how far in front of the grabber the victim is pinned
 pub(crate) const GRAB_CATCH_R: f32 = 36.0; // slop added to the reach-vs-hurtbox catch test
-pub(crate) const KNOCKDOWN_LOCK: i64 = 6;  // floored frames before any getup option is allowed
+pub(crate) const KNOCKDOWN_LOCK: i64 = 6; // floored frames before any getup option is allowed
 
 /// Count fresh button edges this frame — the victim "mashes" these to shorten the hold.
 fn mash_count(i: &InputFrame) -> i64 {
-    (i.attack as i64) + (i.jump as i64) + (i.shorthop as i64) + (i.special as i64)
-        + (i.grab as i64) + (i.shield_pressed as i64)
+    (i.attack as i64)
+        + (i.jump as i64)
+        + (i.shorthop as i64)
+        + (i.special as i64)
+        + (i.grab as i64)
+        + (i.shield_pressed as i64)
 }
 
 /// Throw direction from the grabber's stick at release: up / down / back / forward (default).
@@ -87,7 +113,15 @@ fn do_throw(g: &mut Fighter, v: &mut Fighter, g_in: &InputFrame, t: &Tune) {
 /// the catch during the grab's active window, then maintains the hold: slaves the victim to the
 /// grabber, runs pummel / throw on the grabber's inputs, and the victim's mash-out. Called both
 /// orderings each frame (like `resolve_combat`); only the side actually grabbing does work.
-pub(crate) fn resolve_grab(g: &mut Fighter, v: &mut Fighter, gi: i8, vi: i8, g_in: &InputFrame, v_in: &InputFrame, t: &Tune) {
+pub(crate) fn resolve_grab(
+    g: &mut Fighter,
+    v: &mut Fighter,
+    gi: i8,
+    vi: i8,
+    g_in: &InputFrame,
+    v_in: &InputFrame,
+    t: &Tune,
+) {
     // 1) catch: the grab's reach overlaps a catchable victim during the active window.
     if g.state == CharState::Grab && g.grab_link < 0 {
         let active = g.frame >= t.grab_startup && g.frame < t.grab_startup + t.grab_active;
@@ -140,6 +174,3 @@ pub(crate) fn resolve_grab(g: &mut Fighter, v: &mut Fighter, gi: i8, vi: i8, g_i
         }
     }
 }
-
-
-
