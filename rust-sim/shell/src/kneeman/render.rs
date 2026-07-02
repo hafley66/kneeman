@@ -193,11 +193,14 @@ impl KneeMan {
         self.saved_identity = id;
     }
 
-    /// Apply the character picks to the live sprites. Cosmetic: roster index rides the SDP handshake
-    /// (display-only, never folds into the checksum), so swapping can't desync. In a net match the
-    /// local pick (charsel[0]) paints THIS peer's slot (`local_handle`) and the peer's pick (`peer_char`
-    /// from the handshake) paints the remote slot; in local hotseat each charsel entry paints its slot.
-    /// Clamps to the roster and rebuilds frames/scale/offset only on slots that actually changed.
+    /// Character flow, both directions. `char_id` is SIM state now (rolls back, checksums,
+    /// respawn keeps it), so this is a two-step sync each frame:
+    ///   menu -> sim: offline, the charsel picks write straight into the fighters. In a net
+    ///   match the sim is authoritative + rolled back, so picks were stamped once at
+    ///   `begin_session` (both peers stamp the same values off the handshake) and the menu
+    ///   can't touch them mid-match.
+    ///   sim -> sprites: paint whatever the WORLD says each fighter is. An in-map character
+    ///   switch that mutates `char_id` inside `step` renders with zero shell wiring.
     pub(super) fn sync_charsel(&mut self) {
         let roster = roster();
         let clamp = |v: i64| (v.max(0) as usize).min(roster.len() - 1);
@@ -208,25 +211,29 @@ impl KneeMan {
             self.saved_charsel = want;
         }
 
-        let mut desired = self.characters;
-        if self.net.is_some() {
-            let local = self.local_handle.min(1);
-            desired[local] = clamp(want[0]);
-            if let Some(pc) = self.peer_char {
-                desired[1 - local] = pc.min(roster.len() - 1);
+        if self.net.is_none() {
+            let mut s = self.state.get();
+            let mut dirty = false;
+            for slot in 0..want.len().min(s.fighters.len()) {
+                let id = clamp(want[slot]) as u8;
+                if s.fighters[slot].char_id != id {
+                    s.fighters[slot].char_id = id;
+                    dirty = true;
+                }
             }
-        } else {
-            for slot in 0..want.len().min(desired.len()) {
-                desired[slot] = clamp(want[slot]);
+            if dirty {
+                self.state.set(s);
             }
         }
 
-        for slot in 0..desired.len() {
-            if desired[slot] == self.characters[slot] {
+        let s = self.state.get();
+        for slot in 0..self.characters.len() {
+            let id = (s.fighters[slot].char_id as usize).min(roster.len() - 1);
+            if id == self.characters[slot] {
                 continue;
             }
-            self.characters[slot] = desired[slot];
-            let c = &roster[desired[slot]];
+            self.characters[slot] = id;
+            let c = &roster[id];
             if let Some(mut a) = self.sprites[slot].clone() {
                 apply_character(&mut a, c);
                 self.base_scale[slot] = c.scale;

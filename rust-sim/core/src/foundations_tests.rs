@@ -478,6 +478,34 @@ fn wings_badge_air_jumps_forever() {
     }
 }
 
+// ── character tag (char_id as sim state) ────────────────────────────────────
+
+#[test]
+fn char_id_is_world_state_and_survives_respawn() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let s = SimState::spawn_n(4);
+    assert_eq!(
+        [0, 1, 0, 1],
+        [
+            s.fighters[0].char_id,
+            s.fighters[1].char_id,
+            s.fighters[2].char_id,
+            s.fighters[3].char_id
+        ],
+        "default cast alternates"
+    );
+    let mut s = s;
+    s.fighters[1].char_id = 3; // an in-map switch is just this mutation inside step
+    s.fighters[1].state = CharState::Air;
+    s.fighters[1].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(-4000.0, GROUND_Y); // past the blast zone
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[1].char_id, 3,
+        "the character tag rides through a KO"
+    );
+}
+
 #[test]
 fn badge_survives_respawn() {
     let (mut s, t) = duo(400.0);

@@ -51,8 +51,9 @@ impl KneeMan {
     }
 
     /// Record the opponent's chosen name+color+char from the SDP handshake dict ("pname"/"pcolor"/
-    /// "pchar"). Cosmetic only — never touches SimState or NetInput; cannot affect the checksum. `pchar`
-    /// is the peer's roster pick; `sync_charsel` paints it on the remote slot. -1 = old client (ignored).
+    /// "pchar"). Name/color stay cosmetic (never in the checksum). `pchar` is the peer's roster pick:
+    /// `begin_session` stamps it into the remote fighter's `char_id` at frame 0 — both peers stamp
+    /// the same values, so it's IN the checksum but can't desync. -1 = old client (ignored).
     pub(super) fn note_peer_identity(&mut self, name: String, color_html: String, pchar: i64) {
         if pchar >= 0 {
             self.peer_char = Some(pchar as usize);
@@ -648,7 +649,20 @@ impl KneeMan {
                 // Resume from the agreed snapshot on a reconnect; spawn fresh on a first match. Both
                 // peers reach this with the SAME snapshot (the host's), so frame 0 of the rebuilt
                 // session is identical and ggrs stays in sync.
-                let state = self.resume_snapshot.unwrap_or_else(SimState::spawn);
+                let mut state = self.resume_snapshot.unwrap_or_else(SimState::spawn);
+                if self.resume_snapshot.is_none() {
+                    // stamp the agreed picks into the SIM: char_id is world state (rolls back,
+                    // checksums, drives the sprites), and both peers compute the same stamps
+                    // from the same handshake — own charsel[0] on the local slot, `pchar` on
+                    // the remote — so frame 0 stays identical. A resumed snapshot keeps its
+                    // own char_ids: a mid-match character switch must survive the reconnect.
+                    let cap = crate::roster::roster().len() - 1;
+                    let pick = (self.charsel.get_cloned()[0].max(0) as usize).min(cap);
+                    state.fighters[local_handle].char_id = pick as u8;
+                    if let Some(pc) = self.peer_char {
+                        state.fighters[remote].char_id = pc.min(cap) as u8;
+                    }
+                }
                 let game = SmashGame::from_state(state, self.tune.get());
                 self.net = Some(Box::new(GgrsNetplay::new(session, game, local_handle)));
                 self.state.set(state);

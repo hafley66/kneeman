@@ -308,6 +308,11 @@ pub struct Fighter {
     /// Attached badges (bitmask of `Badge` bits): passive character mods from badge item
     /// pickups. No hand slot, no drop, no throw; respawns keep them.
     pub badges: u8,
+    /// WHICH character this fighter is — sim state, not shell cosmetics: it rolls back,
+    /// folds into the checksum, and respawn keeps it. The shell paints sprites FROM this
+    /// (never the other way), so in-map character-switch mechanics just mutate it here.
+    /// Menu picks enter via the state cell offline / a session-start stamp in netplay.
+    pub char_id: u8,
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -376,6 +381,7 @@ impl Fighter {
             wall_touch: 0,
             wall_nx: 0.0,
             badges: 0,
+            char_id: 0,
         }
     }
 
@@ -511,6 +517,7 @@ impl SimState {
         for (p, f) in fighters.iter_mut().enumerate() {
             let (x, facing) = spawn_slot(p, count);
             *f = Fighter::spawn(x, facing);
+            f.char_id = (p % 2) as u8; // default cast alternates (the shell's frog/zombie pair)
         }
         Self {
             fighters,
@@ -751,12 +758,13 @@ fn spawn_x(x: f32) -> f32 {
 }
 
 /// Fresh fighter after a KO: clean spawn (0%) plus a window of i-frames so the player isn't combo'd
-/// off the respawn point. `t.spawn_iframes` sizes the window. Badges carry over — they attached to
-/// the player, not the stock.
+/// off the respawn point. `t.spawn_iframes` sizes the window. Badges and the character tag carry
+/// over — they attached to the player, not the stock.
 fn respawn(old: &Fighter, t: &Tune) -> Fighter {
     let mut f = Fighter::spawn(spawn_x(old.pos.x), old.facing);
     f.invuln = t.spawn_iframes as u8;
     f.badges = old.badges;
+    f.char_id = old.char_id;
     f
 }
 
