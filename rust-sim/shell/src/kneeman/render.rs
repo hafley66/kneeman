@@ -69,13 +69,13 @@ impl KneeMan {
 
     pub(super) fn update_hud(&mut self) {
         let s = self.state.get();
-        let names = crate::roster::roster_names();
         let active = s.active as usize;
         let view = self.base().get_viewport_rect().size;
-        // Lay the panels out evenly across the bottom strip; slot 0 hugs the left, the last slot the
-        // right, the rest spaced between. Dormant slots (>= active) are hidden.
+        // Lay the panels out across the bottom strip, anchored by CONTENT edge: slot 0's left edge
+        // at the left inset, the last slot's RIGHT edge at the right inset (long names grow inward
+        // instead of running off-screen), the rest spaced between. Dormant slots (>= active) hidden.
+        const INSET: f32 = 70.0;
         let y = view.y - 150.0;
-        let span = (view.x - 300.0).max(0.0); // inset both ends so the chips clear the screen edges
         for k in 0..sim::MAX_PLAYERS {
             let Some(mut l) = self.hud[k].clone() else {
                 continue;
@@ -86,20 +86,23 @@ impl KneeMan {
             }
             l.set_visible(true);
             let name = self.player_name(k);
-            let who = names.get(self.characters[k]).cloned().unwrap_or_default();
             let pct = s.fighters[k].damage.round() as i32;
-            l.set_text(&format!("{name} · {who}\n{pct}%"));
+            l.set_text(&format!("{name}\n{pct}%"));
             let danger = (s.fighters[k].damage / 150.0).clamp(0.0, 1.0);
             l.add_theme_color_override(
                 "font_color",
                 Color::from_rgb(1.0, 1.0 - danger, 1.0 - danger),
             );
+            l.reset_size(); // shrink-wrap to the new text before measuring
+            let w = l.get_size().x;
             let t = if active <= 1 {
                 0.0
             } else {
                 k as f32 / (active - 1) as f32
             };
-            l.set_position(Vector2::new(70.0 + t * span, y));
+            // slides the anchor from left edge (t=0) to right edge (t=1), width-aware.
+            let x = INSET + t * (view.x - 2.0 * INSET - w);
+            l.set_position(Vector2::new(x, y));
         }
     }
 

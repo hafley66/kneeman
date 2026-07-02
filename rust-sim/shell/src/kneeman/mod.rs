@@ -312,7 +312,7 @@ impl INode2D for KneeMan {
         // been moved into the pause menu Network page so the HUD stays clean.
         let mut layer = CanvasLayer::new_alloc();
 
-        // Bottom damage panel: each fighter's name + character + %, wearing the slot color.
+        // Bottom damage panel: each fighter's name + %, wearing the slot color.
         // Positioned/filled every frame in `update_hud` (handles window resize + active count).
         // The chip doubles as the fighter's edit control: a tap/click opens the pause menu on
         // that slot's CharEdit page (wired to DebugUi below, once its node is resolved -- the
