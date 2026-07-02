@@ -202,6 +202,11 @@ impl KneeMan {
         let roster = roster();
         let clamp = |v: i64| (v.max(0) as usize).min(roster.len() - 1);
         let want = self.charsel.get_cloned();
+        // persist the raw picks next to name/color, so the character survives a relaunch
+        if want != self.saved_charsel {
+            crate::identity::save_charsel(want);
+            self.saved_charsel = want;
+        }
 
         let mut desired = self.characters;
         if self.net.is_some() {

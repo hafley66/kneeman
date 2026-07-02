@@ -109,6 +109,7 @@ pub struct KneeMan {
     identity: Mutable<Identity>, // local player name+color, edited by the panel, persisted
     saved_identity: Identity,    // last value written to localStorage (change detection)
     charsel: Mutable<[i64; 2]>,  // P1/P2 roster pick, written by the menu, applied live
+    saved_charsel: [i64; 2],     // last picks written to storage (change detection)
     toasts: crate::toast::Toasts, // global snackbar queue, emitted on phase changes, drawn by DebugUi
     world: Option<crate::world_runtime::WorldRuntime<crate::godot_store::GodotStore>>, // durable home world (user://)
     ink_base: std::collections::BTreeMap<Vec<u8>, sim::world::EventId>, // persisted-ink diff base: stroke content key -> placing event
@@ -190,6 +191,7 @@ impl INode2D for KneeMan {
             identity: Mutable::new(Identity::default()),
             saved_identity: Identity::default(),
             charsel: Mutable::new([0, 1]),
+            saved_charsel: [0, 1],
             toasts: Mutable::new(Vec::new()),
             world: None,
             ink_base: std::collections::BTreeMap::new(),
@@ -222,6 +224,12 @@ impl INode2D for KneeMan {
         let id = load_identity();
         self.identity.set(id.clone());
         self.saved_identity = id.clone();
+
+        // Saved roster picks ride the same file; sync_charsel clamps + applies them on the
+        // first frame, so the character you last played comes back with the name and color.
+        let sel = crate::identity::load_charsel();
+        self.charsel.set(sel);
+        self.saved_charsel = sel;
 
         // Boot the durable home world (user:// via GodotStore). Owner key is persisted + stable, so the
         // same home re-attaches every launch. This is load/save; nothing renders it yet.

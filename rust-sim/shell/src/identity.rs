@@ -91,3 +91,28 @@ pub(crate) fn save_identity(id: &Identity) {
     cfg.set_value("player", "font_px", &(id.font_px as i64).to_variant());
     cfg.save(IDENTITY_PATH);
 }
+
+/// Saved roster picks (both hotseat slots), same file as the identity. Raw MENU values —
+/// `sync_charsel` clamps against the live roster, so a stale index from a shrunk roster
+/// just clamps instead of breaking the load.
+pub(crate) fn load_charsel() -> [i64; 2] {
+    let mut out = [0, 1];
+    let mut cfg = godot::classes::ConfigFile::new_gd();
+    if cfg.load(IDENTITY_PATH) != godot::global::Error::OK {
+        return out;
+    }
+    for (k, key) in ["char0", "char1"].into_iter().enumerate() {
+        if let Ok(v) = cfg.get_value("player", key).try_to::<i64>() {
+            out[k] = v.max(0);
+        }
+    }
+    out
+}
+
+pub(crate) fn save_charsel(sel: [i64; 2]) {
+    let mut cfg = godot::classes::ConfigFile::new_gd();
+    let _ = cfg.load(IDENTITY_PATH); // keep name/color/font keys
+    cfg.set_value("player", "char0", &sel[0].to_variant());
+    cfg.set_value("player", "char1", &sel[1].to_variant());
+    cfg.save(IDENTITY_PATH);
+}
