@@ -112,7 +112,7 @@ impl ThrowItem {
     pub const DEFAULT: Self = Self {
         fwd_speed: 1500.0,
         back_speed: 1200.0,
-        up_speed: 1300.0,
+        up_speed: 2400.0, // fights gravity the whole way up: needs the headroom to read as a move
         down_speed: 1700.0,
         hit: Hitbox {
             r: 34.0,
@@ -541,10 +541,19 @@ pub(crate) fn throw_item(n: &mut SimState, idx: usize, dir: ThrowDir, t: &Tune) 
 }
 
 /// An armed thrown item connecting with a non-thrower: damage + knockback from `throw_item.hit`,
-/// launch direction = the throw's travel direction (the item's `facing`). Mirrors `apply_bolt_hit`.
-/// No interrupt: item hits historically don't cancel the victim's mid-swing move.
-fn apply_item_throw_hit(b: &mut Fighter, facing: f32, t: &Tune) {
+/// launched along the item's actual travel (Carry) so an up throw pops the victim UP and a down
+/// throw spikes — the box's `angle` only covers the near-stationary fallback. Mirrors
+/// `apply_bolt_hit`. No interrupt: item hits historically don't cancel the victim's mid-swing move.
+fn apply_item_throw_hit(b: &mut Fighter, vel: Vector2, facing: f32, t: &Tune) {
     let atk = t.throw_item.hit;
+    let aim = if vel.length() > 1.0 {
+        Aim::Carry { vel, up: 0.15 }
+    } else {
+        Aim::Angle {
+            deg: atk.angle,
+            facing,
+        }
+    };
     strike(
         b,
         &Swing {
@@ -553,10 +562,7 @@ fn apply_item_throw_hit(b: &mut Fighter, facing: f32, t: &Tune) {
             kb_scale: 1.0,
             hitlag_bonus: 2,
             interrupt: false,
-            aim: Aim::Angle {
-                deg: atk.angle,
-                facing,
-            },
+            aim,
         },
         hurtbox(b).0,
         t,
@@ -697,7 +703,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     }
                     let (bc, br) = hurtbox(&n.fighters[fi]);
                     if geo::circles_touch(p, t.throw_item.hit.r, bc, br) {
-                        apply_item_throw_hit(&mut n.fighters[fi], it.facing, t);
+                        apply_item_throw_hit(&mut n.fighters[fi], v, it.facing, t);
                         hit_someone = true;
                     }
                 }
