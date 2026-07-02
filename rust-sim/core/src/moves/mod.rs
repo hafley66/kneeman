@@ -486,8 +486,8 @@ impl AttackData {
             off: Vector2::new(80.0, -56.0),
             r: 50.0,
             angle: 40.0,
-            bkb: 32.0,
-            kbg: 88.0,
+            bkb: 64.0,
+            kbg: 176.0,
             ..Hitbox::NONE
         },
     );
@@ -501,8 +501,8 @@ impl AttackData {
             off: Vector2::new(0.0, -122.0),
             r: 54.0,
             angle: 86.0,
-            bkb: 28.0,
-            kbg: 84.0,
+            bkb: 56.0,
+            kbg: 168.0,
             ..Hitbox::NONE
         },
     );
@@ -519,8 +519,8 @@ impl AttackData {
                 r: 42.0,
                 damage: 13.0,
                 angle: 24.0,
-                bkb: 26.0,
-                kbg: 70.0,
+                bkb: 52.0,
+                kbg: 140.0,
                 set_kb: 0.0,
                 transcendent: false,
                 refresh: 0,
@@ -533,8 +533,8 @@ impl AttackData {
                 r: 42.0,
                 damage: 13.0,
                 angle: 156.0, // past 90°: sends backward-and-low relative to facing
-                bkb: 26.0,
-                kbg: 70.0,
+                bkb: 52.0,
+                kbg: 140.0,
                 set_kb: 0.0,
                 transcendent: false,
                 refresh: 0,

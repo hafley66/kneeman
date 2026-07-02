@@ -71,8 +71,8 @@ impl SpecialMove {
                 r: 46.0,
                 damage: 22.0,
                 angle: 38.0,
-                bkb: 30.0,
-                kbg: 84.0,
+                bkb: 60.0,
+                kbg: 168.0,
                 ..Hitbox::NONE
             },
         ),
@@ -93,8 +93,8 @@ impl SpecialMove {
                 r: 42.0,
                 damage: 9.0,
                 angle: 55.0,
-                bkb: 20.0,
-                kbg: 52.0,
+                bkb: 40.0,
+                kbg: 104.0,
                 ..Hitbox::NONE
             },
         ),
@@ -113,8 +113,8 @@ impl SpecialMove {
                 r: 44.0,
                 damage: 7.0,
                 angle: 80.0,
-                bkb: 24.0,
-                kbg: 38.0,
+                bkb: 48.0,
+                kbg: 76.0,
                 ..Hitbox::NONE
             },
         ),
@@ -133,8 +133,8 @@ impl SpecialMove {
                 r: 44.0,
                 damage: 10.0,
                 angle: -68.0,
-                bkb: 22.0,
-                kbg: 42.0,
+                bkb: 44.0,
+                kbg: 84.0,
                 ..Hitbox::NONE // downward: a spike
             },
         ),
