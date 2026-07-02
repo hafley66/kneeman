@@ -19,8 +19,8 @@ of the zone and it dies on settle. The zone is the weapon.
 ## Decisions already made (do not relitigate)
 
 - ONE entity: `InkPath` gains body state. The hurtbox IS the polyline (segments as capsules).
-- Rotation DROPPED (no angle/ang_vel/inertia): billiard is translation-only, tetris
-  pieces axis-aligned; visual spin can be render-only later. Saves 3 fields + torque math.
+- Rotation DROPPED — OVERTURNED by 17d7df4: rot/omega/bake_rotation landed (flight-only
+  spin, baked into pts at lock). Full rigid-body billiards now planned in plans/body-bus.md.
 - `InkState` enum DROPPED: `mass > 0.0 && vel != Vector2::ZERO` = Traveling, else Still.
 - `mass == 0.0` = baked-stage sentinel (never flies, never takes kb, exempt from prune).
 - Free fns, NOT traits: `resolve_hit_fighter` (extracted from `resolve_combat`) +

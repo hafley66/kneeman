@@ -1,5 +1,10 @@
 # Collision seams: PunchableFace + Randall
 
+SUPERSEDED IN PART by plans/body-bus.md (2026-07-02 Q&A): §1 signatures there replace
+these (hurt capsules not hurt_circle, one Randall::surfs + gravity-relative classify,
+Guard enum not bool, sweep_body not land_sweep). The inventory and Melee research below
+stand as reference.
+
 Research + refactor plan for "a shit load of items and collision logic" (2026-07-02).
 Sources: doldecomp Melee struct docs, current tree at 8948e62 (post file-split refactor).
 
