@@ -500,60 +500,6 @@ pub(crate) fn ink_floor_y_at(p: &InkPath, x: f32) -> Option<f32> {
     best
 }
 
-/// Swept horizontal block against a path's cached `Wall` segments. `prev_x`/`pos` are the fighter's
-/// feet-x before and after this frame's motion; `half_w`/`half_h` the ECB half-extents. For the
-/// near-vertical Wall segment spanning the ECB's center height (`pos.y - half_h`), returns the
-/// corrected feet-x (the leading side vert pinned flush to the wall) and the wall's outward normal x
-/// (toward the fighter's side). The prev_x sweep catches a fast body that would tunnel entirely past
-/// the wall in one frame — it's still pinned to the side it came from. Reads cached `class[]` only; a
-/// path still being drawn isn't collidable. Mirrors the solid-stage side-wall block.
-pub(crate) fn ink_wall_block(
-    p: &InkPath,
-    prev_x: f32,
-    pos: Vector2,
-    half_w: f32,
-    half_h: f32,
-) -> Option<(f32, f32)> {
-    if !p.active() || p.drawing {
-        return None;
-    }
-    let cy = pos.y - half_h; // ECB center height (matches the stage side-wall test)
-    let n = p.len as usize;
-    for s in 0..n.saturating_sub(1) {
-        if p.class[s] != SegClass::Wall {
-            continue;
-        }
-        let (a, b) = p.world_seg(s);
-        let (lo, hi) = if a.y <= b.y { (a, b) } else { (b, a) }; // order by y
-        if cy < lo.y || cy > hi.y {
-            continue; // ECB center above/below this wall's vertical span
-        }
-        let span = hi.y - lo.y;
-        // Wall class guarantees dy dominates, so x(y) along the segment is single-valued.
-        let wx = if span < 1e-3 {
-            lo.x.min(hi.x)
-        } else {
-            lo.x + (hi.x - lo.x) * (cy - lo.y) / span
-        };
-        // Approaching from the left: was fully left (right vert not past wx), now the right vert reaches
-        // it. Pin the right vert to the wall. Symmetric for the right side. Tunneling (prev fully on one
-        // side, now fully on the other) is caught by these same two tests, so it can't slip through.
-        if prev_x + half_w <= wx && pos.x + half_w > wx {
-            return Some((wx - half_w, -1.0));
-        }
-        if prev_x - half_w >= wx && pos.x - half_w < wx {
-            return Some((wx + half_w, 1.0));
-        }
-        // Already overlapping the wall this frame (spawned inside, or a decayed reclassify): shove out
-        // toward whichever side the fighter was on last frame.
-        if pos.x - half_w < wx && pos.x + half_w > wx {
-            let normal = if prev_x >= wx { 1.0 } else { -1.0 };
-            return Some((wx + normal * half_w, normal));
-        }
-    }
-    None
-}
-
 /// Smallest absolute angle between two headings (radians), in 0..π.
 fn ang_diff(a: f32, b: f32) -> f32 {
     let mut d = (a - b).abs() % (std::f32::consts::TAU);

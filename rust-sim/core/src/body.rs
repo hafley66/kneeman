@@ -1,0 +1,340 @@
+//! The terrain bus (plans/body-bus.md §1): everything that contributes surfaces emits
+//! `Surf` rows via `Randall`; every falling/flying body resolves against ONE soup via
+//! the sweep helpers; and the any-surf resource refresh (`touch_refresh`) lives at this
+//! single choke point. A wall is a floor with a different orientation and worse
+//! friction — one definition, never a bespoke branch per surface owner.
+//!
+//! Everything here is a stack temporary inside one `step()` call: nothing is stored,
+//! serialized, or checksummed. Rollback untouched.
+
+use crate::stage::{
+    InkPath, Platform, SegClass, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_DRAWN, PLATFORMS,
+    STAGE_BOTTOM,
+};
+use crate::{Fighter, Tune, Vector2};
+
+/// Who a surface belongs to: who to stand on, what to credit the contact to.
+/// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
+/// impassible in Ultimate, and items become terrain when their row says so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SurfOwner {
+    Platform(u8),
+    Ink(u8),
+    Item(u8),
+    Fighter(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SurfKind {
+    /// Walkable: endpoints ordered `a.x <= b.x` at emission.
+    Floor,
+    /// Blocking: endpoints ordered `a.y <= b.y` at emission.
+    Wall,
+}
+
+/// One collision segment in the soup, whoever owns it.
+#[derive(Clone, Copy, Debug)]
+pub struct Surf {
+    pub a: Vector2,
+    pub b: Vector2,
+    /// false = drop-through with held down (soft platform, soft ink). Floors only;
+    /// walls block regardless (a steep run of a soft stroke still walls you).
+    pub solid: bool,
+    pub kind: SurfKind,
+    pub owner: SurfOwner,
+}
+
+impl Surf {
+    const EMPTY: Self = Self {
+        a: Vector2::ZERO,
+        b: Vector2::ZERO,
+        solid: false,
+        kind: SurfKind::Floor,
+        owner: SurfOwner::Platform(0),
+    };
+}
+
+/// Anything that contributes terrain. Melee precedent: Randall — a moving platform is
+/// still just lines in the soup. The emitter does not know who will sweep it.
+pub trait Randall {
+    fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf));
+}
+
+impl Randall for Platform {
+    fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf)) {
+        out(Surf {
+            a: Vector2::new(self.left, self.y),
+            b: Vector2::new(self.right, self.y),
+            solid: self.solid,
+            kind: SurfKind::Floor,
+            owner,
+        });
+    }
+}
+
+impl Randall for InkPath {
+    fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf)) {
+        // same gates as ink_floor_y_at / ink_wall_block: mid-draw ink is not terrain,
+        // TRAVELING ink still is (you can ride a flying piece — it re-pins under you).
+        if !self.active() || self.drawing {
+            return;
+        }
+        for s in 0..(self.len as usize).saturating_sub(1) {
+            let (wa, wb) = self.world_seg(s);
+            match self.class[s] {
+                SegClass::Floor | SegClass::Ledge => {
+                    let (a, b) = if wa.x <= wb.x { (wa, wb) } else { (wb, wa) };
+                    out(Surf {
+                        a,
+                        b,
+                        solid: self.props.solid,
+                        kind: SurfKind::Floor,
+                        owner,
+                    });
+                }
+                SegClass::Wall => {
+                    let (a, b) = if wa.y <= wb.y { (wa, wb) } else { (wb, wa) };
+                    out(Surf {
+                        a,
+                        b,
+                        solid: true,
+                        kind: SurfKind::Wall,
+                        owner,
+                    });
+                }
+                SegClass::None => {}
+            }
+        }
+    }
+}
+
+/// Worst case: 4 platform tops + 2 stage walls + MAX_DRAWN paths x (MAX_PATH_PTS - 1) segs.
+pub const MAX_SURFS: usize = 288;
+
+/// The per-frame surface soup, collected once and swept by every falling body.
+/// Fixed-cap stack buffer: no alloc inside step(). Overflow drops the excess
+/// (debug-asserted; the shell-side pressure warn is the production tell).
+pub struct Soup {
+    buf: [Surf; MAX_SURFS],
+    len: usize,
+}
+
+impl Soup {
+    pub fn collect(paths: &[InkPath; MAX_DRAWN]) -> Self {
+        let mut soup = Soup {
+            buf: [Surf::EMPTY; MAX_SURFS],
+            len: 0,
+        };
+        for (i, p) in PLATFORMS.iter().enumerate() {
+            p.surfs(SurfOwner::Platform(i as u8), &mut |s| soup.push(s));
+        }
+        // the main stage's vertical faces: Platform rows carry no depth, so the solid
+        // stage emits its own walls (lip to underside), same span the old branch used.
+        for x in [FLOOR_LEFT, FLOOR_RIGHT] {
+            soup.push(Surf {
+                a: Vector2::new(x, GROUND_Y),
+                b: Vector2::new(x, STAGE_BOTTOM),
+                solid: true,
+                kind: SurfKind::Wall,
+                owner: SurfOwner::Platform(0),
+            });
+        }
+        for (i, p) in paths.iter().enumerate() {
+            p.surfs(SurfOwner::Ink(i as u8), &mut |s| soup.push(s));
+        }
+        soup
+    }
+
+    pub fn surfs(&self) -> &[Surf] {
+        &self.buf[..self.len]
+    }
+
+    fn push(&mut self, s: Surf) {
+        debug_assert!(self.len < MAX_SURFS, "surf soup overflow");
+        if self.len < MAX_SURFS {
+            self.buf[self.len] = s;
+            self.len += 1;
+        }
+    }
+}
+
+pub struct FloorHit {
+    pub y: f32,
+    pub owner: SurfOwner,
+}
+
+/// The crossed-from-above sweep, one home (previously written per-surface-world in
+/// integrate_collide x2, the specials branch x2, hitstun_slide, integrate_ink, and
+/// update_items). Among Floor surfs spanning `pos.x` whose height the body crossed this
+/// frame (prev at-or-above with 1px slop, now at-or-below), the HIGHEST wins — the
+/// first surface a falling body meets. `drop_soft` skips non-solid rows (held down).
+pub fn sweep_floors(prev_y: f32, pos: Vector2, drop_soft: bool, surfs: &[Surf]) -> Option<FloorHit> {
+    let mut best: Option<FloorHit> = None;
+    for s in surfs {
+        if s.kind != SurfKind::Floor || (drop_soft && !s.solid) {
+            continue;
+        }
+        if pos.x < s.a.x || pos.x > s.b.x {
+            continue;
+        }
+        let span = s.b.x - s.a.x;
+        let y = if span < 1e-3 {
+            s.a.y.min(s.b.y)
+        } else {
+            s.a.y + (s.b.y - s.a.y) * (pos.x - s.a.x) / span
+        };
+        if prev_y <= y + 1.0 && pos.y >= y && best.as_ref().map_or(true, |b| y < b.y) {
+            best = Some(FloorHit { y, owner: s.owner });
+        }
+    }
+    best
+}
+
+pub struct WallHit {
+    pub x: f32,
+    /// Outward normal x (toward the body's side): -1 = hit a wall on your right.
+    pub nx: f32,
+    pub owner: SurfOwner,
+}
+
+/// Swept horizontal ECB block against every Wall surf (generalized from the old
+/// ink_wall_block; the stage's side faces are just two more rows now). For the wall
+/// spanning the ECB's center height, returns the corrected feet-x (leading side vert
+/// pinned flush) and the outward normal. The prev_x sweep catches tunneling; the
+/// overlap case shoves out toward whichever side the body came from.
+pub fn sweep_walls(
+    prev_x: f32,
+    pos: Vector2,
+    half_w: f32,
+    half_h: f32,
+    surfs: &[Surf],
+) -> Option<WallHit> {
+    let cy = pos.y - half_h; // ECB center height
+    for s in surfs {
+        if s.kind != SurfKind::Wall {
+            continue;
+        }
+        if cy < s.a.y || cy > s.b.y {
+            continue;
+        }
+        let span = s.b.y - s.a.y;
+        // Wall kind guarantees dy dominates, so x(y) along the segment is single-valued.
+        let wx = if span < 1e-3 {
+            s.a.x.min(s.b.x)
+        } else {
+            s.a.x + (s.b.x - s.a.x) * (cy - s.a.y) / span
+        };
+        if prev_x + half_w <= wx && pos.x + half_w > wx {
+            return Some(WallHit {
+                x: wx - half_w,
+                nx: -1.0,
+                owner: s.owner,
+            });
+        }
+        if prev_x - half_w >= wx && pos.x - half_w < wx {
+            return Some(WallHit {
+                x: wx + half_w,
+                nx: 1.0,
+                owner: s.owner,
+            });
+        }
+        if pos.x - half_w < wx && pos.x + half_w > wx {
+            let nx = if prev_x >= wx { 1.0 } else { -1.0 };
+            return Some(WallHit {
+                x: wx + nx * half_w,
+                nx,
+                owner: s.owner,
+            });
+        }
+    }
+    None
+}
+
+/// THE resource-refresh site (body-bus rule): ANY surface touch resets air resources.
+/// Floors, walls, ink, and ledge grabs all route through here — wall-ladder climbing
+/// off your own drawn walls is intended play, not an exploit.
+pub fn touch_refresh(f: &mut Fighter, t: &Tune) {
+    f.air_jumps = t.max_air_jumps as u8;
+    f.air_dodges = t.max_air_dodges as u8;
+}
+
+/// Stand-on bookkeeping for a floor contact: point the fighter's ground refs at the
+/// surface owner (ink landings read as grounded via `ground_plat = 0`, the existing
+/// convention).
+pub fn set_ground(f: &mut Fighter, owner: SurfOwner) {
+    match owner {
+        SurfOwner::Platform(i) => {
+            f.ground_plat = i as i32;
+            f.ground_ink = -1;
+        }
+        SurfOwner::Ink(i) => {
+            f.ground_plat = 0;
+            f.ground_ink = i as i8;
+        }
+        // reserved owners, not emitted yet: read as plain ground if they ever land here
+        SurfOwner::Item(_) | SurfOwner::Fighter(_) => {
+            f.ground_plat = 0;
+            f.ground_ink = -1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn floor(ax: f32, ay: f32, bx: f32, by: f32, solid: bool) -> Surf {
+        Surf {
+            a: Vector2::new(ax, ay),
+            b: Vector2::new(bx, by),
+            solid,
+            kind: SurfKind::Floor,
+            owner: SurfOwner::Platform(0),
+        }
+    }
+    fn wall(x: f32, top: f32, bot: f32) -> Surf {
+        Surf {
+            a: Vector2::new(x, top),
+            b: Vector2::new(x, bot),
+            solid: true,
+            kind: SurfKind::Wall,
+            owner: SurfOwner::Platform(0),
+        }
+    }
+
+    #[test]
+    fn sweep_floors_picks_highest_crossed() {
+        let surfs = [floor(0.0, 100.0, 50.0, 100.0, true), floor(0.0, 80.0, 50.0, 80.0, false)];
+        // fell from y=70 to y=110: crossed both; the higher (y=80) catches first.
+        let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &surfs).unwrap();
+        assert_eq!(hit.y, 80.0);
+        // holding down: the soft one is skipped, the solid one catches.
+        let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), true, &surfs).unwrap();
+        assert_eq!(hit.y, 100.0);
+    }
+
+    #[test]
+    fn sweep_floors_interpolates_slopes_and_respects_span() {
+        let surfs = [floor(0.0, 100.0, 10.0, 90.0, true)];
+        let hit = sweep_floors(80.0, Vector2::new(5.0, 120.0), false, &surfs).unwrap();
+        assert!((hit.y - 95.0).abs() < 1e-4);
+        assert!(sweep_floors(80.0, Vector2::new(11.0, 120.0), false, &surfs).is_none());
+    }
+
+    #[test]
+    fn sweep_walls_blocks_catches_tunnel_and_shoves_overlap() {
+        let surfs = [wall(100.0, 0.0, 200.0)];
+        let (hw, hh) = (8.0, 20.0);
+        // approach from the left, ECB right vert crosses the wall
+        let h = sweep_walls(80.0, Vector2::new(95.0, 100.0), hw, hh, &surfs).unwrap();
+        assert_eq!((h.x, h.nx), (92.0, -1.0));
+        // full tunnel in one frame is still caught
+        let h = sweep_walls(80.0, Vector2::new(130.0, 100.0), hw, hh, &surfs).unwrap();
+        assert_eq!(h.nx, -1.0);
+        // already overlapping: shoved back toward the side we came from
+        let h = sweep_walls(120.0, Vector2::new(101.0, 100.0), hw, hh, &surfs).unwrap();
+        assert_eq!((h.x, h.nx), (108.0, 1.0));
+        // above the wall's span: no block
+        assert!(sweep_walls(80.0, Vector2::new(95.0, 10.0), hw, hh, &surfs).is_none());
+    }
+}

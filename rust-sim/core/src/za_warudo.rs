@@ -3,14 +3,15 @@
 //! combat is NOT here (that is `resolve_combat` in `lib`). Named for the frame-freeze: time stops,
 //! every fighter is re-derived, then the world moves again. ZA WARUDO.
 
+use crate::body::{set_ground, sweep_floors, sweep_walls, touch_refresh, Soup};
 use crate::geo;
 use crate::{
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, grab_ledge,
-    ink_floor_y_at, ink_wall_block, is_special, move_toward, nearest_pickup, out_of_bounds,
-    respawn, run_special, sign, try_special, Act, Action, CharState, Fighter, InkPath, InputFrame,
-    Item, Lane, ThrowDir, Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W,
-    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN,
-    MAX_ITEMS, PLATFORMS, STAGE_BOTTOM, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
+    ink_floor_y_at, is_special, move_toward, nearest_pickup, out_of_bounds, respawn, run_special,
+    sign, try_special, Act, Action, CharState, Fighter, InkPath, InputFrame, Item, Lane, ThrowDir,
+    Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
+    FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS,
+    PLATFORMS, STAGE_BOTTOM, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
@@ -873,6 +874,7 @@ fn integrate_collide(
     t: &Tune,
     sgn: f32,
 ) {
+    let soup = Soup::collect(paths); // platforms + stage walls + classified ink, ONE soup
     let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
     if airborne(n.state) {
         n.pos += n.vel * DT;
@@ -889,88 +891,26 @@ fn integrate_collide(
             }
         }
 
-        // platform landing: crossed a platform top from above while descending. Soft platforms
-        // are skipped while holding down (drop-through); the solid main stage always catches.
+        // landing: crossed a floor surf from above while descending — platforms and drawn
+        // ink through the SAME sweep (highest crossed surface wins). Soft rows are skipped
+        // while holding down (drop-through) — UNLESS this is an air dodge (wavedash),
+        // where the down is the dodge aim, not a drop command.
         if airborne(n.state) && n.vel.y >= 0.0 {
-            for (idx, p) in PLATFORMS.iter().enumerate() {
-                let in_x = n.pos.x >= p.left && n.pos.x <= p.right;
-                let crossed = prev_y <= p.y + 1.0 && n.pos.y >= p.y;
-                // soft platforms drop through while holding down — UNLESS this is an air dodge
-                // (wavedash), where the down is the dodge aim, not a drop command.
-                let land = p.solid || !i.down || n.state == CharState::AirDodge;
-                if in_x && crossed && land {
-                    // a fast tumbling (spiked) body bounces off the floor instead of landing: invert
-                    // vel.y scaled by floor_bounce and STAY airborne + tumbling (the dair funny bounce).
-                    if n.tumble && n.vel.y > t.tumble_speed {
-                        n.pos.y = p.y;
-                        n.vel.y = -n.vel.y * t.floor_bounce;
-                        break;
-                    }
-                    n.pos.y = p.y;
+            let drop = i.down && n.state != CharState::AirDodge;
+            if let Some(hit) = sweep_floors(prev_y, n.pos, drop, soup.surfs()) {
+                // a fast tumbling (spiked) body bounces off the floor instead of landing: invert
+                // vel.y scaled by floor_bounce and STAY airborne + tumbling (the dair funny bounce).
+                if n.tumble && n.vel.y > t.tumble_speed {
+                    n.pos.y = hit.y;
+                    n.vel.y = -n.vel.y * t.floor_bounce;
+                } else {
+                    n.pos.y = hit.y;
                     n.vel.y = 0.0;
                     n.fast_falling = false;
-                    n.air_jumps = t.max_air_jumps as u8;
-                    n.air_dodges = t.max_air_dodges as u8;
+                    touch_refresh(n, t);
                     n.coyote = 0; // landed: the grace window is spent
-                    n.ground_plat = idx as i32;
-                    n.ground_ink = -1; // on a platform now, not ink
+                    set_ground(n, hit.owner);
                     n.state = CharState::Landing; // carries vel.x -> Landing friction = slide
-                    break;
-                }
-            }
-        }
-
-        // ink landing: same crossed-from-above test against drawn ink surfaces (the cached Floor/Ledge
-        // segments), only if a platform didn't already catch us this frame. Soft ink drops through on
-        // held down, like a soft platform.
-        if airborne(n.state) && n.vel.y >= 0.0 {
-            for (idx, p) in paths.iter().enumerate() {
-                let Some(surf) = ink_floor_y_at(p, n.pos.x) else {
-                    continue;
-                };
-                let crossed = prev_y <= surf + 1.0 && n.pos.y >= surf;
-                let land = p.props.solid || !i.down || n.state == CharState::AirDodge;
-                if crossed && land {
-                    // same funny floor bounce off a drawn ink surface: fast tumbling body rebounds.
-                    if n.tumble && n.vel.y > t.tumble_speed {
-                        n.pos.y = surf;
-                        n.vel.y = -n.vel.y * t.floor_bounce;
-                        break;
-                    }
-                    n.pos.y = surf;
-                    n.vel.y = 0.0;
-                    n.fast_falling = false;
-                    n.air_jumps = t.max_air_jumps as u8;
-                    n.air_dodges = t.max_air_dodges as u8;
-                    n.coyote = 0;
-                    n.ground_plat = 0; // reads as grounded to special/run-special logic
-                    n.ground_ink = idx as i8;
-                    n.state = CharState::Landing;
-                    break;
-                }
-            }
-        }
-
-        // solid-stage walls: keep the ECB's side verts out of the main platform's vertical faces.
-        // Only engages when the diamond CENTER is below the top lip (recovering from the side),
-        // so it never blocks you while standing on top. A LAUNCHED body (tumbling) kicks back off
-        // the wall via geo::reflect with `wall_bounce` restitution; everyone else dead-stops (e=0),
-        // which is exactly reflect with e=0 — same code path, no special case.
-        if airborne(n.state) {
-            let cy = n.pos.y - ECB_HALF_H; // diamond center y
-            if cy > GROUND_Y && cy < STAGE_BOTTOM {
-                let e = if n.tumble { t.wall_bounce } else { 0.0 };
-                if n.pos.x < FLOOR_LEFT && n.pos.x + ECB_HALF_W > FLOOR_LEFT {
-                    n.pos.x = FLOOR_LEFT - ECB_HALF_W; // right vert stops on the left wall
-                    if n.vel.x > 0.0 {
-                        // left-wall normal points -x (out of the stage toward the fighter)
-                        n.vel = geo::reflect(n.vel, Vector2::new(-1.0, 0.0), e);
-                    }
-                } else if n.pos.x > FLOOR_RIGHT && n.pos.x - ECB_HALF_W < FLOOR_RIGHT {
-                    n.pos.x = FLOOR_RIGHT + ECB_HALF_W; // left vert stops on the right wall
-                    if n.vel.x < 0.0 {
-                        n.vel = geo::reflect(n.vel, Vector2::new(1.0, 0.0), e);
-                    }
                 }
             }
         }
@@ -979,39 +919,15 @@ fn integrate_collide(
         // platform top -> Landing; grounded stays pinned (the planted punch). Main floor + soft tops.
         if n.ground_plat < 0 {
             n.pos += n.vel * DT;
+            // an aerial special lands on platforms and drawn ink alike: same sweep as the
+            // airborne branch (no wavedash exception here — down always reads as drop intent).
             if n.vel.y >= 0.0 {
-                for (idx, p) in PLATFORMS.iter().enumerate() {
-                    let in_x = n.pos.x >= p.left && n.pos.x <= p.right;
-                    let crossed = prev_y <= p.y + 1.0 && n.pos.y >= p.y;
-                    if in_x && crossed && (p.solid || !i.down) {
-                        n.pos.y = p.y;
-                        n.vel.y = 0.0;
-                        n.air_jumps = t.max_air_jumps as u8;
-                        n.air_dodges = t.max_air_dodges as u8;
-                        n.ground_plat = idx as i32;
-                        n.ground_ink = -1;
-                        n.state = CharState::Landing;
-                        break;
-                    }
-                }
-                // drawn ink catches an aerial special too (mirrors the airborne ink landing above)
-                if n.state != CharState::Landing {
-                    for (idx, p) in paths.iter().enumerate() {
-                        let Some(surf) = ink_floor_y_at(p, n.pos.x) else {
-                            continue;
-                        };
-                        let crossed = prev_y <= surf + 1.0 && n.pos.y >= surf;
-                        if crossed && (p.props.solid || !i.down) {
-                            n.pos.y = surf;
-                            n.vel.y = 0.0;
-                            n.air_jumps = t.max_air_jumps as u8;
-                            n.air_dodges = t.max_air_dodges as u8;
-                            n.ground_plat = 0; // reads as grounded (same convention as ink landing)
-                            n.ground_ink = idx as i8;
-                            n.state = CharState::Landing;
-                            break;
-                        }
-                    }
+                if let Some(hit) = sweep_floors(prev_y, n.pos, i.down, soup.surfs()) {
+                    n.pos.y = hit.y;
+                    n.vel.y = 0.0;
+                    touch_refresh(n, t);
+                    set_ground(n, hit.owner);
+                    n.state = CharState::Landing;
                 }
             }
         } else if n.ground_ink >= 0 {
@@ -1116,20 +1032,20 @@ fn integrate_collide(
         }
     }
 
-    // drawn ink walls: block horizontal like the solid-stage side faces. A near-vertical Wall
-    // segment stops the ECB's leading side vert; a launched (tumbling) body bounces off with
-    // wall_bounce restitution, everyone else dead-stops (reflect e=0). Skipped while hanging a ledge.
+    // walls: one swept pass over every Wall surf — the stage's side faces and drawn ink
+    // are the same rows now. The leading ECB side vert pins flush; a launched (tumbling)
+    // body bounces off with wall_bounce restitution, everyone else dead-stops (reflect
+    // e=0). Skipped while hanging a ledge. Touching a wall REFRESHES air resources
+    // (body-bus any-surf rule): wall contact is a save, climbing your own ink is play.
     if !is_ledge(n.state) {
-        for p in paths.iter() {
-            if let Some((px, nx)) = ink_wall_block(p, prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H) {
-                n.pos.x = px;
-                if n.vel.x * nx < 0.0 {
-                    // moving into the wall: reflect (outward normal (nx,0)); e=0 dead-stops that axis
-                    let e = if n.tumble { t.wall_bounce } else { 0.0 };
-                    n.vel = geo::reflect(n.vel, Vector2::new(nx, 0.0), e);
-                }
-                break;
+        if let Some(w) = sweep_walls(prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H, soup.surfs()) {
+            n.pos.x = w.x;
+            if n.vel.x * w.nx < 0.0 {
+                // moving into the wall: reflect (outward normal (nx,0)); e=0 dead-stops that axis
+                let e = if n.tumble { t.wall_bounce } else { 0.0 };
+                n.vel = geo::reflect(n.vel, Vector2::new(w.nx, 0.0), e);
             }
+            touch_refresh(n, t);
         }
     }
 

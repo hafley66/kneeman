@@ -59,9 +59,14 @@ fn rebased_path_collides_identically_to_world_space_path() {
         }
     }
     // wall block: approach the near-vertical segment from the left at its mid height
-    let hit_c = ink_wall_block(&control, 220.0, Vector2::new(258.0, 340.0), 10.0, 20.0);
-    let hit_r = ink_wall_block(&rebased, 220.0, Vector2::new(258.0, 340.0), 10.0, 20.0);
-    match (hit_c, hit_r) {
+    // (the old ink_wall_block, generalized: each path's Wall surfs through sweep_walls)
+    let wall_hit = |p: &InkPath| {
+        let mut surfs = Vec::new();
+        crate::body::Randall::surfs(p, crate::body::SurfOwner::Ink(0), &mut |s| surfs.push(s));
+        crate::body::sweep_walls(220.0, Vector2::new(258.0, 340.0), 10.0, 20.0, &surfs)
+            .map(|w| (w.x, w.nx))
+    };
+    match (wall_hit(&control), wall_hit(&rebased)) {
         (Some((xa, na)), Some((xb, nb))) => {
             assert!((xa - xb).abs() < 1e-3);
             assert_eq!(na, nb);

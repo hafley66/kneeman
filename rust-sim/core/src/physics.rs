@@ -79,8 +79,7 @@ pub(crate) fn grab_ledge(n: &mut Fighter, t: &Tune, edge_x: f32, face: f32) {
     n.vel = Vector2::ZERO;
     n.facing = face;
     n.fast_falling = false;
-    n.air_jumps = t.max_air_jumps as u8;
-    n.air_dodges = t.max_air_dodges as u8;
+    crate::body::touch_refresh(n, t); // a ledge is a surface touch like any other
     n.state = CharState::LedgeHold;
 }
 

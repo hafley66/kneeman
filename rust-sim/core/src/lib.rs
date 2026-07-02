@@ -4,6 +4,7 @@ pub use glam::Vec2 as Vector2;
 
 use serde::{Deserialize, Serialize};
 
+pub mod body; // the terrain bus: Surf soup + Randall + sweeps + the one refresh site (plans/body-bus.md)
 pub mod combat; // one hit ritual: strike + PunchableFace (plans/body-bus.md)
 pub use combat::*;
 pub mod geo; // deterministic collision geometry, API-shaped to mirror parry2d (swap-in later)
