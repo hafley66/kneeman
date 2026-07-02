@@ -11,7 +11,7 @@ use crate::{
     sign, try_special, Act, Action, CharState, Fighter, InkPath, InputFrame, Item, Lane, ThrowDir,
     Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
     FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS,
-    PLATFORMS, STAGE_BOTTOM, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
+    PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
@@ -60,7 +60,7 @@ pub(crate) fn reduce_next_state(
     // launched: skip the state machine, run the knockback slide (the old training-dummy physics).
     // Friction bleeds horizontal, gravity arcs it down, feet settle on the floor, hitstun ticks.
     if n.hitstun > 0 {
-        hitstun_slide(f, n, i, t, sgn, mag);
+        hitstun_slide(f, n, paths, i, t, sgn, mag);
         return Act::None;
     }
 
@@ -223,7 +223,18 @@ pub(crate) fn reduce_next_state(
 /// Launched knockback slide (the old training-dummy physics): friction bleeds horizontal,
 /// gravity arcs it down, walls tech/bounce, the floor techs/bounces/knocks down, hitstun ticks.
 /// Owns the writeback: every exit assigns `*f`. Split out of `reduce_next_state`.
-fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn: f32, mag: f32) {
+/// Launched bodies sweep the SAME surface soup as everyone else (body-bus): platforms,
+/// drawn ink floors and walls are all real mid-launch, not just the main stage.
+fn hitstun_slide(
+    f: &mut Fighter,
+    mut n: Fighter,
+    paths: &[InkPath; MAX_DRAWN],
+    i: &InputFrame,
+    t: &Tune,
+    sgn: f32,
+    mag: f32,
+) {
+    let soup = Soup::collect(paths);
     // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
     if n.tech_buf > 0 {
         n.tech_buf -= 1;
@@ -231,42 +242,41 @@ fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn:
     if i.shield_pressed {
         n.tech_buf = t.tech_window as u8;
     }
-    let was_air = f.pos.y < GROUND_Y - 0.5; // above the floor at the start of this frame
+    let prev = n.pos;
     n.pos += n.vel * DT;
     n.vel.x = move_toward(n.vel.x, 0.0, DUMMY_FRICTION * DT);
     let mut landed = false;
     let mut impact_vy = 0.0; // descending speed at floor contact, captured before the clamp zeroes it
-    let over_stage = n.pos.x >= FLOOR_LEFT && n.pos.x <= FLOOR_RIGHT;
-    if n.pos.y < GROUND_Y || !over_stage {
-        // arc back down; keep falling past the edge when off the stage (no invisible floor —
-        // a launched body knocked off the side drops into the blast zone like everything else).
-        n.vel.y += t.gravity * DT;
+    // floor: the crossed-from-above sweep (no drop-through: hitstun has no drop intent).
+    // No floor under us (off the edge, or airborne): arc back down toward the blast zone.
+    let floor = if n.vel.y >= 0.0 {
+        sweep_floors(prev.y, n.pos, false, soup.surfs())
     } else {
-        if was_air {
-            landed = true; // crossed into the floor this frame
-            impact_vy = n.vel.y; // remember the spike speed for the floor-bounce check below
+        None
+    };
+    match &floor {
+        Some(h) => {
+            if prev.y < h.y - 0.5 {
+                landed = true; // crossed into the floor this frame
+                impact_vy = n.vel.y; // remember the spike speed for the floor-bounce check below
+            }
+            n.pos.y = h.y;
+            n.vel.y = 0.0;
+            touch_refresh(&mut n, t); // grounded contact, any surface
         }
-        n.pos.y = GROUND_Y;
-        n.vel.y = 0.0;
+        None => {
+            n.vel.y += t.gravity * DT;
+        }
     }
 
-    // launched into a stage wall: tech it (same 20f window as the floor, PM/Ultimate-style) or
-    // bounce off with `wall_bounce` restitution. Only while the body is below the top lip (a real
-    // wall hit, not skimming the stage top). Bounce arms a short tilt window the shell reads.
-    let cy = n.pos.y - ECB_HALF_H;
-    if n.tumble && cy > GROUND_Y && cy < STAGE_BOTTOM {
-        let hit_left =
-            n.pos.x < FLOOR_LEFT && n.pos.x + ECB_HALF_W > FLOOR_LEFT && n.vel.x > 0.0;
-        let hit_right =
-            n.pos.x > FLOOR_RIGHT && n.pos.x - ECB_HALF_W < FLOOR_RIGHT && n.vel.x < 0.0;
-        if hit_left || hit_right {
-            let (px, normal) = if hit_left {
-                (FLOOR_LEFT - ECB_HALF_W, Vector2::new(-1.0, 0.0))
-            } else {
-                (FLOOR_RIGHT + ECB_HALF_W, Vector2::new(1.0, 0.0))
-            };
-            n.pos.x = px;
-            if n.tech_buf > 0 {
+    // launched into a wall — stage face or drawn ink, same rows: tech it (same 20f window
+    // as the floor, PM/Ultimate-style) or bounce off with `wall_bounce` restitution.
+    // Bounce arms a short tilt window the shell reads. Wall touch refreshes air resources.
+    if let Some(w) = sweep_walls(prev.x, n.pos, ECB_HALF_W, ECB_HALF_H, soup.surfs()) {
+        n.pos.x = w.x;
+        touch_refresh(&mut n, t);
+        if n.vel.x * w.nx < 0.0 {
+            if n.tumble && n.tech_buf > 0 {
                 // wall tech: kill the launch, stick the landing, intangible recovery in place.
                 n.tech_buf = 0;
                 n.hitstun = 0;
@@ -279,9 +289,13 @@ fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn:
                 *f = n;
                 return;
             }
-            // missed the tech: bounce off, and flag the tilt window for the shell.
-            n.vel = geo::reflect(n.vel, normal, t.wall_bounce);
-            n.wall_hit = WALL_TILT_FRAMES;
+            // missed the tech (tumbling) or a light launch: bounce/dead-stop off the wall;
+            // tumbling flags the tilt window for the shell.
+            let e = if n.tumble { t.wall_bounce } else { 0.0 };
+            n.vel = geo::reflect(n.vel, Vector2::new(w.nx, 0.0), e);
+            if n.tumble {
+                n.wall_hit = WALL_TILT_FRAMES;
+            }
         }
     }
     if n.wall_hit > 0 {
@@ -290,10 +304,9 @@ fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn:
     n.hitstun -= 1;
 
     // spiked into the floor mid-launch: a fast downward tumble (dair stomp) rebounds instead of
-    // landing, mirroring the airborne funny-bounce (see the platform/ink branches below) so an
+    // landing, mirroring the airborne funny-bounce (integrate_collide's landing branch) so an
     // in-match dair stomp bounces the victim off the floor rather than dead-stopping to knockdown.
     if landed && n.tumble && impact_vy > t.tumble_speed {
-        n.pos.y = GROUND_Y;
         n.vel.y = -impact_vy * t.floor_bounce; // still launched + tumbling; hitstun keeps ticking
         landed = false; // consumed the landing as a bounce; skip the tech/knockdown resolution
     }
@@ -302,8 +315,9 @@ fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn:
     if landed && n.tumble {
         n.hitstun = 0;
         n.tumble = false;
-        n.ground_plat = 0;
-        n.ground_ink = -1;
+        if let Some(h) = &floor {
+            set_ground(&mut n, h.owner); // tech/knockdown on whatever caught you: platform or ink
+        }
         n.frame = 0;
         if n.tech_buf > 0 {
             n.tech_buf = 0;
@@ -325,16 +339,18 @@ fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn:
     }
 
     if n.hitstun == 0 {
-        // light launch / drifted out: recover normally (airborne -> Air, floor -> Stand).
+        // light launch / drifted out: recover normally (on a floor -> Stand, else Air).
         n.tumble = false;
         n.wall_hit = 0;
-        if n.pos.y < GROUND_Y {
-            n.state = CharState::Air;
-            n.ground_plat = -1;
-        } else {
-            n.state = CharState::Stand;
-            n.ground_plat = 0;
-            n.ground_ink = -1;
+        match &floor {
+            Some(h) => {
+                n.state = CharState::Stand;
+                set_ground(&mut n, h.owner);
+            }
+            None => {
+                n.state = CharState::Air;
+                n.ground_plat = -1;
+            }
         }
     }
     if out_of_bounds(n.pos) {

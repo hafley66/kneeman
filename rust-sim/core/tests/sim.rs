@@ -1345,3 +1345,52 @@ fn jump_cancel_usmash_keeps_the_slide() {
     assert_eq!(s.fighters[0].state, CharState::Usmash, "attack+up in squat = JC usmash");
     assert!(s.fighters[0].vel.x > 0.0, "the usmash slides with run momentum");
 }
+
+// --- body-bus behavior changes (plans/body-bus.md step 4) -----------------------------------------
+
+#[test]
+fn launched_body_lands_on_a_soft_platform() {
+    // Pre-body-bus, hitstun physics knew only GROUND_Y: a launched body fell straight
+    // through soft platforms. Now it sweeps the same soup as everyone else.
+    // PLATFORMS[1]: left 280, right 540, y 575 (soft).
+    let (mut s, t) = settled();
+    s.fighters[0].pos = Vector2::new(400.0, 500.0); // above the left soft platform
+    s.fighters[0].state = CharState::Launched;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[0].hitstun = 40;
+    s.fighters[0].tumble = false;
+    s.fighters[0].vel = Vector2::new(0.0, 300.0); // knocked downward, light (no tumble bounce)
+    for _ in 0..60 {
+        s = step(&s, &[&idle(), &idle()], &t);
+    }
+    assert!(
+        (s.fighters[0].pos.y - 575.0).abs() < 2.0,
+        "launched body should catch the soft platform at y=575, got y={}",
+        s.fighters[0].pos.y
+    );
+    assert_eq!(s.fighters[0].state, CharState::Stand, "recovered standing on it");
+}
+
+#[test]
+fn wall_touch_refreshes_air_resources() {
+    // Any-surf refresh: pressing into the stage's side wall resets jumps + dodges
+    // (the wall-hang/climb direction; deliberate body-bus rule).
+    let (mut s, t) = settled();
+    s.fighters[0].pos = Vector2::new(100.0, 820.0); // beside the left face, below the lip
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[0].air_jumps = 0;
+    s.fighters[0].air_dodges = 0;
+    s.fighters[0].vel = Vector2::new(400.0, 0.0); // drifting into the wall
+    let mut refreshed = false;
+    for _ in 0..20 {
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
+        if s.fighters[0].air_jumps == t.max_air_jumps as u8
+            && s.fighters[0].air_dodges == t.max_air_dodges as u8
+        {
+            refreshed = true;
+            break;
+        }
+    }
+    assert!(refreshed, "wall contact should refresh air jumps + dodges");
+}
