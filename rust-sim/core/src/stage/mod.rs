@@ -3,6 +3,7 @@
 //! polyline of segments — so stage geometry and ink share this module. Everything here is pure and
 //! `Copy`-friendly so it rides inside the rolled-back `SimState`. Re-exported at the crate root.
 
+use crate::body::{collide, BodyBits};
 use crate::combat::{strike, Aim, Guard, PunchableFace, Swing};
 use crate::{geo, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG};
 use serde::{Deserialize, Serialize};
@@ -375,6 +376,31 @@ impl InkPath {
 
     /// Airborne body? Baked stage (`mass == 0`) never travels.
     #[inline]
+    /// Moment of inertia about the centroid, derived (never stored, no schema bump):
+    /// point-mass approximation with the mass shared evenly across the nodes at their
+    /// local offsets. Rotation-invariant, so flight `rot` needs no correction.
+    pub fn inertia(&self) -> f32 {
+        let n = self.len as usize;
+        if n == 0 || self.mass <= 0.0 {
+            return 1.0;
+        }
+        let sum: f32 = self.pts[..n].iter().map(|p| p.length_squared()).sum();
+        (self.mass * sum / n as f32).max(1.0)
+    }
+
+    /// Projection into the impulse solver (plans/body-bus.md). Baked stage (mass 0)
+    /// projects immovable. Units are px/frame — ink's native velocity.
+    pub(crate) fn body_bits(&self) -> BodyBits {
+        let movable = self.mass > 0.0;
+        BodyBits {
+            pos: self.pos,
+            vel: self.vel,
+            omega: self.omega,
+            inv_mass: if movable { 1.0 / self.mass } else { 0.0 },
+            inv_inertia: if movable { 1.0 / self.inertia() } else { 0.0 },
+        }
+    }
+
     pub fn traveling(&self) -> bool {
         self.mass > 0.0 && self.vel != Vector2::ZERO
     }
@@ -668,6 +694,118 @@ pub(crate) fn integrate_ink(p: &mut InkPath, others: &[InkPath; MAX_DRAWN], me: 
             p.vel = Vector2::ZERO; // locked: Still IS the cluster
             p.omega = 0.0;
         }
+    }
+}
+
+/// Effective half-thickness of an ink line for ink↔ink contact (segments are zero-width
+/// for everything else; two lines "touch" within twice this).
+pub(crate) const INK_BODY_R: f32 = 6.0;
+/// Ink-on-ink Coulomb friction: what sheds a glancing blow into spin transfer.
+pub(crate) const INK_MU: f32 = 0.4;
+/// Frames of in-place jiggle when a billiard knock is too weak to un-lock a still piece.
+const INK_NUDGE_SHAKE: i64 = 4;
+
+/// Closest contact between two ink bodies: bound-circle cull, then the min-distance
+/// segment pair (exact, no alloc). Returns (contact point, unit normal a→b) when the
+/// gap is within the pair's combined body radius.
+fn ink_pair_contact(a: &InkPath, b: &InkPath) -> Option<(Vector2, Vector2)> {
+    let (ca, ra) = a.bound_circle();
+    let (cb, rb) = b.bound_circle();
+    if !geo::circles_touch(ca, ra + INK_BODY_R, cb, rb + INK_BODY_R) {
+        return None;
+    }
+    let mut best: Option<(Vector2, Vector2, f32)> = None;
+    for i in 0..(a.len as usize).saturating_sub(1) {
+        let (a0, a1) = a.world_seg(i);
+        for j in 0..(b.len as usize).saturating_sub(1) {
+            let (b0, b1) = b.world_seg(j);
+            let (qa, qb) = geo::closest_seg_seg(a0, a1, b0, b1);
+            let d = (qb - qa).length();
+            if best.as_ref().map_or(true, |(_, _, bd)| d < *bd) {
+                best = Some((qa, qb, d));
+            }
+        }
+    }
+    let (qa, qb, d) = best?;
+    if d > 2.0 * INK_BODY_R {
+        return None;
+    }
+    let n = if d > 1e-3 {
+        (qb - qa) / d
+    } else {
+        (b.pos - a.pos).normalize_or_zero() // crossing segments: fall back to center line
+    };
+    Some(((qa + qb) * 0.5, n))
+}
+
+/// Traveling↔ink billiards (plans/body-bus.md step 6): full rigid impulse by mass and
+/// inertia, restitution `max(bounce_a, bounce_b)` (Box2D's pairing), friction-driven
+/// spin transfer. A STILL piece runs the launch-threshold policy: compute the exchange
+/// as if it were free — if the speed it would take clears `ink_launch_speed` it un-locks
+/// and the chain propagates; below that it jiggles in place and the traveler bounces
+/// off it as immovable mass. Baked stage strokes (mass 0) are always immovable.
+pub(crate) fn resolve_ink_billiard(n: &mut SimState, t: &Tune) {
+    for i in 0..MAX_DRAWN {
+        for j in (i + 1)..MAX_DRAWN {
+            let (a, b) = (n.paths[i], n.paths[j]);
+            let body = |p: &InkPath| p.active() && !p.drawing;
+            if !body(&a) || !body(&b) || !(a.traveling() || b.traveling()) {
+                continue;
+            }
+            let Some((contact, normal)) = ink_pair_contact(&a, &b) else {
+                continue;
+            };
+            let e = a.props.bounce.max(b.props.bounce);
+            // pass 1, as-if-free: what would each side take if both were live bodies?
+            let (mut fa, mut fb) = (a.body_bits(), b.body_bits());
+            collide(&mut fa, &mut fb, contact, normal, e, INK_MU);
+            // the un-lock test, per still side: would-be speed in px/s vs the threshold
+            let unlocks = |p: &InkPath, would: &BodyBits| {
+                p.traveling() || p.mass <= 0.0 || would.vel.length() / DT >= t.ink_launch_speed
+            };
+            let a_free = unlocks(&a, &fa);
+            let b_free = unlocks(&b, &fb);
+            if a_free && b_free {
+                write_billiard(&mut n.paths[i], &fa);
+                write_billiard(&mut n.paths[j], &fb);
+            } else {
+                // pass 2: the locked side is immovable; the traveler bounces off it.
+                let (mut ga, mut gb) = (a.body_bits(), b.body_bits());
+                let pin = |g: &mut BodyBits| {
+                    g.inv_mass = 0.0;
+                    g.inv_inertia = 0.0;
+                    g.vel = Vector2::ZERO;
+                    g.omega = 0.0;
+                };
+                if !a_free {
+                    pin(&mut ga);
+                } else {
+                    pin(&mut gb);
+                }
+                collide(&mut ga, &mut gb, contact, normal, e, INK_MU);
+                if a_free {
+                    write_billiard(&mut n.paths[i], &ga);
+                    n.paths[j].shake = n.paths[j].shake.max(INK_NUDGE_SHAKE);
+                } else {
+                    write_billiard(&mut n.paths[j], &gb);
+                    n.paths[i].shake = n.paths[i].shake.max(INK_NUDGE_SHAKE);
+                }
+            }
+        }
+    }
+}
+
+/// Billiard writeback: vel/omega only (pos never teleports), spin clamped to the same
+/// cap strikes use. A still piece that took a clearing impulse is now traveling — the
+/// un-lock — and `shake` clears because the travel IS the reaction.
+pub(crate) fn write_billiard(p: &mut InkPath, bits: &BodyBits) {
+    if p.mass <= 0.0 {
+        return; // baked stage: immovable no matter what the solver says
+    }
+    p.vel = bits.vel;
+    p.omega = bits.omega.clamp(-INK_MAX_SPIN, INK_MAX_SPIN);
+    if p.traveling() {
+        p.shake = 0;
     }
 }
 

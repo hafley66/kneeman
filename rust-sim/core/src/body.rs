@@ -158,6 +158,61 @@ impl Soup {
     }
 }
 
+/// The 2D rigid-body view a mover projects into the impulse solver. A projection, not
+/// an owner: callers copy vel/omega back to their real struct after `collide`.
+/// `inv_mass` / `inv_inertia` of 0.0 encodes immovable (still ink pre-unlock, stage).
+/// Unit-agnostic: both bodies must simply agree (ink pairs are px/frame).
+#[derive(Clone, Copy, Debug)]
+pub struct BodyBits {
+    pub pos: Vector2,
+    pub vel: Vector2,
+    pub omega: f32,
+    pub inv_mass: f32,
+    pub inv_inertia: f32,
+}
+
+/// Full rigid impulse exchange at contact point `p` with unit normal `n` (a → b):
+/// relative velocity includes each body's spin at the contact (ω×r), the denominator
+/// carries the rotational terms, and a Coulomb-clamped tangential impulse transfers
+/// spin on glancing blows. No-op when the bodies are separating. Pure and symmetric —
+/// conservation tests live below.
+pub fn collide(a: &mut BodyBits, b: &mut BodyBits, p: Vector2, n: Vector2, e: f32, mu: f32) {
+    let ra = p - a.pos;
+    let rb = p - b.pos;
+    let rel = (b.vel + rb.perp() * b.omega) - (a.vel + ra.perp() * a.omega);
+    let vn = rel.dot(n);
+    if vn > 0.0 {
+        return; // separating
+    }
+    let ran = ra.perp_dot(n);
+    let rbn = rb.perp_dot(n);
+    let denom = a.inv_mass + b.inv_mass + ran * ran * a.inv_inertia + rbn * rbn * b.inv_inertia;
+    if denom <= 0.0 {
+        return; // two immovables
+    }
+    let j = -(1.0 + e) * vn / denom;
+    a.vel -= n * (j * a.inv_mass);
+    b.vel += n * (j * b.inv_mass);
+    a.omega -= ran * j * a.inv_inertia;
+    b.omega += rbn * j * b.inv_inertia;
+    // tangential friction impulse, clamped by the normal impulse (Coulomb): this is what
+    // sheds a glancing blow into spin instead of letting surfaces slip freely.
+    let tang = rel - n * vn;
+    if tang.length_squared() > 1e-8 {
+        let td = tang.normalize();
+        let rat = ra.perp_dot(td);
+        let rbt = rb.perp_dot(td);
+        let tden = a.inv_mass + b.inv_mass + rat * rat * a.inv_inertia + rbt * rbt * b.inv_inertia;
+        if tden > 0.0 {
+            let jt = (-rel.dot(td) / tden).clamp(-mu * j, mu * j);
+            a.vel -= td * (jt * a.inv_mass);
+            b.vel += td * (jt * b.inv_mass);
+            a.omega -= rat * jt * a.inv_inertia;
+            b.omega += rbt * jt * b.inv_inertia;
+        }
+    }
+}
+
 pub struct FloorHit {
     pub y: f32,
     pub owner: SurfOwner,
@@ -300,6 +355,61 @@ mod tests {
             kind: SurfKind::Wall,
             owner: SurfOwner::Platform(0),
         }
+    }
+
+    fn bits(pos: Vector2, vel: Vector2, mass: f32, inertia: f32) -> BodyBits {
+        BodyBits {
+            pos,
+            vel,
+            omega: 0.0,
+            inv_mass: 1.0 / mass,
+            inv_inertia: 1.0 / inertia,
+        }
+    }
+
+    #[test]
+    fn head_on_equal_mass_elastic_swaps_velocities() {
+        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), 2.0, 5.0);
+        let mut b = bits(Vector2::new(10.0, 0.0), Vector2::new(0.0, 0.0), 2.0, 5.0);
+        collide(&mut a, &mut b, Vector2::new(5.0, 0.0), Vector2::new(1.0, 0.0), 1.0, 0.0);
+        assert!((a.vel.x - 0.0).abs() < 1e-4 && (b.vel.x - 10.0).abs() < 1e-4);
+        assert_eq!((a.omega, b.omega), (0.0, 0.0)); // through both centers: no torque
+    }
+
+    #[test]
+    fn momentum_is_conserved_off_center_and_spin_appears() {
+        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(8.0, 0.0), 3.0, 12.0);
+        let mut b = bits(Vector2::new(10.0, 4.0), Vector2::ZERO, 5.0, 30.0);
+        let before = a.vel * 3.0 + b.vel * 5.0;
+        // contact above b's center: the normal impulse torques it
+        collide(&mut a, &mut b, Vector2::new(9.0, 0.0), Vector2::new(1.0, 0.0), 0.6, 0.4);
+        let after = a.vel * 3.0 + b.vel * 5.0;
+        assert!((before - after).length() < 1e-3, "linear momentum conserved");
+        assert!(b.omega.abs() > 1e-4, "off-center contact spins the receiver");
+    }
+
+    #[test]
+    fn immovable_body_reflects_the_traveler() {
+        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(6.0, 0.0), 2.0, 5.0);
+        let mut wall = BodyBits {
+            pos: Vector2::new(8.0, 0.0),
+            vel: Vector2::ZERO,
+            omega: 0.0,
+            inv_mass: 0.0,
+            inv_inertia: 0.0,
+        };
+        collide(&mut a, &mut wall, Vector2::new(4.0, 0.0), Vector2::new(1.0, 0.0), 0.5, 0.0);
+        assert!((a.vel.x + 3.0).abs() < 1e-4, "bounces back at e * speed");
+        assert_eq!(wall.vel, Vector2::ZERO, "immovable stays put");
+    }
+
+    #[test]
+    fn separating_bodies_are_untouched() {
+        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(-5.0, 0.0), 2.0, 5.0);
+        let mut b = bits(Vector2::new(10.0, 0.0), Vector2::new(5.0, 0.0), 2.0, 5.0);
+        collide(&mut a, &mut b, Vector2::new(5.0, 0.0), Vector2::new(1.0, 0.0), 1.0, 0.5);
+        assert_eq!(a.vel, Vector2::new(-5.0, 0.0));
+        assert_eq!(b.vel, Vector2::new(5.0, 0.0));
     }
 
     #[test]

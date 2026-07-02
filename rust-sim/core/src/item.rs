@@ -548,12 +548,16 @@ pub enum Land {
 }
 
 /// Per-kind physics/contact rows: Melee's ItemLogicTable, flattened to data
-/// (plans/body-bus.md). `punchable` / `ricochet` / `aims` / `draws` join in later steps;
-/// a new item should be an ItemCard row + a row here + a sprite, not a new match arm.
+/// (plans/body-bus.md). `punchable` / `aims` / `draws` join in later steps; a new item
+/// should be an ItemCard row + a row here + a sprite, not a new match arm.
 #[derive(Copy, Clone)]
 pub struct ItemLogic {
     pub gravity: bool,
     pub land: Land,
+    /// Ink slam reflects it across the incident normal instead of shoving it (bolts).
+    pub ricochet: bool,
+    /// Ink slam detonates it on the spot (bombs).
+    pub boom_on_hit: bool,
 }
 
 pub const fn item_logic(k: ItemKind) -> ItemLogic {
@@ -561,14 +565,26 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
         ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen => ItemLogic {
             gravity: true,
             land: Land::Settle,
+            ricochet: false,
+            boom_on_hit: false,
         },
         ItemKind::Bomb => ItemLogic {
             gravity: true,
             land: Land::Detonate,
+            ricochet: false,
+            boom_on_hit: true,
         },
-        ItemKind::LaserBolt | ItemKind::None => ItemLogic {
+        ItemKind::LaserBolt => ItemLogic {
             gravity: false,
             land: Land::Ignore,
+            ricochet: true,
+            boom_on_hit: false,
+        },
+        ItemKind::None => ItemLogic {
+            gravity: false,
+            land: Land::Ignore,
+            ricochet: false,
+            boom_on_hit: false,
         },
     }
 }
@@ -741,6 +757,83 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 }
             }
             ItemKind::None => {}
+        }
+    }
+}
+
+/// Item's effective body radius when a flying ink line slams it (contact + impulse).
+const ITEM_BODY_R: f32 = 16.0;
+/// Point-mass an item presents to the billiard solver. Light next to a drawn line's
+/// hundreds of mass units: big pieces send items flying.
+const ITEM_MASS: f32 = 150.0;
+
+/// Traveling ink slams items (plans/body-bus.md step 6): per the kind's row, a bomb
+/// detonates on the spot, a bolt ricochets across the incident normal ("shoot the
+/// flying piece and eat your own laser"), everything else takes a rigid impulse and
+/// flies. Held items are pinned to hands and skip the pass; the same truck-speed gate
+/// as fighters keeps a slow drift from popping bombs.
+pub(crate) fn ink_hits_items(n: &mut SimState, t: &Tune) {
+    for pi in 0..crate::stage::MAX_DRAWN {
+        let p = n.paths[pi];
+        if !p.traveling() || p.vel.length() < crate::stage::INK_TRUCK_SPEED {
+            continue;
+        }
+        for k in 0..MAX_ITEMS {
+            let it = n.items[k];
+            if !it.active() {
+                continue;
+            }
+            let held = it.kind.is_held_tool() && it.owner >= 0 && !it.thrown;
+            if held {
+                continue;
+            }
+            let logic = item_logic(it.kind);
+            let r = if it.kind == ItemKind::LaserBolt {
+                BOLT_R
+            } else {
+                ITEM_BODY_R
+            };
+            // closest ink segment point to the item's body
+            let mut best: Option<(Vector2, f32)> = None;
+            for s in 0..(p.len as usize).saturating_sub(1) {
+                let (a, b) = p.world_seg(s);
+                let q = geo::closest_on_seg(it.pos, a, b);
+                let d = (it.pos - q).length();
+                if best.map_or(true, |(_, bd)| d < bd) {
+                    best = Some((q, d));
+                }
+            }
+            let Some((q, d)) = best else { continue };
+            if d > r + crate::stage::INK_BODY_R {
+                continue;
+            }
+            let normal = if d > 1e-3 {
+                (it.pos - q) / d
+            } else {
+                Vector2::new(0.0, -1.0)
+            };
+            if logic.boom_on_hit {
+                explode(n, it.pos, t);
+                n.items[k] = Item::EMPTY;
+            } else if logic.ricochet {
+                // full-restitution reflection: the bolt keeps its speed, flips course
+                n.items[k].vel = geo::reflect(it.vel, normal, 1.0);
+                n.items[k].facing = if n.items[k].vel.x >= 0.0 { 1.0 } else { -1.0 };
+            } else {
+                // rigid shove, item as a point mass (px/frame inside the solver)
+                let mut ink_bits = p.body_bits();
+                let mut item_bits = crate::body::BodyBits {
+                    pos: it.pos,
+                    vel: it.vel * DT,
+                    omega: 0.0,
+                    inv_mass: 1.0 / ITEM_MASS,
+                    inv_inertia: 0.0,
+                };
+                // normal from ink toward the item = a→b with the ink as a
+                crate::body::collide(&mut ink_bits, &mut item_bits, q, normal, 0.5, 0.2);
+                crate::stage::write_billiard(&mut n.paths[pi], &ink_bits);
+                n.items[k].vel = item_bits.vel / DT;
+            }
         }
     }
 }

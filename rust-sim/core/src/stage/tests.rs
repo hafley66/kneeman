@@ -554,3 +554,89 @@ fn strike_ink_hits_by_contact_and_reports_it() {
     ));
     assert_eq!(paths2[0].hp, 0.0);
 }
+
+// --- billiards (plans/body-bus.md step 6) ---------------------------------------------------------
+
+/// Two O pieces side by side: `a` traveling right into a still `b`.
+fn billiard_pair(speed: f32) -> (crate::SimState, crate::Tune) {
+    let t = crate::Tune::default();
+    let mut s = crate::SimState::spawn();
+    let mut a = tetromino_path(
+        1,
+        Vector2::new(400.0, 300.0),
+        Vector2::new(speed, 0.0),
+        StrokeProps::TETRIS,
+        0,
+        1,
+    );
+    a.props.stroke_life = -1; // no decay mid-test
+    let mut b = tetromino_path(
+        1,
+        Vector2::new(508.0, 300.0), // O is 100 wide: faces ~8px apart, inside contact reach
+        Vector2::ZERO,
+        StrokeProps::TETRIS,
+        0,
+        2,
+    );
+    b.props.stroke_life = -1;
+    assert!(a.traveling() && !b.traveling());
+    s.paths[0] = a;
+    s.paths[1] = b;
+    (s, t)
+}
+
+#[test]
+fn hard_billiard_unlocks_the_still_piece_and_conserves_momentum() {
+    let (mut s, t) = billiard_pair(12.0); // px/frame, way past ink_launch_speed after /DT
+    let before = s.paths[0].vel * s.paths[0].mass + s.paths[1].vel * s.paths[1].mass;
+    resolve_ink_billiard(&mut s, &t);
+    assert!(
+        s.paths[1].traveling(),
+        "hard knock un-locks the still piece (vel = {:?})",
+        s.paths[1].vel
+    );
+    assert!(s.paths[1].vel.x > 0.0, "it flies away from the impact");
+    let after = s.paths[0].vel * s.paths[0].mass + s.paths[1].vel * s.paths[1].mass;
+    // equal masses, spin clamped only on extremes: linear momentum carries within tolerance
+    assert!(
+        (before - after).length() < before.length() * 0.2,
+        "momentum roughly conserved: {before:?} -> {after:?}"
+    );
+}
+
+#[test]
+fn weak_billiard_only_shakes_the_still_piece() {
+    let (mut s, t) = billiard_pair(0.9); // barely moving: sub-threshold knock
+    resolve_ink_billiard(&mut s, &t);
+    assert!(
+        !s.paths[1].traveling(),
+        "a weak nudge must not un-lock the platform under someone"
+    );
+    assert!(s.paths[1].shake > 0, "it jiggles in place instead");
+    assert!(
+        s.paths[0].vel.x <= 0.9,
+        "the traveler bounced off immovable mass (vel.x = {})",
+        s.paths[0].vel.x
+    );
+}
+
+#[test]
+fn flying_piece_detonates_a_bomb() {
+    let (mut s, t) = billiard_pair(12.0);
+    s.paths[1] = InkPath::EMPTY; // just the traveler
+    s.items[0] = crate::Item {
+        kind: crate::ItemKind::Bomb,
+        pos: Vector2::new(460.0, 300.0), // in the traveler's face
+        vel: Vector2::ZERO,
+        owner: 0,
+        gas: 0.0,
+        gas_max: 1.0,
+        timer: 600,
+        facing: 1.0,
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+        thrown: false,
+    };
+    crate::item::ink_hits_items(&mut s, &t);
+    assert!(!s.items[0].active(), "bomb pops on ink slam");
+}
