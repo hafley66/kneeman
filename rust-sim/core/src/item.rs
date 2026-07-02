@@ -507,7 +507,7 @@ pub(crate) fn drop_item(n: &mut SimState, idx: usize) {
     let k = holding as usize;
     let f = n.fighters[idx];
     n.items[k].owner = -1;
-    n.items[k].vel = Vector2::new(f.facing * DROP_TOSS_X, DROP_TOSS_Y);
+    n.items[k].vel = Vector2::new(f.facing * DROP_TOSS_X, DROP_TOSS_Y) + f.vel;
     n.fighters[idx].holding = -1;
 }
 
@@ -527,9 +527,15 @@ pub(crate) fn throw_item(n: &mut SimState, idx: usize, dir: ThrowDir, t: &Tune) 
         ThrowDir::Down => Vector2::new(0.0, ti.down_speed),
         ThrowDir::Forward => Vector2::new(f.facing * ti.fwd_speed, 0.0),
         ThrowDir::Back => Vector2::new(-f.facing * ti.back_speed, 0.0),
-    };
+    } + f.vel; // momentum transfer: a dash-throw carries the run (glide toss)
     n.items[k].vel = vel;
-    n.items[k].facing = f.facing;
+    // the armed hit launches along the item's travel, so facing follows the throw,
+    // not the thrower (a back throw hits backward).
+    n.items[k].facing = if vel.x.abs() > 1.0 {
+        vel.x.signum()
+    } else {
+        f.facing
+    };
     n.items[k].thrown = true; // owner kept = thrower: the armed item passes through its own thrower
     n.fighters[idx].holding = -1;
 }
@@ -563,6 +569,9 @@ pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
     if let Some(k) = nearest_pickup(&f, &n.items, t) {
         n.items[k].owner = idx as i8;
         n.fighters[idx].holding = k as i8;
+        // the press that claimed it must be RELEASED before it can fire/draw (no
+        // auto-trigger on pickup); cleared in the scan once attack is fully up.
+        n.fighters[idx].pickup_hold = true;
     }
 }
 

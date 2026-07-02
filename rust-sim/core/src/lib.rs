@@ -282,6 +282,9 @@ pub struct Fighter {
     pub stick_was_hard_y: bool, // |aim_y| was past DASH_THRESH last frame
     pub cstick_held: bool, // c-stick was deflected last frame (edge detector for Strong/Aerial)
     pub b_reversed: bool,  // this special already spent its one B-reverse (reset on entry)
+    /// The attack press that picked an item up is still down: suppress Fire/Draw until it is
+    /// released, so grabbing a gun off the ground never auto-shoots (Smash pickup feel).
+    pub pickup_hold: bool,
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -343,6 +346,7 @@ impl Fighter {
             stick_was_hard_y: false,
             cstick_held: false,
             b_reversed: false,
+            pickup_hold: false,
         }
     }
 

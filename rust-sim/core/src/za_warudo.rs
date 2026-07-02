@@ -132,7 +132,10 @@ pub(crate) fn reduce_next_state(
     let aims_held = n.holding >= 0 && crate::item::item_logic(items[n.holding as usize].kind).aims;
     let c = Vector2::new(i.cx, i.cy);
     let c_deflected = c.length() >= 0.4;
-    if c_deflected && !n.cstick_held && !aims_held {
+    let c_edge = c_deflected && !n.cstick_held;
+    // holding ANY item, the c-stick is never a smash macro: aiming items use it as the
+    // sight, everything else c-flicks a THROW in that direction (Smash smash-throw).
+    if c_edge && n.holding < 0 {
         if airborne(n.state) || n.state == CharState::JumpSquat {
             n.record(Lane::Aerial, Action::Aerial, c, t);
         } else {
@@ -154,6 +157,11 @@ pub(crate) fn reduce_next_state(
     let grab = n.live(Lane::Grab) == Action::Grab;
     let mut act = Act::None;
     let held_draws = holding && crate::item::item_logic(items[n.holding as usize].kind).draws;
+    // the attack press that claimed a pickup stays latched until released: no auto-fire/draw
+    // on the same press (Smash pickup feel). A grab-button pickup clears next frame.
+    if n.pickup_hold && !i.attack && !i.attack_held {
+        n.pickup_hold = false;
+    }
     if holding {
         if grab {
             // grab while holding: a directional stick THROWS the item as a live projectile; a
@@ -162,9 +170,15 @@ pub(crate) fn reduce_next_state(
                 Some(dir) => Act::Throw { dir },
                 None => Act::Drop,
             };
-        } else if held_draws && (i.attack || i.attack_held) {
+        } else if c_edge && !aims_held {
+            // c-flick with a non-aiming item: the smash throw. No turnaround, no dash — the
+            // main stick stays free for movement.
+            act = Act::Throw {
+                dir: throw_dir_from(c, n.facing),
+            };
+        } else if held_draws && (i.attack || i.attack_held) && !n.pickup_hold {
             act = Act::Draw; // a drawing tool draws instead of firing
-        } else if !held_draws && (i.attack || i.attack_held) {
+        } else if !held_draws && (i.attack || i.attack_held) && !n.pickup_hold {
             act = Act::Fire {
                 auto: i.attack_held && !i.attack,
                 // deflected c-stick on an aiming gun = the shot direction; else facing
@@ -1106,6 +1120,21 @@ fn is_ledge(st: CharState) -> bool {
 
 /// Throw direction from the stick at the grab press: up / down / forward / back. `None` = a neutral
 /// grab, which stays the soft toss (Act::Drop). aim_y is +down (matches the throw/DI convention).
+/// Map a raw 2D flick to a throw direction by its dominant axis (screen y is down).
+fn throw_dir_from(v: Vector2, facing: f32) -> ThrowDir {
+    if v.y.abs() > v.x.abs() {
+        if v.y < 0.0 {
+            ThrowDir::Up
+        } else {
+            ThrowDir::Down
+        }
+    } else if sign(v.x) == facing {
+        ThrowDir::Forward
+    } else {
+        ThrowDir::Back
+    }
+}
+
 fn item_throw_dir(i: &InputFrame, facing: f32) -> Option<ThrowDir> {
     if i.aim_y <= -0.4 {
         Some(ThrowDir::Up)

@@ -576,7 +576,9 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
         // aims AND draws = the ink gun: the mid-draw shape anchors to the hand and fires on release
         let anchored = logic.is_some_and(|l| l.draws && l.aims);
         let inp = inputs[idx];
-        let want = draws && (inp.attack || inp.attack_held) && f.hitstun == 0;
+        // pickup_hold: the attack press that claimed the tool hasn't been released yet —
+        // no auto-draw on pickup (same latch that stops a picked-up gun auto-firing).
+        let want = draws && (inp.attack || inp.attack_held) && f.hitstun == 0 && !f.pickup_hold;
         let active_slot = n
             .paths
             .iter()
@@ -641,7 +643,17 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                 // cursor around that anchor point.
                 let ap = f.pos + n.paths[slot].anchor_dir * t.ink_cursor_reach;
                 n.paths[slot].pos = ap;
-                let cursor = ap + Vector2::new(inp.cx, inp.cy) * INK_DRAW_RANGE;
+                // cursor input: the c-stick when deflected, else the MAIN stick — holding A
+                // occupies the right thumb on a pad (and a keyboard may have no c-stick), so
+                // the main stick must be able to steer the drawing. Moving the fighter only
+                // translates the anchored shape; the stick offset is what lays geometry.
+                let cs = Vector2::new(inp.cx, inp.cy);
+                let stick = if cs.length() >= 0.2 {
+                    cs
+                } else {
+                    Vector2::new(inp.dir, inp.aim_y)
+                };
+                let cursor = ap + stick * INK_DRAW_RANGE;
                 let path = &n.paths[slot];
                 if path.len >= 3 && (cursor - path.world_pt(0)).length() <= INK_CLOSE_R {
                     // back at the start dot: snap the loop shut

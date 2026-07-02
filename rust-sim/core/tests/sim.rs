@@ -896,7 +896,7 @@ fn throwing_a_held_item_knocks_back_a_victim() {
     s.fighters[0].ground_plat = 0;
     s.fighters[0].facing = 1.0;
     s.fighters[0].holding = 0;
-    s.fighters[1].pos = Vector2::new(720.0, 760.0);
+    s.fighters[1].pos = Vector2::new(950.0, 760.0);
     s.fighters[1].state = CharState::Stand;
     s.fighters[1].ground_plat = 0;
     s.items[0] = Item {
@@ -1721,5 +1721,106 @@ fn no_dodge_charge_means_no_save() {
         f.vel.x > 500.0,
         "the launch momentum survives, vel.x={}",
         f.vel.x
+    );
+}
+
+// --- item feel: pickup latch, c-stick throw, momentum transfer ------------------------------------
+
+#[test]
+fn picking_up_a_gun_does_not_auto_fire_it() {
+    let (mut s, t) = settled();
+    s.items[0] = Item {
+        kind: ItemKind::LaserGun,
+        pos: s.fighters[0].pos,
+        owner: -1,
+        gas: 16.0,
+        gas_max: 16.0,
+        facing: 1.0,
+        ..Item::EMPTY
+    };
+    // press attack over the gun (pickup) and KEEP HOLDING it
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
+    assert_eq!(s.fighters[0].holding, 0, "the press picked the gun up");
+    for _ in 0..20 {
+        s = step(&s, &[&press(|i| i.attack_held = true), &idle()], &t);
+    }
+    assert!(
+        !s.items.iter().any(|it| it.kind == ItemKind::LaserBolt),
+        "the held-over press from the pickup must not fire"
+    );
+    // release, then a FRESH press fires
+    s = step(&s, &[&idle(), &idle()], &t);
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
+    assert!(
+        s.items.iter().any(|it| it.kind == ItemKind::LaserBolt),
+        "a fresh press after release fires normally"
+    );
+}
+
+#[test]
+fn a_cstick_flick_throws_a_held_item_without_turning() {
+    let (mut s, t) = settled();
+    s.fighters[0].holding = 0;
+    s.fighters[0].facing = 1.0;
+    s.items[0] = Item {
+        kind: ItemKind::Pen,
+        owner: 0,
+        gas: 100.0,
+        gas_max: 100.0,
+        ..Item::EMPTY
+    };
+    // c-stick LEFT (behind the facing): the item flies left, the fighter never turns
+    s = step(&s, &[&press(|i| i.cx = -1.0), &idle()], &t);
+    let it = s.items[0];
+    assert!(it.thrown, "the c-flick is a throw");
+    assert!(
+        it.vel.x < 0.0,
+        "thrown backward without a turnaround, vel={:?}",
+        it.vel
+    );
+    assert_eq!(
+        s.fighters[0].facing, 1.0,
+        "the thrower keeps facing forward"
+    );
+    assert!(
+        !matches!(
+            s.fighters[0].state,
+            CharState::Fsmash | CharState::Usmash | CharState::Dsmash
+        ),
+        "no smash attack came out of the flick"
+    );
+}
+
+#[test]
+fn a_throw_inherits_the_throwers_momentum() {
+    let (mut s, t) = settled();
+    s.fighters[0].holding = 0;
+    s.fighters[0].vel = Vector2::new(600.0, 0.0); // mid-dash
+    s.items[0] = Item {
+        kind: ItemKind::Pen,
+        owner: 0,
+        gas: 100.0,
+        gas_max: 100.0,
+        ..Item::EMPTY
+    };
+    // up-throw with the grab button while moving right
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.grab = true;
+                i.aim_y = -1.0;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    let it = s.items[0];
+    assert!(it.thrown, "grab + up = up throw");
+    assert!(it.vel.y < 0.0, "it goes up");
+    assert!(
+        it.vel.x > 300.0,
+        "the dash momentum rides along (glide toss), vel={:?}",
+        it.vel
     );
 }
