@@ -8,7 +8,6 @@ mod background;
 mod characters;
 mod controls;
 mod feel;
-mod home;
 mod items;
 mod network;
 mod rules;
@@ -29,6 +28,7 @@ pub fn menu<T: Theme>(
     cells: &MenuCells,
     lobbies: &[crate::net::LobbyRow],
     push_status: &str,
+    kbd_esc: bool,
     out: &mut Vec<Intent>,
 ) {
     let loc = router.location();
@@ -37,12 +37,16 @@ pub fn menu<T: Theme>(
     }
 
     // Swallow egui's Escape (before any widget) so its built-in focus-release-on-Escape can't fire
-    // while a nav item is focused. This is UI suppression ONLY -- the back/toggle INTENT comes from
-    // the shell's menu_esc (Intent::Esc), the same path the gamepad uses, so keyboard and controller
-    // share one semantic mapping. Emitting Intent::Esc here too would double-count a keyboard press.
-    ctx.input_mut(|i| {
-        i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
-    });
+    // while a nav item is focused -- and emit the dismiss intent HERE. The bridge's `_input` marks
+    // key events handled whenever egui wants keyboard (surface.rs), and the focus bootstrap below
+    // keeps a rail entry focused, so the shell's Godot-side Esc handler never sees Escape while the
+    // menu is up; this consume is the only place the press is observable. `kbd_esc` is false on the
+    // frame the shell just resolved a menu_esc (the press that OPENED the menu is still in egui's
+    // queue that frame; emitting for it would close the menu the instant it opened).
+    let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if esc && kbd_esc {
+        out.push(Intent::Esc);
+    }
 
     // Modal backdrop: a full-screen scrim UNDER the window (Order::Background < the window's Middle)
     // so the paused game + HUD read as dimmed behind the menu.
@@ -169,7 +173,6 @@ fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<I
 /// Left task-pane: one entry per page, the current one highlighted, plus a resume row.
 fn rail<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
     const NAV: &[(Route, &str)] = &[
-        (Route::Home, "Home"),
         (Route::Items, "Items"),
         (Route::Charss, "Characters"),
         (Route::Rules, "Rules"),
@@ -179,11 +182,15 @@ fn rail<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Inte
         (Route::Network, "Network"),
     ];
     let mut first_resp: Option<egui::Response> = None;
+    let mut sel_resp: Option<egui::Response> = None;
     for &(r, label) in NAV {
         let sel = same_page(cx.route, r);
         let resp = theme.nav_item(ui, label, sel);
         if first_resp.is_none() {
             first_resp = Some(resp.clone());
+        }
+        if sel {
+            sel_resp = Some(resp.clone());
         }
         if resp.clicked() && !sel {
             out.push(Intent::Nav(r));
@@ -199,10 +206,11 @@ fn rail<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Inte
         out.push(Intent::Nav(Route::Closed));
     }
     // Focus bootstrap: when nothing has focus (first open, or after body widgets disappeared on
-    // a route change) give it to the first rail entry. Arrow keys need an existing focused widget
+    // a route change) give it to the current page's rail entry (falling back to the first), so a
+    // reopened menu puts the cursor back where it was. Arrow keys need an existing focused widget
     // to move FROM; without this, directional nav is a no-op until something is manually focused.
     if ui.ctx().memory(|m| m.focused()).is_none() {
-        if let Some(r) = first_resp {
+        if let Some(r) = sel_resp.or(first_resp) {
             r.request_focus();
         }
     }
@@ -221,7 +229,6 @@ fn render_base<T: Theme>(
     out: &mut Vec<Intent>,
 ) {
     match route {
-        Route::Home => home::Home.view(ui, theme, cx, out),
         Route::Items => items::Items.view(ui, theme, cx, out),
         Route::Charss => characters::Charss.view(ui, theme, cx, out),
         Route::CharEdit { .. } => characters::CharEdit.view(ui, theme, cx, out),
@@ -236,7 +243,6 @@ fn render_base<T: Theme>(
 
 fn title_of(route: Route) -> &'static str {
     match route {
-        Route::Home => "Smash",
         Route::Items => "Items",
         Route::Charss => "Characters",
         Route::CharEdit { .. } => "Edit Fighter",

@@ -20,7 +20,6 @@ use crate::sim::{self, ItemKind, SimState, StrokeId, ToolKind, Tune};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     Closed, // in game; the menu is not shown
-    Home,
     Items,
     Charss, // character select (never "css")
     CharEdit { slot: u8 },
@@ -55,7 +54,7 @@ pub struct Location {
 /// One nav transition. The only inputs the pure reducer understands. App effects (spawn an item,
 /// reset tune) are NOT here -- they live in [`Intent`] and run in the effect layer.
 pub enum NavCmd {
-    Esc, // context-sensitive: cancel dialog, else back, else open the menu
+    Esc, // context-sensitive: cancel dialog, else close the menu, else open it (to the last page)
     Push(Route),
     Back,
     OpenDialog(Dialog),
@@ -77,6 +76,7 @@ pub enum NavOut {
 pub struct Nav {
     loc: Location,
     history: Vec<Route>,
+    last_page: Route, // page shown when the menu closed; reopening lands back on it
 }
 
 impl Default for Nav {
@@ -87,6 +87,7 @@ impl Default for Nav {
                 dialog: None,
             },
             history: Vec::new(),
+            last_page: Route::Items,
         }
     }
 }
@@ -103,9 +104,9 @@ impl Nav {
                 if self.loc.dialog.is_some() {
                     self.loc.dialog = None;
                 } else if matches!(self.loc.base, Route::Closed) {
-                    self.push(Route::Home); // in game -> open the pause menu
+                    self.push(self.last_page); // in game -> reopen where the menu was left
                 } else {
-                    self.back(); // in a menu -> back out (Home backs to Closed = resume)
+                    self.close(); // in a menu -> dismiss it entirely, remembering the page
                 }
                 NavOut::None
             }
@@ -130,6 +131,10 @@ impl Nav {
     }
 
     fn push(&mut self, r: Route) {
+        if matches!(r, Route::Closed) {
+            self.close(); // "Resume game" etc. route here; Closed is a reset, not a stack frame
+            return;
+        }
         self.history.push(self.loc.base);
         self.loc = Location {
             base: r,
@@ -138,8 +143,22 @@ impl Nav {
     }
 
     fn back(&mut self) {
-        let base = self.history.pop().unwrap_or(Route::Closed);
-        self.loc = Location { base, dialog: None };
+        match self.history.pop() {
+            Some(Route::Closed) | None => self.close(),
+            Some(base) => self.loc = Location { base, dialog: None },
+        }
+    }
+
+    /// Dismiss the menu: remember the page for the next open, drop the history.
+    fn close(&mut self) {
+        if !matches!(self.loc.base, Route::Closed) {
+            self.last_page = self.loc.base;
+        }
+        self.history.clear();
+        self.loc = Location {
+            base: Route::Closed,
+            dialog: None,
+        };
     }
 
     /// Confirm the open dialog: clear it and report it for firing.

@@ -160,11 +160,12 @@ impl INode for DebugUi {
             self.show = !self.show;
             return;
         }
-        // Esc maps to the SAME semantic back/toggle intent as the gamepad (START/B): menu_esc ->
-        // Intent::Esc, resolved in process(). One path for keyboard + controller so they can't
-        // diverge. egui's consume_key in menu() only suppresses focus-release, it does not re-emit the
-        // intent (that double-counted a keyboard Esc: open then instantly back out). The lone
-        // keyboard-specific case is closing the debug panel when IT, not the menu, is the thing up.
+        // Esc maps to the SAME semantic toggle intent as the gamepad (START/B): menu_esc ->
+        // Intent::Esc, resolved in process(). In practice this path fires only while the menu is
+        // CLOSED (opening it): once it's open, a rail entry is focused, the egui bridge marks key
+        // events handled, and this handler never sees Escape -- the dismiss comes from the menu's
+        // own consume_key (ui/menu/mod.rs), gated so the opening press can't also close it. The
+        // lone keyboard-specific case is closing the debug panel when IT, not the menu, is up.
         if key.get_keycode() == Key::ESCAPE {
             if !self.is_menu_open() && self.show {
                 self.show = false;
@@ -223,7 +224,8 @@ impl INode for DebugUi {
             };
             // resolve a pending Esc BEFORE drawing so the route change shows this frame;
             // clear held dpad state so repeat timers don't fire after the menu closes.
-            if std::mem::take(&mut self.menu_esc) {
+            let esc_resolved = std::mem::take(&mut self.menu_esc);
+            if esc_resolved {
                 self.pad_held = None;
                 self.pad_hold_secs = 0.0;
                 self.pad_repeats_fired = 0;
@@ -243,6 +245,8 @@ impl INode for DebugUi {
             // Derive the grid rows fresh each frame: relay-fed rows + a "you" row synthesized from the
             // live net phase, so going offline drops it (no persisted phantom).
             let display_lobbies = self.display_lobbies(net_cell.get().phase);
+            // kbd_esc: let the menu's own Escape-consume dismiss it, EXCEPT on the frame a shell
+            // menu_esc just resolved (the press that opened the menu is still in egui's queue).
             crate::ui::menu::menu(
                 &ctx,
                 &Xp,
@@ -250,6 +254,7 @@ impl INode for DebugUi {
                 &cells,
                 &display_lobbies,
                 &self.push_status,
+                !esc_resolved,
                 &mut out,
             );
             // Intercept the shell-driven intents before Router::apply so the pure router never sees
@@ -386,7 +391,7 @@ impl DebugUi {
     }
 
     /// Queue an Esc intent for the menu router: from in-game (Closed) this opens the pause
-    /// menu (Home); from inside the menu it backs out one level. Deferred to process() like
+    /// menu on its last page; from inside the menu it dismisses. Deferred to process() like
     /// menu_esc, so egui is not poked mid-input.
     pub fn open_pause_menu(&mut self) {
         self.menu_esc = true;
@@ -395,7 +400,7 @@ impl DebugUi {
     /// Handle a gamepad button event while the pause menu is open.
     ///
     /// Presses: dpad directions start hold tracking and emit the initial arrow key event;
-    ///   A emits Enter (activate focused widget); B sets menu_esc (back one level, no synthetic
+    ///   A emits Enter (activate focused widget); B sets menu_esc (dismiss the menu, no synthetic
     ///   Esc injected so egui never clears focus inadvertently).
     /// Releases: clear the held direction so repeat timers stop.
     /// Echo events are ignored (Godot joypad buttons do not echo; guard is defensive).
