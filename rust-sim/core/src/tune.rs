@@ -234,6 +234,11 @@ pub struct Tune {
     pub footstool_stun: i64,  // victim stagger frames (grounded victims take half)
     // crawl
     pub crawl_speed: f32, // crouched creep speed (well under walk)
+    // ship booster (the parked hull's engine exhaust; plans/lovers-ship.md)
+    pub booster_len: f32,  // exhaust reach past the rim (px)
+    pub booster_cos: f32,  // sector half-angle as its cosine (0.86 ≈ ±30°)
+    pub booster_kb: f32,   // launch speed at full throttle (px/s)
+    pub booster_stun: i64, // hitstun per blast pulse (also the re-blast cadence)
 }
 
 impl Tune {
@@ -367,6 +372,10 @@ impl Tune {
             footstool_spike: vel(1.5),
             footstool_stun: 24,
             crawl_speed: vel(0.45), // about half walk
+            booster_len: 150.0,
+            booster_cos: 0.86,    // ±30° sector
+            booster_kb: vel(2.6), // walljump-kick class shove at full throttle
+            booster_stun: 20,
         }
     }
 }

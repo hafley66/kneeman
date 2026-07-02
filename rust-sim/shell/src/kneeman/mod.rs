@@ -977,6 +977,48 @@ impl INode2D for KneeMan {
             }
         }
 
+        // Ship booster: the engine marker sits on the rim OPPOSITE the helm's aim (flame out the
+        // back). Idle it's a dim nub so the station reads even untouched; under throttle it grows
+        // an exhaust plume matching the sim's blast sector (booster_len reach, ±30°). Cosmetic
+        // read of `s.helm` + the hull stroke's pos — geometry mirrors `booster_blast` in core.
+        {
+            let hull = &s.paths[sim::SHIP_SLOT];
+            if hull.len > 0 {
+                let center = gv(hull.pos) - origin;
+                let ex = gv(-s.helm.aim); // exhaust axis, unit (sim y-down == draw y-down)
+                let side = Vector2::new(-ex.y, ex.x);
+                let rim = center + ex * sim::SHIP_R;
+                let th = s.helm.thrust;
+                // the nozzle: two short rails bracketing the exhaust sector's mouth
+                let nozzle = Color::from_rgb(0.95, 0.62, 0.2);
+                for sgn in [-1.0_f32, 1.0] {
+                    let m = center + (ex + side * (sgn * 0.5)).normalized() * sim::SHIP_R;
+                    self.base_mut()
+                        .draw_line_ex(m, m + (m - center).normalized() * 16.0, nozzle)
+                        .width(5.0)
+                        .done();
+                }
+                if th > 0.0 {
+                    // plume: a fan of rays across the sector, longest on-axis
+                    let reach = t.booster_len * th;
+                    for (k, spread) in [-0.45_f32, -0.22, 0.0, 0.22, 0.45].iter().enumerate() {
+                        let dir = (ex + side * *spread).normalized();
+                        let len = reach * (1.0 - spread.abs());
+                        let hot = k == 2;
+                        let col = if hot {
+                            Color::from_rgba(1.0, 0.85, 0.3, 0.95)
+                        } else {
+                            Color::from_rgba(1.0, 0.55, 0.15, 0.7)
+                        };
+                        self.base_mut()
+                            .draw_line_ex(rim, rim + dir * len, col)
+                            .width(if hot { 7.0 } else { 4.0 })
+                            .done();
+                    }
+                }
+            }
+        }
+
         // Overhead gas meter: while a fighter holds an item, a tiny bar over the head shows its
         // remaining use (`gas / gas_max`) -- gun shots, or a pen's ink. Cosmetic read of the sim;
         // `gas` is the item's general first-dimension use measure (see core `Item`).

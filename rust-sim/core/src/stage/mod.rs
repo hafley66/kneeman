@@ -105,6 +105,82 @@ pub fn stage_walls() -> [(geo::Iso, geo::Shape); 2] {
     ]
 }
 
+// ── The ship (plans/lovers-ship.md) ───────────────────────────────────────────────────────────────
+// A giant circle parked off-stage-left: the hull is a BAKED INK STROKE (owner -1, density 0), so it
+// is terrain + rendered + checksummed through machinery that already exists. Standing on it makes
+// you crew: your c-stick becomes the helm (see the Strong-lane gate in za_warudo) and aims the
+// engine. Parked, the engine's only output is its exhaust — a knockback volume off the rim
+// (`booster_blast` in lib.rs). Unparking later = giving the hull stroke mass and applying the
+// reaction impulse to its body; riders inherit motion through `Surf.vel` (body-bus).
+
+/// `SimState.paths[SHIP_SLOT]` is the hull. Reserved by occupancy, not by code: the slot is never
+/// EMPTY (len > 0 from spawn), so the drawn-ink free-slot scan skips it naturally.
+pub const SHIP_SLOT: usize = MAX_DRAWN - 1;
+pub const SHIP_R: f32 = 170.0;
+/// Hull center. Off-stage left: dome top at y=390, right edge 60px shy of the stage's left wall —
+/// a hop across, or a gimp gap to get blasted down.
+pub const SHIP_HOME: Vector2 = Vector2::new(-80.0, 560.0);
+pub const SHIP_SEGS: usize = 20;
+
+/// Unit 20-gon, CCW from angle 0, one vertex exactly at top and bottom. Literals because the sim
+/// allows no runtime trig (cos/sin are not bit-identical across platforms; these are).
+pub const SHIP_RIM: [Vector2; SHIP_SEGS] = [
+    Vector2::new(1.0, 0.0),
+    Vector2::new(0.951_056_5, 0.309_017_0),
+    Vector2::new(0.809_017_0, 0.587_785_25),
+    Vector2::new(0.587_785_25, 0.809_017_0),
+    Vector2::new(0.309_017_0, 0.951_056_5),
+    Vector2::new(0.0, 1.0),
+    Vector2::new(-0.309_017_0, 0.951_056_5),
+    Vector2::new(-0.587_785_25, 0.809_017_0),
+    Vector2::new(-0.809_017_0, 0.587_785_25),
+    Vector2::new(-0.951_056_5, 0.309_017_0),
+    Vector2::new(-1.0, 0.0),
+    Vector2::new(-0.951_056_5, -0.309_017_0),
+    Vector2::new(-0.809_017_0, -0.587_785_25),
+    Vector2::new(-0.587_785_25, -0.809_017_0),
+    Vector2::new(-0.309_017_0, -0.951_056_5),
+    Vector2::new(0.0, -1.0),
+    Vector2::new(0.309_017_0, -0.951_056_5),
+    Vector2::new(0.587_785_25, -0.809_017_0),
+    Vector2::new(0.809_017_0, -0.587_785_25),
+    Vector2::new(0.951_056_5, -0.309_017_0),
+];
+
+/// The engine, steered from the deck. `aim` is the DESIRED TRAVEL direction (unit vector — never an
+/// angle, no atan2 in the sim); the flame sits on the opposite rim and blows outward along `-aim`.
+/// `thrust` is this frame's throttle (0..1 from the pilot's c-stick deflection), zeroed every frame
+/// nobody steers. `aim` keeps its last value so the idle engine marker stays where you left it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Helm {
+    pub aim: Vector2,
+    pub thrust: f32,
+}
+
+impl Helm {
+    pub const PARKED: Self = Self {
+        aim: Vector2::new(0.0, -1.0), // engine down, flame under the hull
+        thrust: 0.0,
+    };
+}
+
+/// The hull as a closed circle stroke: PEN material (solid, never expires) with density 0 so
+/// finalize-style mass rules read it as "not a body" — immovable, unstrikeable, zone-exempt,
+/// exactly the baked-stage gates every ink pass already has.
+pub fn bake_ship() -> InkPath {
+    let mut p = InkPath::EMPTY;
+    p.props = StrokeProps::PEN;
+    p.props.density = 0.0;
+    for k in 0..SHIP_SEGS {
+        p.pts[k] = SHIP_RIM[k] * SHIP_R;
+    }
+    p.pts[SHIP_SEGS] = SHIP_RIM[0] * SHIP_R; // close the loop
+    p.len = SHIP_SEGS as u8 + 1;
+    p.pos = SHIP_HOME;
+    classify(&mut p);
+    p
+}
+
 // ── Drawn ink paths (Kirby-Canvas-Curse-style) ────────────────────────────────────────────────────
 // A drawn path AND a stage are the same primitive: a polyline (curves flattened to segments before
 // the sim ever sees them). The deterministic tick only touches segments, reusing geo.rs's segment

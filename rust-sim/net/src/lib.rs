@@ -222,6 +222,9 @@ pub fn checksum(s: &SimState) -> u128 {
     }
     fold(s.tick);
     fold(s.rng);
+    fold(s.helm.aim.x.to_bits() as u64);
+    fold(s.helm.aim.y.to_bits() as u64);
+    fold(s.helm.thrust.to_bits() as u64);
     for it in &s.items {
         fold(it.kind as u64);
         fold(it.pos.x.to_bits() as u64);

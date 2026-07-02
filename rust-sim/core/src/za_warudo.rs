@@ -159,7 +159,10 @@ pub(crate) fn reduce_next_state(
     let c_edge = c_deflected && !n.cstick_held;
     // holding ANY item, the c-stick is never a smash macro: aiming items use it as the
     // sight, everything else c-flicks a THROW in that direction (Smash smash-throw).
-    if c_edge && n.holding < 0 {
+    // standing on the ship's hull, the c-stick is the HELM (station tradeoff: crew keep
+    // tilts and jabs, trade smashes for the engine — see the steer pass in step()).
+    let at_helm = !airborne(n.state) && n.ground_ink == crate::stage::SHIP_SLOT as i8;
+    if c_edge && n.holding < 0 && !at_helm {
         if airborne(n.state) || n.state == CharState::JumpSquat {
             n.record(Lane::Aerial, Action::Aerial, c, t);
         } else {
