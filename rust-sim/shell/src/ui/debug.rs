@@ -709,6 +709,8 @@ fn draw_panel(
             c |= slider(ui, &mut t.airdodge_speed, 0.0..=2500.0, "airdodge_speed");
             c |= slider(ui, &mut t.airdodge_drag, 0.0..=8000.0, "airdodge_drag");
             c |= slider(ui, &mut t.ledgejump_v, -2500.0..=-100.0, "ledgejump_v");
+            c |= slider(ui, &mut t.save_zero_pct, 0.0..=300.0, "save_zero_pct (full reset under)");
+            c |= slider(ui, &mut t.save_scale, 0.0..=0.02, "save_scale (vel kept per % over)");
         });
         egui::CollapsingHeader::new("attack · jab").default_open(false).show(ui, |ui| {
             c |= attack_sliders(ui, &mut t.jab);

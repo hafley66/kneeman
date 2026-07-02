@@ -357,8 +357,23 @@ fn hitstun_slide(
                 set_ground(&mut n, h.owner);
             }
             None => {
-                n.state = CharState::Air;
-                n.ground_plat = -1;
+                // the save: a live tech buffer fires an air dodge the instant stun expires,
+                // spending a charge and cancelling launch momentum. A full reset under
+                // save_zero_pct damage; past it the launch bleeds back in linearly
+                // (Ultimate-style), so a late save at high % still carries you out.
+                // Into the ground a frame later it wavelands like any air dodge.
+                if n.tech_buf > 0 && n.air_dodges > 0 {
+                    let over = (n.damage - t.save_zero_pct).max(0.0);
+                    let residual = n.vel * (over * t.save_scale).min(1.0);
+                    n.tech_buf = 0;
+                    n.frame = 0;
+                    n.ground_plat = -1;
+                    do_airdodge(&mut n, Vector2::new(i.dir, i.aim_y), t);
+                    n.vel += residual;
+                } else {
+                    n.state = CharState::Air;
+                    n.ground_plat = -1;
+                }
             }
         }
     }

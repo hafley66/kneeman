@@ -1643,3 +1643,83 @@ fn a_mid_draw_hit_rips_the_shape_loose_at_half_mass() {
         ripped.vel
     );
 }
+
+// --- the save: buffered airdodge out of hitstun (plans/body-bus.md step 9) ------------------------
+
+/// A launched, airborne body far from any surface, `damage` % in, 10 frames of stun left.
+fn launched_high(damage: f32) -> (SimState, Tune) {
+    let (mut s, t) = settled();
+    s.fighters[0].pos = Vector2::new(600.0, 200.0);
+    s.fighters[0].state = CharState::Launched;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[0].hitstun = 10;
+    s.fighters[0].tumble = false;
+    s.fighters[0].damage = damage;
+    s.fighters[0].vel = Vector2::new(900.0, -300.0);
+    (s, t)
+}
+
+/// Steps with neutral input until the fighter leaves hitstun (max 15 frames).
+fn run_out_the_stun(mut s: SimState, t: &Tune) -> SimState {
+    for _ in 0..15 {
+        s = step(&s, &[&idle(), &idle()], t);
+        if s.fighters[0].hitstun == 0 {
+            return s;
+        }
+    }
+    s
+}
+
+#[test]
+fn a_buffered_shield_press_saves_out_of_hitstun_at_low_percent() {
+    let (mut s, t) = launched_high(40.0);
+    // shield during stun arms the buffer; the save fires the frame stun expires
+    s = step(&s, &[&press(|i| i.shield_pressed = true), &idle()], &t);
+    let dodges_before = s.fighters[0].air_dodges;
+    s = run_out_the_stun(s, &t);
+    let f = s.fighters[0];
+    assert_eq!(
+        f.state,
+        CharState::AirDodge,
+        "the save is an air dodge out of stun"
+    );
+    assert_eq!(f.air_dodges, dodges_before - 1, "it spends a charge");
+    assert!(
+        f.vel.length() < 1e-3,
+        "under save_zero_pct with a neutral stick the launch is fully cancelled, vel={:?}",
+        f.vel
+    );
+}
+
+#[test]
+fn a_high_percent_save_keeps_part_of_the_launch() {
+    let (mut s, t) = launched_high(200.0); // 100 over the zero point: keep = 100 * 0.005 = half
+    s = step(&s, &[&press(|i| i.shield_pressed = true), &idle()], &t);
+    s = run_out_the_stun(s, &t);
+    let f = s.fighters[0];
+    assert_eq!(f.state, CharState::AirDodge, "the save still comes out");
+    assert!(
+        f.vel.x > 900.0 * 0.3 && f.vel.x < 900.0 * 0.7,
+        "about half the launch bleeds through at 200%, vel.x={}",
+        f.vel.x
+    );
+}
+
+#[test]
+fn no_dodge_charge_means_no_save() {
+    let (mut s, t) = launched_high(40.0);
+    s.fighters[0].air_dodges = 0;
+    s = step(&s, &[&press(|i| i.shield_pressed = true), &idle()], &t);
+    s = run_out_the_stun(s, &t);
+    let f = s.fighters[0];
+    assert_eq!(
+        f.state,
+        CharState::Air,
+        "spent dodges: stun ends into plain Air"
+    );
+    assert!(
+        f.vel.x > 500.0,
+        "the launch momentum survives, vel.x={}",
+        f.vel.x
+    );
+}

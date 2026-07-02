@@ -201,7 +201,12 @@ pub struct Tune {
     pub wall_bounce: f32, // restitution when a LAUNCHED (tumbling) body hits a stage wall;
     // 0 = dead stop (normal recovery), >0 = bounce off (geo::reflect)
     pub floor_bounce: f32, // restitution when a fast LAUNCHED (tumbling) body hits the floor;
-                           // 0 = dead stop (land), >0 = bounce up (dair spike -> funny bounce)
+    // 0 = dead stop (land), >0 = bounce up (dair spike -> funny bounce)
+    // the save: a buffered shield press fires an air dodge the frame hitstun expires,
+    // consuming an air-dodge charge and cancelling launch momentum ("literally air
+    // dodge out of stun"). Cancel strength scales with damage, Ultimate-style:
+    pub save_zero_pct: f32, // below this damage the save ZEROES launch vel (a full reset)
+    pub save_scale: f32,    // launch vel kept per % over save_zero_pct (linear, clamped to 1)
 }
 
 impl Tune {
@@ -313,6 +318,8 @@ impl Tune {
             getup_frames: 24,
             wall_bounce: 0.45, // launched into the stage wall, a tumbling body kicks back off it
             floor_bounce: 0.55, // spiked into the floor, a fast tumbling body bounces back up
+            save_zero_pct: 100.0, // under 100% the save is a full momentum reset
+            save_scale: 0.005, // 0.5% of launch vel kept per % over; full knockback again at 300%
         }
     }
 }
