@@ -506,6 +506,61 @@ impl AttackData {
             ..Hitbox::NONE
         },
     );
+    // ledge getup attack — climbs the lip and sweeps inward: one solid low box in front. The
+    // startup is intangible (za_warudo gates it), the payoff clears a ledge-trapper.
+    pub(crate) const LEDGE_ATTACK: Self = Self::one(
+        14,
+        4,
+        18,
+        Hitbox {
+            damage: 9.0,
+            off: Vector2::new(64.0, -40.0),
+            r: 48.0,
+            angle: 40.0,
+            bkb: 22.0,
+            kbg: 40.0,
+            ..Hitbox::NONE
+        },
+    );
+    // knockdown getup attack — the rising sweep: front window then back window, so it covers
+    // both sides of the floored body. Intangible through startup (za_warudo gates it).
+    pub(crate) const GETUP_ATTACK: Self = Self {
+        startup: 12,
+        recovery: 16,
+        boxes: [
+            Hitbox {
+                id: 0,
+                start: 12,
+                len: 3,
+                off: Vector2::new(52.0, -44.0),
+                r: 44.0,
+                damage: 7.0,
+                angle: 45.0,
+                bkb: 20.0,
+                kbg: 32.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 16,
+                len: 3,
+                off: Vector2::new(-52.0, -44.0),
+                r: 44.0,
+                damage: 7.0,
+                angle: 135.0, // past 90°: sends backward relative to facing
+                bkb: 20.0,
+                kbg: 32.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox::NONE,
+            Hitbox::NONE,
+        ],
+        nbox: 2,
+    };
     // down smash — front hit then back hit, low and semi-spiky send: the ledge-clearer.
     pub(crate) const DSMASH: Self = Self {
         startup: 8,
@@ -573,7 +628,21 @@ pub fn attack_for(t: &Tune, st: CharState) -> Option<AttackData> {
         CharState::Usmash => Some(t.usmash),
         CharState::Dsmash => Some(t.dsmash),
         CharState::DashAttack => Some(t.dash_attack),
+        CharState::LedgeAttack => Some(t.ledge_attack),
+        CharState::GetupAttack => Some(t.getup_attack),
         _ => special_slot(st).map(|s| t.specials[s].hit),
+    }
+}
+
+/// Smash-charge payoff: 1.0 uncharged, `t.charge_dmg` at a full bank (linear between).
+/// Knockback scales through the formula since damage feeds it. Non-smash states are 1.0
+/// — a stale `charge` from an interrupted smash can't leak into other moves.
+pub fn charge_mult(f: &Fighter, t: &Tune) -> f32 {
+    match f.state {
+        CharState::Fsmash | CharState::Usmash | CharState::Dsmash => {
+            1.0 + (f.charge as f32 / t.charge_max.max(1) as f32) * (t.charge_dmg - 1.0)
+        }
+        _ => 1.0,
     }
 }
 
@@ -633,7 +702,7 @@ pub fn hurtbox(f: &Fighter) -> (Vector2, f32) {
     let base = -ECB_HALF_H;
     let (dy, r) = match f.state {
         // ducking: center drops toward the feet, body pulls in — the classic crouch-under.
-        CharState::Crouch | CharState::Dtilt => (base * 0.55, DUMMY_R * 0.82),
+        CharState::Crouch | CharState::Crawl | CharState::Dtilt => (base * 0.55, DUMMY_R * 0.82),
         // floored: lying low and compact until getup.
         CharState::Knockdown => (base * 0.40, DUMMY_R * 0.88),
         // airborne poses tuck the legs up: center rides a little higher than standing.

@@ -54,6 +54,10 @@ pub fn ecb_verts(feet: Vector2) -> [Vector2; 4] {
 
 pub const DUMMY_R: f32 = 48.0; // body hurtbox radius (circle), scaled with the taller ECB
 
+/// Fresh shield health. `Fighter::spawn` can't see `Tune` (no param), so the field inits from
+/// this const; `Tune.shield_max` defaults to the same value and the regen clamp uses the Tune.
+pub const SHIELD_MAX: f32 = 60.0;
+
 /// Ground/air/ledge action states. `frame` (in SimState) is the per-state timer that resets on
 /// every transition, mirroring an animation frame — it gates the dash window, jumpsquat takeoff,
 /// pivot, dodge length, landing lag, ledge intangibility, and getup.
@@ -101,7 +105,13 @@ pub enum CharState {
     SpecialD,    // down-B
     Helpless,    // special-fall after an up-B: drift only, no actions until you land/ledge
     Launched,    // taking a hit: knockback slide + hitstun. Forced on connect so the interrupted
-                 // attacker's remaining hitbox windows never fire (attack_for(Launched) == None).
+    // attacker's remaining hitbox windows never fire (attack_for(Launched) == None).
+    Crawl,       // crouched creep (hold down + a direction); attacks from here read as dtilt
+    LedgeAttack, // ledge getup attack: planted on the lip swinging inward (intangible startup)
+    LedgeRoll,   // ledge getup roll: onto the stage at tech-roll speed, intangible throughout
+    GetupAttack, // rising swing off the floor: front then back hit (intangible startup)
+    Rebound,     // clank recoil: the cancelled move staggers back, unactionable briefly
+    ShieldBreak, // shield shattered: long dizzy, fully punishable; hp restores when it ends
 }
 
 /// The "next action" a fighter's state machine emits each frame: a pure descriptor of an effect it
@@ -123,6 +133,11 @@ pub enum Act {
     Throw {
         dir: ThrowDir,
     }, // held item + directional grab: launch it as a live projectile
+    /// airborne jump press directly above another body: hop off their head. Cross-fighter,
+    /// so the FSM only describes it; `apply_act` pops the jumper and staggers the victim.
+    Footstool {
+        victim: i8,
+    },
 }
 
 /// Directional item throw (Smash-style). Neutral grab is the soft toss (`Act::Drop`); a real stick
@@ -285,6 +300,11 @@ pub struct Fighter {
     /// The attack press that picked an item up is still down: suppress Fire/Draw until it is
     /// released, so grabbing a gun off the ground never auto-shoots (Smash pickup feel).
     pub pickup_hold: bool,
+    pub shield_hp: f32, // shield health: drains while up / on a block, regens while down; 0 = break
+    pub shield_stun: i64, // frames locked in Shield after a block (guard hitstun)
+    pub charge: i64,    // smash-charge frames banked while the swing's clock is pinned
+    pub wall_touch: u8, // frames left in the walljump window after an airborne wall contact
+    pub wall_nx: f32,   // outward normal x of that wall (+1 = wall on the left, kick right)
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -347,6 +367,11 @@ impl Fighter {
             cstick_held: false,
             b_reversed: false,
             pickup_hold: false,
+            shield_hp: SHIELD_MAX,
+            shield_stun: 0,
+            charge: 0,
+            wall_touch: 0,
+            wall_nx: 0.0,
         }
     }
 
@@ -451,6 +476,12 @@ impl Fighter {
             CharState::SpecialD => "SPECIAL_D",
             CharState::Helpless => "HELPLESS",
             CharState::Launched => "LAUNCHED",
+            CharState::Crawl => "CRAWL",
+            CharState::LedgeAttack => "LEDGE_ATK",
+            CharState::LedgeRoll => "LEDGE_ROLL",
+            CharState::GetupAttack => "GETUP_ATK",
+            CharState::Rebound => "REBOUND",
+            CharState::ShieldBreak => "SHIELD_BREAK",
         }
     }
 }
@@ -533,10 +564,21 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     // is never mutated. All FSMs run BEFORE any actuation so no fighter's advance sees another's
     // already-applied effect (preserves the old two-then-two ordering for any player count).
     let paths = n.paths; // ink is fixed for the frame (it mutates last, in update_paths); snapshot to collide
+                         // frame-start hurtbox snapshot (footstool targets); guarded bodies are already excluded
+                         // so the FSM never converts a jump into a footstool on an intangible foe.
+    let mut bodies = [None; MAX_PLAYERS];
+    for p in 0..np {
+        let f = &n.fighters[p];
+        if f.invuln == 0 && !f.intangible {
+            bodies[p] = Some(hurtbox(f));
+        }
+    }
     let mut acts = [Act::None; MAX_PLAYERS];
     for p in 0..np {
         let items = n.items; // read-only snapshot so the FSM decides pickup-vs-jab without borrowing
-        acts[p] = reduce_next_state(&mut n.fighters[p], &items, &paths, inputs[p], t);
+        let mut foes = bodies;
+        foes[p] = None; // you can't footstool yourself
+        acts[p] = reduce_next_state(&mut n.fighters[p], &items, &paths, &foes, inputs[p], t);
     }
     // Phase 2: actuate in handle order (spawns bolts / drops / picks up on the shared item array).
     for p in 0..np {
@@ -559,7 +601,24 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
                 continue;
             }
             let (hc, hr) = hitbox_center(&f, hb);
-            stage::strike_ink(&mut n.paths, hc, hr, hb, hb.damage, f.facing, t);
+            stage::strike_ink(
+                &mut n.paths,
+                hc,
+                hr,
+                hb,
+                hb.damage * charge_mult(&f, t),
+                f.facing,
+                t,
+            );
+        }
+    }
+    // Clank: two live non-transcendent hitboxes meeting cancels moves before any hit resolves.
+    // Within `clank_diff` % both rebound; past it only the weaker move does (the stronger one's
+    // box stays live for the combat pass below). Aerials/projectiles author `transcendent`
+    // boxes, so only grounded melee trades — the Melee priority rule.
+    for a in 0..np {
+        for b in (a + 1)..np {
+            resolve_clank(&mut n, a, b, t);
         }
     }
     // Phase 3: pairwise combat + grabs over every ordered (attacker, victim) pair. The victim's stick
@@ -730,13 +789,14 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
     };
     a.hit_cd[bi][vb] = cd.max(1) as i16;
 
-    let dmg = if is_aerial_attack(a.state) && a.autohop_aerial {
+    let base = if is_aerial_attack(a.state) && a.autohop_aerial {
         hb.damage * t.autohop_dmg // auto short-hop aerial: reduced damage (Ultimate)
     } else {
         hb.damage
     };
-    // community / Project-M knockback via the shared ritual; interrupt launches the victim,
-    // cancelling whatever move it was mid-swing (attack_for(Launched) is None).
+    let dmg = base * charge_mult(a, t); // banked smash charge pays out here (kb follows dmg)
+                                        // community / Project-M knockback via the shared ritual; interrupt launches the victim,
+                                        // cancelling whatever move it was mid-swing (attack_for(Launched) is None).
     let Some(l) = strike(
         b,
         &Swing {
@@ -755,8 +815,61 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
     ) else {
         return;
     };
-    b.vel = apply_di(b.vel, b_aim, t.di_max_angle); // victim angles the trajectory (survival DI)
-    a.hitlag = l.hitlag; // both fighters pop on impact
+    if !l.blocked {
+        b.vel = apply_di(b.vel, b_aim, t.di_max_angle); // victim angles the trajectory (survival DI)
+    }
+    a.hitlag = l.hitlag; // both fighters pop on impact (blocked hits included)
+}
+
+/// Hitbox-vs-hitbox clank check for one fighter pair, run before hits resolve. The first live
+/// non-transcendent box overlap decides it; damages compare charge-scaled (a charged smash
+/// out-prioritizes what its raw damage would tie with).
+fn resolve_clank(n: &mut SimState, a: usize, b: usize, t: &Tune) {
+    let (fa, fb) = (n.fighters[a], n.fighters[b]);
+    if fa.hitlag > 0 || fb.hitlag > 0 {
+        return;
+    }
+    let (Some(da), Some(db)) = (attack_for(t, fa.state), attack_for(t, fb.state)) else {
+        return;
+    };
+    let mut met: Option<(f32, f32)> = None; // (a's box damage, b's box damage)
+    'boxes: for ha in da.live_boxes() {
+        if !ha.live_at(fa.frame) || ha.transcendent {
+            continue;
+        }
+        for hb in db.live_boxes() {
+            if !hb.live_at(fb.frame) || hb.transcendent {
+                continue;
+            }
+            let (ca, ra) = hitbox_center(&fa, ha);
+            let (cb, rb) = hitbox_center(&fb, hb);
+            if geo::circles_touch(ca, ra, cb, rb) {
+                met = Some((
+                    ha.damage * charge_mult(&fa, t),
+                    hb.damage * charge_mult(&fb, t),
+                ));
+                break 'boxes;
+            }
+        }
+    }
+    let Some((dmg_a, dmg_b)) = met else { return };
+    let away = sign(fa.pos.x - fb.pos.x); // each staggers away from the other
+    let diff = dmg_a - dmg_b;
+    if diff.abs() <= t.clank_diff {
+        rebound(&mut n.fighters[a], away, t);
+        rebound(&mut n.fighters[b], -away, t);
+    } else if diff < 0.0 {
+        rebound(&mut n.fighters[a], away, t); // outdamaged: only the weaker move cancels
+    } else {
+        rebound(&mut n.fighters[b], -away, t);
+    }
+}
+
+/// Cancel a clanked move: brief stagger shoved `away` (+1 = right), then Stand (the Rebound arm).
+fn rebound(f: &mut Fighter, away: f32, t: &Tune) {
+    f.state = CharState::Rebound;
+    f.frame = 0;
+    f.vel.x = away * t.rebound_push;
 }
 
 /// Actuate one fighter's emitted `Act` into the SimState. The only place item intents become item
@@ -771,6 +884,29 @@ fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
         // node-laying needs the raw stick (cursor/ruler aim), which apply_act doesn't have — it runs
         // in `update_paths`. Act::Draw exists only so `reduce_next_state` suppressed the jab; nothing to do here.
         Act::Draw => {}
+        Act::Footstool { victim } => footstool(n, idx, victim as usize, t),
+    }
+}
+
+/// Hop off another fighter's head: the jumper pops up (no air jump spent — the FSM never
+/// consumed one), the victim staggers. Airborne victims get shoved down as well; grounded
+/// ones just flinch in place. Bails if the victim turned guarded since the FSM's snapshot.
+fn footstool(n: &mut SimState, idx: usize, victim: usize, t: &Tune) {
+    if victim >= n.active as usize || victim == idx {
+        return;
+    }
+    let (fa, fv) = pair_mut(&mut n.fighters, idx, victim);
+    if fv.invuln > 0 || fv.intangible {
+        return;
+    }
+    fa.vel.y = t.footstool_v;
+    fa.fast_falling = false;
+    if fv.ground_plat < 0 && fv.ground_ink < 0 {
+        fv.vel.y = fv.vel.y.max(t.footstool_spike); // shoved down, never popped up
+        fv.hitstun = fv.hitstun.max(t.footstool_stun);
+        fv.tumble = false; // a footstool never knocks down on landing
+    } else {
+        fv.hitstun = fv.hitstun.max(t.footstool_stun / 2);
     }
 }
 
@@ -778,5 +914,7 @@ fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
 mod art_pass_tests;
 #[cfg(test)]
 mod di_tests;
+#[cfg(test)]
+mod foundations_tests;
 #[cfg(test)]
 mod geo_wiring_tests;

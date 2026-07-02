@@ -1,0 +1,411 @@
+// Smash-foundations v1: shield block, smash charge, ledge options, getup attack, clank,
+// walljump, footstool, crawl. Declared as a crate-root child so `super::*` is the crate root.
+
+use super::*;
+
+/// Two grounded fighters facing each other, `gap` px apart, p0 on the left.
+fn duo(gap: f32) -> (SimState, Tune) {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    for (k, (x, face)) in [(600.0_f32, 1.0_f32), (600.0 + gap, -1.0_f32)]
+        .into_iter()
+        .enumerate()
+    {
+        let f = &mut s.fighters[k];
+        f.state = CharState::Stand;
+        f.ground_plat = 0;
+        f.pos = Vector2::new(x, GROUND_Y);
+        f.facing = face;
+    }
+    (s, t)
+}
+
+const IDLE: InputFrame = InputFrame {
+    dir: 0.0,
+    aim_y: 0.0,
+    cx: 0.0,
+    cy: 0.0,
+    jump: false,
+    jump_held: false,
+    shorthop: false,
+    shield_held: false,
+    shield_pressed: false,
+    down: false,
+    down_pressed: false,
+    attack: false,
+    attack_held: false,
+    grab: false,
+    special: false,
+};
+
+// ── shield block ────────────────────────────────────────────────────────────
+
+#[test]
+fn shield_blocks_a_jab() {
+    let (s, t) = duo(60.0);
+    let atk = InputFrame {
+        attack: true,
+        ..IDLE
+    };
+    let guard = InputFrame {
+        shield_held: true,
+        shield_pressed: true,
+        ..IDLE
+    };
+    let mut c = step(&s, &[&atk, &guard], &t);
+    assert_eq!(c.fighters[1].state, CharState::Shield, "guard goes up");
+    let hp0 = c.fighters[1].shield_hp;
+    for _ in 0..8 {
+        c = step(&c, &[&IDLE, &guard], &t);
+    }
+    let b = c.fighters[1];
+    assert_eq!(b.damage, 0.0, "a blocked hit deals no percent");
+    assert_eq!(b.hitstun, 0, "no launch through the shield");
+    assert_eq!(b.state, CharState::Shield, "still guarding");
+    assert!(
+        b.shield_hp < hp0 - t.jab.boxes[0].damage,
+        "shield hp ate the hit (plus hold decay): {} vs {hp0}",
+        b.shield_hp
+    );
+    assert!(
+        c.fighters[0].damage == 0.0 && c.fighters[0].hitstun == 0,
+        "the attacker is untouched, just blocked"
+    );
+}
+
+#[test]
+fn empty_shield_breaks_into_dizzy_then_restores() {
+    let (mut s, t) = duo(60.0);
+    // a single-box heavy on the way in (a jab's LATER windows would legally hit the
+    // freshly-broken shield — one box keeps the break itself the thing under test)
+    s.fighters[0].state = CharState::Fsmash;
+    s.fighters[0].arm_hits();
+    let guard = InputFrame {
+        shield_held: true,
+        shield_pressed: true,
+        ..IDLE
+    };
+    let mut c = step(&s, &[&IDLE, &guard], &t);
+    // low enough that the 17% smash breaks it, high enough that hold decay (0.2/f) doesn't
+    // beat the box to it during the wind-up
+    c.fighters[1].shield_hp = 10.0;
+    for _ in 0..(t.fsmash.total() + 2) {
+        c = step(&c, &[&IDLE, &guard], &t);
+    }
+    assert_eq!(
+        c.fighters[1].state,
+        CharState::ShieldBreak,
+        "the smash shattered the sliver of shield"
+    );
+    assert_eq!(
+        c.fighters[1].damage, 0.0,
+        "the breaking hit was still blocked"
+    );
+    // dizzy runs shieldbreak_frames of ADVANCING frames; hitlag froze a few, so pad past it.
+    for _ in 0..(t.shieldbreak_frames + 40) {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+    }
+    let b = c.fighters[1];
+    assert_eq!(b.state, CharState::Stand, "dizzy ends on its own");
+    assert_eq!(b.shield_hp, t.shield_max, "shield comes back whole");
+}
+
+// ── smash charge ────────────────────────────────────────────────────────────
+
+/// Run an fsmash with `hold` frames of charge and report the victim's damage after the hit.
+fn fsmash_payout(hold: i64, t: &Tune) -> f32 {
+    let (mut s, _) = duo(60.0);
+    let f = &mut s.fighters[0];
+    f.state = CharState::Fsmash;
+    f.arm_hits();
+    f.charge = 0;
+    let held = InputFrame {
+        attack_held: true,
+        ..IDLE
+    };
+    let mut c = s;
+    for _ in 0..hold {
+        c = step(&c, &[&held, &IDLE], &t);
+        assert_eq!(
+            c.fighters[0].state,
+            CharState::Fsmash,
+            "pin holds the state"
+        );
+        assert_eq!(c.fighters[0].frame, 0, "pinned at frame 0 while held");
+    }
+    for _ in 0..(t.fsmash.total() + 2) {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+    }
+    c.fighters[1].damage
+}
+
+#[test]
+fn charged_smash_banks_frames_and_hits_harder() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let plain = fsmash_payout(0, &t);
+    let charged = fsmash_payout(30, &t);
+    assert!(plain > 0.0, "the uncharged swing connects");
+    let expect = plain * (1.0 + 0.5 * (t.charge_dmg - 1.0)); // 30/60 of the way to full
+    assert!(
+        (charged - expect).abs() < 0.3,
+        "half charge pays ~{expect}, got {charged}"
+    );
+}
+
+#[test]
+fn charge_caps_and_releases_on_its_own() {
+    let (mut s, t) = duo(400.0); // far apart: nobody gets hit, we just watch the clock
+    let f = &mut s.fighters[0];
+    f.state = CharState::Fsmash;
+    f.arm_hits();
+    let held = InputFrame {
+        attack_held: true,
+        ..IDLE
+    };
+    let mut c = s;
+    for _ in 0..(t.charge_max + 10) {
+        c = step(&c, &[&held, &IDLE], &t);
+    }
+    assert_eq!(c.fighters[0].charge, t.charge_max, "the bank caps");
+    assert!(
+        c.fighters[0].frame > 0,
+        "at the cap the swing comes out even though the button is still down"
+    );
+}
+
+// ── clank / priority ────────────────────────────────────────────────────────
+
+/// Both fighters mid-jab, boxes about to overlap between them.
+fn clashing_jabs() -> (SimState, Tune) {
+    let (mut s, t) = duo(88.0); // jab off.x 44 each: the boxes meet in the middle
+    for f in &mut s.fighters[..2] {
+        f.state = CharState::Jab;
+        f.frame = t.jab.boxes[0].start - 1; // live next step
+        f.arm_hits();
+    }
+    (s, t)
+}
+
+#[test]
+fn even_trade_rebounds_both() {
+    let (s, t) = clashing_jabs();
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(c.fighters[0].state, CharState::Rebound, "p0 clanked");
+    assert_eq!(c.fighters[1].state, CharState::Rebound, "p1 clanked");
+    assert_eq!(
+        c.fighters[0].damage + c.fighters[1].damage,
+        0.0,
+        "no hit paid out"
+    );
+    assert!(
+        c.fighters[0].vel.x < 0.0 && c.fighters[1].vel.x > 0.0,
+        "shoved apart"
+    );
+    let mut c = c;
+    for _ in 0..(t.rebound_frames + 1) {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+    }
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::Stand,
+        "stagger ends in neutral"
+    );
+}
+
+#[test]
+fn stronger_move_wins_the_clank() {
+    let (mut s, t) = duo(100.0);
+    // p0's fsmash (17%) meets p1's jab launcher (6%): gap > clank_diff, jab alone cancels.
+    s.fighters[0].state = CharState::Fsmash;
+    s.fighters[0].frame = t.fsmash.boxes[0].start - 1;
+    s.fighters[0].arm_hits();
+    s.fighters[1].state = CharState::Jab;
+    s.fighters[1].frame = t.jab.boxes[2].start - 1;
+    s.fighters[1].arm_hits();
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::Fsmash,
+        "the heavy swing powers through"
+    );
+    assert_eq!(c.fighters[0].damage, 0.0, "the cancelled jab never lands");
+    assert!(
+        c.fighters[1].hitstun > 0,
+        "the out-prioritized fighter eats the smash on the same frame"
+    );
+}
+
+// ── walljump ────────────────────────────────────────────────────────────────
+
+#[test]
+fn walljump_kicks_off_the_stage_face() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    // outside the right face, below the ledge-snap y-window, drifting into the wall
+    f.pos = Vector2::new(FLOOR_RIGHT + ECB_HALF_W + 6.0, GROUND_Y + 150.0);
+    f.vel = Vector2::new(-400.0, 60.0);
+    let into = InputFrame { dir: -1.0, ..IDLE };
+    let mut c = step(&s, &[&into, &IDLE], &t);
+    assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    let jump = InputFrame {
+        jump: true,
+        jump_held: true,
+        ..IDLE
+    };
+    c = step(&c, &[&jump, &IDLE], &t);
+    let f = c.fighters[0];
+    // the same frame's gravity tick rides on top of the kick (identical to a double jump)
+    assert!(
+        (f.vel.y - (t.walljump_v + t.gravity * DT)).abs() < 1.0,
+        "vertical kick, got {}",
+        f.vel.y
+    );
+    assert!(f.vel.x > 0.0, "kicked away from the wall (rightward)");
+    assert_eq!(f.air_jumps, 1, "no air jump spent");
+    assert_eq!(f.wall_touch, 0, "the window is spent");
+}
+
+// ── footstool ───────────────────────────────────────────────────────────────
+
+#[test]
+fn footstool_pops_the_jumper_and_staggers_the_victim() {
+    let (mut s, t) = duo(0.0);
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    f.pos = Vector2::new(600.0, GROUND_Y - 130.0); // feet just over p1's head crown
+    f.vel = Vector2::ZERO;
+    let jump = InputFrame {
+        jump: true,
+        jump_held: true,
+        ..IDLE
+    };
+    let c = step(&s, &[&jump, &IDLE], &t);
+    let (a, v) = (c.fighters[0], c.fighters[1]);
+    assert_eq!(a.vel.y, t.footstool_v, "hopped off the head");
+    assert_eq!(a.air_jumps, 1, "the double jump was not consumed");
+    assert!(v.hitstun > 0, "the victim flinches");
+    assert_eq!(v.damage, 0.0, "a footstool deals no percent");
+}
+
+// ── crawl ───────────────────────────────────────────────────────────────────
+
+#[test]
+fn crawl_creeps_while_crouched() {
+    let (s, t) = duo(400.0);
+    let creep = InputFrame {
+        down: true,
+        dir: 1.0,
+        ..IDLE
+    };
+    let mut c = step(&s, &[&creep, &IDLE], &t); // Stand -> Crouch
+    c = step(&c, &[&creep, &IDLE], &t); // Crouch -> Crawl
+    assert_eq!(c.fighters[0].state, CharState::Crawl);
+    let x0 = c.fighters[0].pos.x;
+    for _ in 0..20 {
+        c = step(&c, &[&creep, &IDLE], &t);
+    }
+    let f = c.fighters[0];
+    assert_eq!(f.state, CharState::Crawl, "keeps creeping while held");
+    assert!(f.pos.x > x0, "actually moves");
+    assert!(
+        f.vel.x <= t.crawl_speed + 1.0,
+        "capped at crawl speed, not walk"
+    );
+    let (cc, cr) = hurtbox(&f);
+    let mut standing = f;
+    standing.state = CharState::Stand;
+    let (sc, sr) = hurtbox(&standing);
+    assert!(cc.y > sc.y && cr < sr, "crawling keeps the crouch profile");
+    // release down: back to neutral
+    c = step(&c, &[&IDLE, &IDLE], &t);
+    assert_eq!(c.fighters[0].state, CharState::Stand);
+}
+
+// ── getup attack ────────────────────────────────────────────────────────────
+
+#[test]
+fn knockdown_attack_is_the_rising_sweep() {
+    let (mut s, t) = duo(80.0);
+    let f = &mut s.fighters[0];
+    f.state = CharState::Knockdown;
+    f.frame = 20; // past KNOCKDOWN_LOCK, before auto-getup
+    let atk = InputFrame {
+        attack: true,
+        ..IDLE
+    };
+    let mut c = step(&s, &[&atk, &IDLE], &t);
+    assert_eq!(c.fighters[0].state, CharState::GetupAttack);
+    assert!(
+        c.fighters[0].intangible,
+        "safe through the rise (startup i-frames)"
+    );
+    for _ in 0..(t.getup_attack.total() + 20) {
+        // +20: hitlag on the connect freezes the swing's clock for a few frames
+        c = step(&c, &[&IDLE, &IDLE], &t);
+    }
+    assert!(
+        c.fighters[1].damage > 0.0,
+        "the front window caught the standing opponent"
+    );
+    assert_eq!(c.fighters[0].state, CharState::Stand, "ends in neutral");
+}
+
+// ── ledge options ───────────────────────────────────────────────────────────
+
+/// A fighter hanging on the right ledge (facing the stage).
+fn hanging() -> (SimState, Tune) {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::LedgeHold;
+    f.pos = Vector2::new(FLOOR_RIGHT, GROUND_Y + 44.0);
+    f.vel = Vector2::ZERO;
+    f.facing = -1.0;
+    f.frame = 40; // ledge i-frames spent
+    (s, t)
+}
+
+#[test]
+fn ledge_attack_climbs_and_swings() {
+    let (s, t) = hanging();
+    let atk = InputFrame {
+        attack: true,
+        ..IDLE
+    };
+    let mut c = step(&s, &[&atk, &IDLE], &t);
+    let f = c.fighters[0];
+    assert_eq!(f.state, CharState::LedgeAttack);
+    assert_eq!(f.pos.x, FLOOR_RIGHT - 30.0, "planted just inside the lip");
+    assert_eq!(f.ground_plat, 0, "on the stage, not hanging");
+    assert!(f.intangible, "startup is safe");
+    for _ in 0..(t.ledge_attack.total() + 2) {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+    }
+    assert_eq!(c.fighters[0].state, CharState::Stand);
+}
+
+#[test]
+fn ledge_roll_comes_up_intangible_and_inward() {
+    let (s, t) = hanging();
+    let guard = InputFrame {
+        shield_held: true,
+        shield_pressed: true,
+        ..IDLE
+    };
+    let mut c = step(&s, &[&guard, &IDLE], &t);
+    let f = c.fighters[0];
+    assert_eq!(f.state, CharState::LedgeRoll);
+    assert!(f.intangible, "the whole roll is safe");
+    assert!(f.vel.x < 0.0, "rolls inward (facing the stage)");
+    let x0 = f.pos.x;
+    for _ in 0..(t.techroll_frames + 1) {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+    }
+    let f = c.fighters[0];
+    assert_eq!(f.state, CharState::Stand);
+    assert!(f.pos.x < x0, "ended deeper onto the stage");
+}

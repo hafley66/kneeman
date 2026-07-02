@@ -207,6 +207,32 @@ pub struct Tune {
     // dodge out of stun"). Cancel strength scales with damage, Ultimate-style:
     pub save_zero_pct: f32, // below this damage the save ZEROES launch vel (a full reset)
     pub save_scale: f32,    // launch vel kept per % over save_zero_pct (linear, clamped to 1)
+    // shield blocking (the block itself resolves in `strike` via Guard::Shield)
+    pub shield_max: f32, // full shield health: total % it can eat before breaking
+    pub shield_regen: f32, // hp per frame recovered while the guard is down
+    pub shield_decay: f32, // hp per frame drained while the guard is held up
+    pub shieldstun_per_dmg: f32, // frames locked in shield per % blocked (+2 base)
+    pub shield_push: f32, // px/s pushback per % blocked (slides the blocker out)
+    pub shieldbreak_frames: i64, // dizzy length after a break (fully punishable)
+    // smash charge (the pin lives in the smash arms; payoff in `charge_mult`)
+    pub charge_max: i64, // max frames a smash can bank at the pin
+    pub charge_dmg: f32, // damage/kb multiplier at a full bank (linear from 1.0)
+    // getup / ledge attacks
+    pub ledge_attack: AttackData, // ledge getup attack (intangible through startup)
+    pub getup_attack: AttackData, // knockdown getup attack: front-then-back sweep
+    // clank / priority (hitbox-vs-hitbox; transcendent boxes never clank)
+    pub clank_diff: f32,     // damage gap (%) within which BOTH moves rebound
+    pub rebound_frames: i64, // stagger length of a cancelled move
+    pub rebound_push: f32,   // px/s the clank shoves each fighter apart
+    // walljump (consumes the wall_touch window; no air jump spent)
+    pub walljump_v: f32, // vertical kick off a wall (negative = up)
+    pub walljump_h: f32, // horizontal kick away from the wall
+    // footstool (Act::Footstool: jump press directly above a body)
+    pub footstool_v: f32,     // the jumper's pop off a head (negative = up)
+    pub footstool_spike: f32, // downward shove on an airborne victim (positive = down)
+    pub footstool_stun: i64,  // victim stagger frames (grounded victims take half)
+    // crawl
+    pub crawl_speed: f32, // crouched creep speed (well under walk)
 }
 
 impl Tune {
@@ -320,6 +346,25 @@ impl Tune {
             floor_bounce: 0.55, // spiked into the floor, a fast tumbling body bounces back up
             save_zero_pct: 100.0, // under 100% the save is a full momentum reset
             save_scale: 0.005, // 0.5% of launch vel kept per % over; full knockback again at 300%
+            shield_max: crate::SHIELD_MAX, // 60: ~3.5 fsmashes, or ~5s of raw hold
+            shield_regen: 0.1, // empty -> full in ~10s with the guard down
+            shield_decay: 0.2, // full -> break in ~5s of continuous hold
+            shieldstun_per_dmg: 0.6, // a 17% fsmash locks the guard ~12f
+            shield_push: 24.0, // that fsmash slides the blocker out at ~400 px/s
+            shieldbreak_frames: 180, // 3s dizzy: a break IS the punish
+            charge_max: 60,    // Smash-standard 1s hold cap
+            charge_dmg: 1.4,   // full charge = +40% damage (kb rides the formula)
+            ledge_attack: AttackData::LEDGE_ATTACK,
+            getup_attack: AttackData::GETUP_ATTACK,
+            clank_diff: 9.0, // Smash rule: within 9% both cancel; past it the big move wins
+            rebound_frames: 18,
+            rebound_push: vel(0.8),
+            walljump_v: -vel(2.6), // between shorthop (1.8) and fullhop (3.68)
+            walljump_h: vel(1.6),
+            footstool_v: -vel(2.2),
+            footstool_spike: vel(1.5),
+            footstool_stun: 24,
+            crawl_speed: vel(0.45), // about half walk
         }
     }
 }

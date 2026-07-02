@@ -8,18 +8,18 @@
 
 use crate::geo::{Iso, Shape};
 use crate::moves::{hurtbox, knockback_units, Hitbox};
-use crate::physics::HITLAG_PER_DMG;
+use crate::physics::{sign, HITLAG_PER_DMG};
 use crate::{CharState, Fighter, Tune, Vector2};
 
-/// Why a hit didn't land (or will land against a shield, later). Richer than the old
-/// bool because shields are timed + punchable themselves; `Shield` is reserved shape,
-/// no impl emits it yet, and `strike` treats anything but `Open` as a whiff.
+/// Why a hit didn't land — or that it landed on a raised shield. `Invuln`/`Intangible`
+/// whiff entirely; `Shield` routes the connect down the block path in `strike` (shield
+/// damage + guard stun + pushback instead of a launch).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Guard {
     Open,
     Invuln,               // spawn i-frames: the hit whiffs entirely
     Intangible,           // dodge: passes through
-    Shield { left: f32 }, // reserved: fraction of shield health remaining
+    Shield { left: f32 }, // raised guard: shield health remaining (Tune.shield_max scale)
 }
 
 /// What one connect does to one receiver, fully computed before anything mutates.
@@ -38,6 +38,10 @@ pub struct Launch {
     /// ink truck do this; item hits (throw/bolt/blast) historically don't cancel the
     /// victim's mid-swing move. TODO(body-bus): unify once that's a deliberate call.
     pub interrupt: bool,
+    /// The connect landed on a raised shield: the receiver's `absorb` runs the block
+    /// path (shield damage + guard stun + pushback), and the attacker-side caller skips
+    /// victim DI. Attacker hitlag still applies — a blocked hit still pops.
+    pub blocked: bool,
 }
 
 /// Where the launch vector comes from: the only geometry that varied across the rituals.
@@ -117,19 +121,23 @@ pub fn blast_falloff(dist: f32, radius: f32) -> f32 {
     1.0 - 0.5 * (dist / radius)
 }
 
-/// The one launch ritual. Whiffs (returns `None`) unless `guard()` is `Open`; otherwise
-/// computes damage -> knockback units -> launch vector -> hitstun/tumble/hitlag and
-/// hands the receiver its `Launch`. Victim-side DI is NOT applied here: aim input is
-/// fighter-only and the caller angles the trajectory after (`resolve_combat`).
+/// The one launch ritual. Whiffs (returns `None`) on i-frames; on `Open` computes
+/// damage -> knockback units -> launch vector -> hitstun/tumble/hitlag and hands the
+/// receiver its `Launch`; on `Shield` the same `Launch` goes out tagged `blocked` and
+/// the receiver's `absorb` runs the block path instead. Victim-side DI is NOT applied
+/// here: aim input is fighter-only and the caller angles the trajectory after
+/// (`resolve_combat`).
 pub fn strike<S: PunchableFace>(
     s: &mut S,
     sw: &Swing,
     contact: Vector2,
     t: &Tune,
 ) -> Option<Launch> {
-    if s.guard() != Guard::Open {
-        return None;
-    }
+    let blocked = match s.guard() {
+        Guard::Open => false,
+        Guard::Shield { .. } => true,
+        Guard::Invuln | Guard::Intangible => return None,
+    };
     let kb = knockback_units(s.percent() + sw.dmg, sw.dmg, s.heft(t), sw.hb) * sw.kb_scale;
     let speed = kb * t.kb_speed * t.knockback_mult;
     let l = Launch {
@@ -140,6 +148,7 @@ pub fn strike<S: PunchableFace>(
         tumble: speed > t.tumble_speed,
         hitlag: (sw.dmg * HITLAG_PER_DMG) as i64 + sw.hitlag_bonus,
         interrupt: sw.interrupt,
+        blocked,
     };
     s.absorb(l, contact, t);
     Some(l)
@@ -164,11 +173,30 @@ impl PunchableFace for Fighter {
             Guard::Invuln
         } else if self.intangible {
             Guard::Intangible
+        } else if self.state == CharState::Shield {
+            Guard::Shield {
+                left: self.shield_hp,
+            }
         } else {
             Guard::Open
         }
     }
-    fn absorb(&mut self, l: Launch, _contact: Vector2, _t: &Tune) {
+    fn absorb(&mut self, l: Launch, _contact: Vector2, t: &Tune) {
+        if l.blocked {
+            // block path: shield hp eats the damage, guard stun locks the shield, the
+            // launch collapses to a horizontal pushback slide. Empty shield = break.
+            self.shield_hp -= l.dmg;
+            self.shield_stun = (l.dmg * t.shieldstun_per_dmg) as i64 + 2;
+            self.hitlag = l.hitlag;
+            self.vel.x = sign(l.vel.x) * l.dmg * t.shield_push;
+            if self.shield_hp <= 0.0 {
+                self.shield_hp = 0.0;
+                self.shield_stun = 0;
+                self.state = CharState::ShieldBreak;
+                self.frame = 0;
+            }
+            return;
+        }
         self.damage += l.dmg;
         self.vel = l.vel;
         self.hitstun = l.hitstun;

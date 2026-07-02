@@ -158,6 +158,12 @@ pub(crate) fn clip_for(f: &Fighter) -> &'static str {
                 "fall"
             }
         }
+        Crawl => "crouch", // creeping: low pose (no crawl art in the pose set)
+        LedgeAttack => "dattack", // rising lip swing: the lunge pose reads closest
+        LedgeRoll => "roll_forward",
+        GetupAttack => "dtilt", // low rising sweep
+        Rebound => "skid",      // clanked: the stagger pose
+        ShieldBreak => "tech",  // dizzy: braced/stunned pose
     }
 }
 

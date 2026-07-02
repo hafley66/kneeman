@@ -11,12 +11,21 @@ use crate::{
     sign, try_special, Act, Action, CharState, Fighter, InkPath, InputFrame, Item, Lane, ThrowDir,
     Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
     FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS,
-    PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
+    MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
 /// exceeds the stroke's `floor_tol`. Flat floors (tilt ≤ floor_tol) don't slide, so you just stand.
 const SLOPE_SLIDE_ACCEL: f32 = 900.0;
+
+/// Frames an airborne wall contact stays convertible into a walljump. Re-arms on every fresh
+/// touch, so hugging a wall keeps the window live; spent (zeroed) by the jump itself.
+const WALLJUMP_WINDOW: u8 = 8;
+
+/// Footstool feet band around the victim's head: feet at most this far ABOVE the head crown...
+const FOOTSTOOL_ABOVE: f32 = 40.0;
+/// ...and at most this far below it (sunk into the skull mid-overlap) still count as "on the head".
+const FOOTSTOOL_BELOW: f32 = 30.0;
 
 /// Advance ONE fighter by one frame from its own input: buffer, state machine, integrate +
 /// stage collision. No cross-fighter combat (that is `resolve_combat`). Mutates in place.
@@ -24,6 +33,7 @@ pub(crate) fn reduce_next_state(
     f: &mut Fighter,
     items: &[Item; MAX_ITEMS],
     paths: &[InkPath; MAX_DRAWN],
+    foes: &[Option<(Vector2, f32)>; MAX_PLAYERS],
     i: &InputFrame,
     t: &Tune,
 ) -> Act {
@@ -82,6 +92,14 @@ pub(crate) fn reduce_next_state(
     }
     if n.invuln > 0 {
         n.invuln -= 1;
+    }
+    if n.wall_touch > 0 {
+        n.wall_touch -= 1;
+    }
+    // shield regenerates whenever the guard is down. Never during ShieldBreak's dizzy — that
+    // restores in one piece when the stagger ends (the ShieldBreak arm).
+    if !matches!(n.state, CharState::Shield | CharState::ShieldBreak) {
+        n.shield_hp = (n.shield_hp + t.shield_regen).min(t.shield_max);
     }
     {
         let m = &mut n.buf[Lane::Movement as usize];
@@ -215,6 +233,20 @@ pub(crate) fn reduce_next_state(
         // is in reach starts the dash attack, and the slide claims it on the pass-over frame.
         act = Act::Pickup;
     }
+    // footstool: an airborne jump press directly above another body converts to a head-hop.
+    // Decided HERE (not the Air arm) so the movement lane is consumed before the double-jump
+    // read sees it; actuation is cross-fighter, so only the descriptor leaves. A live coyote
+    // window keeps priority — walking off a lip over someone's head is still your real jump.
+    if act == Act::None
+        && n.state == CharState::Air
+        && n.coyote == 0
+        && matches!(n.live(Lane::Movement), Action::Jump | Action::ShortHop)
+    {
+        if let Some(v) = footstool_target(&n, foes) {
+            n.clear_lane(Lane::Movement);
+            act = Act::Footstool { victim: v };
+        }
+    }
     let fire = matches!(act, Act::Fire { .. });
     let grabbing = matches!(act, Act::Pickup | Act::Drop | Act::Throw { .. });
     let drawing_act = matches!(act, Act::Draw);
@@ -257,8 +289,12 @@ pub(crate) fn reduce_next_state(
     n.intangible = match n.state {
         CharState::SpotDodge | CharState::Roll | CharState::AirDodge => true,
         CharState::TechInPlace | CharState::TechRoll => true, // teching is fully intangible
+        CharState::LedgeRoll => true,                         // ledge roll = a tech roll's safety
         CharState::Getup => n.frame < t.tech_intang,          // getup i-frames taper off
         CharState::LedgeHold => n.frame < t.ledge_intang,
+        // getup swings: safe through the rise, live once the box is out
+        CharState::LedgeAttack => n.frame < t.ledge_attack.startup,
+        CharState::GetupAttack => n.frame < t.getup_attack.startup,
         _ => false,
     };
     *f = n;
@@ -536,11 +572,31 @@ fn transition(
             }
         }
         CharState::Crouch => {
-            // hold down to stay crouched; jump/shield available; release down -> stand.
-            // bleed any residual run momentum to a stop while squatting.
+            // hold down to stay crouched; jump/shield available; release down -> stand;
+            // down + a direction -> crawl. Bleed any residual run momentum while squatting.
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
-            if !try_ground_action(n, i, atk, grab_now, t) && !i.down {
-                n.state = CharState::Stand;
+            if !try_ground_action(n, i, atk, grab_now, t) {
+                if !i.down {
+                    n.state = CharState::Stand;
+                } else if sgn != 0.0 && mag >= WALK_THRESH {
+                    n.facing = sgn;
+                    n.state = CharState::Crawl;
+                }
+            }
+        }
+        CharState::Crawl => {
+            // crouched creep: facing follows the stick (crawl both ways by turning). Down is
+            // held, so an attack from here reads as the dtilt in try_ground_action. Stick
+            // released -> back to the squat; down released -> stand.
+            if !try_ground_action(n, i, atk, grab_now, t) {
+                if !i.down {
+                    n.state = CharState::Stand;
+                } else if sgn == 0.0 || mag < WALK_THRESH {
+                    n.state = CharState::Crouch;
+                } else {
+                    n.facing = sgn;
+                    n.vel.x = move_toward(n.vel.x, sgn * t.crawl_speed, t.ground_accel * DT);
+                }
             }
         }
         CharState::Landing => {
@@ -553,8 +609,19 @@ fn transition(
             }
         }
         CharState::Shield => {
-            // jump out of shield, drop shield, roll, or spot dodge
-            if let Some(full) = take_jump(n) {
+            // the raised guard drains every frame; empty = break. Incoming hits resolve in
+            // `strike` (Guard::Shield): hp eats the damage, shield_stun locks the guard.
+            n.shield_hp -= t.shield_decay;
+            if n.shield_hp <= 0.0 {
+                n.shield_hp = 0.0;
+                n.shield_stun = 0;
+                n.state = CharState::ShieldBreak;
+            } else if n.shield_stun > 0 {
+                // guard hitstun from a block: stuck in shield while the pushback slides out.
+                n.shield_stun -= 1;
+                n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
+            } else if let Some(full) = take_jump(n) {
+                // jump out of shield, drop shield, roll, or spot dodge
                 n.state = CharState::JumpSquat;
                 n.full_hop = full;
             } else if !i.shield_held {
@@ -568,6 +635,23 @@ fn transition(
                 n.state = CharState::SpotDodge;
             } else {
                 n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
+            }
+        }
+        CharState::ShieldBreak => {
+            // dizzy: fully punishable, far longer than any move's endlag. The shield itself
+            // comes back whole when the stagger ends.
+            n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
+            if n.frame >= t.shieldbreak_frames {
+                n.shield_hp = t.shield_max;
+                n.state = CharState::Stand;
+            }
+        }
+        CharState::Rebound => {
+            // clank recoil: the cancelled swing staggers back, then neutral. No actions —
+            // the trade's payoff is the opponent's identical stagger (or their live move).
+            n.vel.x = move_toward(n.vel.x, 0.0, t.dashstop_friction * DT);
+            if n.frame >= t.rebound_frames {
+                n.state = CharState::Stand;
             }
         }
         CharState::SpotDodge => {
@@ -615,6 +699,7 @@ fn transition(
             if squat_aerial && up_now {
                 n.clear_lane(Lane::Aerial);
                 n.arm_hits();
+                n.charge = 0; // jump-cancel usmash banks like any other smash
                 n.state = CharState::Usmash;
             } else if n.frame >= t.jumpsquat - 1 {
                 let wavedash = n.live(Lane::Movement) == Action::AirDodge;
@@ -667,7 +752,19 @@ fn transition(
                 // double jump: cancels fall (crisp upward pop even while falling fast) and
                 // REDIRECTS horizontal from the stick — hold back to reverse momentum.
                 let want_djump = matches!(n.live(Lane::Movement), Action::Jump | Action::ShortHop);
-                if want_djump && n.coyote > 0 {
+                if want_djump && n.wall_touch > 0 && n.coyote == 0 {
+                    // walljump: a fresh wall contact converts the jump into a kick off the
+                    // wall. No air jump spent; the window is spent instead, so re-arming
+                    // takes a new touch (drift back in, or another surface).
+                    n.clear_lane(Lane::Movement);
+                    n.wall_touch = 0;
+                    if n.wall_nx != 0.0 {
+                        n.facing = sign(n.wall_nx); // face away from the wall
+                    }
+                    n.vel.x = n.wall_nx * t.walljump_h;
+                    n.vel.y = t.walljump_v;
+                    n.fast_falling = false;
+                } else if want_djump && n.coyote > 0 {
                     // coyote jump: walked off the lip a few frames ago, so this is still the
                     // GROUNDED jump (full/short by which lane), instant (no jumpsquat), and it
                     // does NOT spend the air jump. Fixes "lost a jump the instant I left the edge".
@@ -734,8 +831,18 @@ fn transition(
                 n.vel.x = n.facing * t.jump_h_init; // hop toward the stage
                 n.state = CharState::Air;
                 n.regrab_lock = 20;
-            } else if (sgn == n.facing && mag >= WALK_THRESH) || i.shield_held {
-                n.state = CharState::LedgeClimb; // hold toward stage (or shield) = getup
+            } else if atk {
+                // ledge getup attack: up onto the lip swinging inward, intangible startup.
+                n.arm_hits();
+                climb_onto_stage(n);
+                n.state = CharState::LedgeAttack;
+            } else if i.shield_held {
+                // ledge roll: up and inward at tech-roll speed, intangible the whole way.
+                climb_onto_stage(n);
+                n.vel.x = n.facing * t.techroll_speed;
+                n.state = CharState::LedgeRoll;
+            } else if sgn == n.facing && mag >= WALK_THRESH {
+                n.state = CharState::LedgeClimb; // hold toward stage = neutral getup
             } else if (sgn == -n.facing && mag >= WALK_THRESH) || i.down_pressed {
                 // away from the stage, or a DELIBERATE down tap — not a held-down from the
                 // fast-fall into the grab (that would slip you straight off the lip).
@@ -746,16 +853,14 @@ fn transition(
         }
         CharState::LedgeClimb => {
             if n.frame >= t.climb_frames {
-                // teleport onto the platform just inside the edge we were facing
-                n.pos.x = if n.facing > 0.0 {
-                    FLOOR_LEFT + 30.0
-                } else {
-                    FLOOR_RIGHT - 30.0
-                };
-                n.pos.y = GROUND_Y;
-                n.vel = Vector2::ZERO;
-                n.ground_plat = 0;
-                n.ground_ink = -1;
+                climb_onto_stage(n);
+                n.state = CharState::Stand;
+            }
+        }
+        CharState::LedgeRoll => {
+            // roll inward off the ledge grab (intangible via the i-frame match), then settle.
+            if n.frame >= t.techroll_frames {
+                n.vel.x = 0.0;
                 n.state = CharState::Stand;
             }
         }
@@ -827,7 +932,7 @@ fn transition(
             } else if n.frame >= KNOCKDOWN_LOCK {
                 if i.attack {
                     n.arm_hits();
-                    n.state = CharState::Jab; // getup attack
+                    n.state = CharState::GetupAttack; // rising sweep, both sides
                 } else if sgn != 0.0 && mag >= DASH_THRESH {
                     n.facing = sgn;
                     n.vel.x = sgn * t.techroll_speed;
@@ -873,8 +978,12 @@ fn transition(
                 n.autohop_aerial = false;
             }
         }
-        st @ (CharState::Ftilt | CharState::Utilt) => {
-            // planted tilt: same hard brake + frame-data runout as a jab.
+        st @ (CharState::Ftilt
+        | CharState::Utilt
+        | CharState::LedgeAttack
+        | CharState::GetupAttack) => {
+            // planted swing: same hard brake + frame-data runout as a jab. The two getup
+            // swings ride the same shape — their intangible startup is the i-frame match.
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * 3.0 * DT);
             let atk = attack_for(t, st).unwrap();
             if n.frame >= atk.total() - 1 {
@@ -889,7 +998,9 @@ fn transition(
             // planted smash: dashstop-grade brake — the commitment is standing still and swinging.
             n.vel.x = move_toward(n.vel.x, 0.0, t.dashstop_friction * DT);
             let atk = attack_for(t, st).unwrap();
-            if n.frame >= atk.total() - 1 {
+            if charge_smash(n, i, t) {
+                force_reset = true; // charging: the clock stays pinned at 0
+            } else if n.frame >= atk.total() - 1 {
                 n.state = if i.shield_held {
                     CharState::Shield
                 } else {
@@ -902,7 +1013,9 @@ fn transition(
             // friction bleeds the momentum, so a running JC usmash travels through the swing.
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
             let atk = attack_for(t, CharState::Usmash).unwrap();
-            if n.frame >= atk.total() - 1 {
+            if charge_smash(n, i, t) {
+                force_reset = true;
+            } else if n.frame >= atk.total() - 1 {
                 n.state = if i.shield_held {
                     CharState::Shield
                 } else {
@@ -1118,6 +1231,11 @@ fn integrate_collide(
     if !is_ledge(n.state) {
         if let Some(w) = sweep_walls(prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H, soup.surfs()) {
             n.pos.x = w.x;
+            if airborne(n.state) {
+                // arm the walljump window; hugging the wall keeps re-arming it each frame.
+                n.wall_touch = WALLJUMP_WINDOW;
+                n.wall_nx = w.nx;
+            }
             if n.vel.x * w.nx < 0.0 {
                 // moving into the wall: reflect (outward normal (nx,0)); e=0 dead-stops that axis
                 let e = if n.tumble { t.wall_bounce } else { 0.0 };
@@ -1137,6 +1255,50 @@ fn integrate_collide(
 
 fn is_ledge(st: CharState) -> bool {
     matches!(st, CharState::LedgeHold | CharState::LedgeClimb)
+}
+
+/// Smash charge: while the attack button stays down on the smash's FIRST frame, bank a charge
+/// frame and report "pinned" (the caller force-resets, so the clock never leaves 0 — frame
+/// data untouched). Release or the cap lets the swing out; `charge_mult` pays the bank out at
+/// connect. A c-stick smash never pins (no button held), matching Smash.
+fn charge_smash(n: &mut Fighter, i: &InputFrame, t: &Tune) -> bool {
+    if n.frame == 0 && i.attack_held && n.charge < t.charge_max {
+        n.charge += 1;
+        true
+    } else {
+        false
+    }
+}
+
+/// Plant the fighter on the main stage just inside the lip it was hanging from. Shared by
+/// every ledge getup: neutral climb, getup attack, roll.
+fn climb_onto_stage(n: &mut Fighter) {
+    n.pos.x = if n.facing > 0.0 {
+        FLOOR_LEFT + 30.0
+    } else {
+        FLOOR_RIGHT - 30.0
+    };
+    n.pos.y = GROUND_Y;
+    n.vel = Vector2::ZERO;
+    n.ground_plat = 0;
+    n.ground_ink = -1;
+}
+
+/// Which foe (if any) is under this fighter's feet for a footstool: horizontally within the
+/// victim's body radius, feet inside the band around their head crown. First match wins
+/// (slot order — deterministic).
+fn footstool_target(n: &Fighter, foes: &[Option<(Vector2, f32)>; MAX_PLAYERS]) -> Option<i8> {
+    for (q, foe) in foes.iter().enumerate() {
+        let Some((c, r)) = *foe else { continue };
+        let head_y = c.y - r;
+        if (n.pos.x - c.x).abs() <= r
+            && n.pos.y >= head_y - FOOTSTOOL_ABOVE
+            && n.pos.y <= head_y + FOOTSTOOL_BELOW
+        {
+            return Some(q as i8);
+        }
+    }
+    None
 }
 
 /// Throw direction from the stick at the grab press: up / down / forward / back. `None` = a neutral
@@ -1253,6 +1415,7 @@ fn try_ground_action(n: &mut Fighter, i: &InputFrame, atk: bool, grab: bool, t: 
 /// fsmash/dsmash plant in their state arms.
 fn enter_smash(n: &mut Fighter, aim: Vector2, t: &Tune) {
     let _ = t;
+    n.charge = 0; // fresh swing, fresh bank (the smash arms pin + fill it)
     let steep = aim.y.abs() > aim.x.abs();
     if steep && aim.y < 0.0 {
         n.state = CharState::Usmash;
