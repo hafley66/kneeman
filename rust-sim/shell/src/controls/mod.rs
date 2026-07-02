@@ -61,6 +61,77 @@ impl GameAction {
     }
 }
 
+/// One row of the pause-menu control manual: an action label plus how player one reaches it on
+/// keyboard and gamepad. Display-only strings, not read back into `poll` -- keep them in sync with
+/// `project.godot [input]` (P1's named actions) and the raw stick/axis reads below by hand.
+pub struct ManualRow {
+    pub action: &'static str,
+    pub keyboard: &'static str,
+    pub gamepad: &'static str,
+}
+
+/// Player one's manual: keyboard + gamepad binding per action, for the pause menu's first page.
+/// Sourced from `project.godot [input]` (shorthop=X/R1, shield=Z/L1, attack=C/X, grab=V/Y+Back,
+/// special=B/B, jump=Space/A) and the manual axis reads in `poll` above (movement stick/d-pad,
+/// c-stick on the right stick, fast-fall on down).
+pub const P1_MANUAL: &[ManualRow] = &[
+    ManualRow {
+        action: "Move",
+        keyboard: "Left / Right arrows",
+        gamepad: "Left stick / D-pad",
+    },
+    ManualRow {
+        action: "Jump",
+        keyboard: "Space (or flick Up)",
+        gamepad: "A (or flick stick Up)",
+    },
+    ManualRow {
+        action: "Short hop",
+        keyboard: "X",
+        gamepad: "R1 (right shoulder)",
+    },
+    ManualRow {
+        action: "Attack",
+        keyboard: "C",
+        gamepad: "X",
+    },
+    ManualRow {
+        action: "Special",
+        keyboard: "B",
+        gamepad: "B",
+    },
+    ManualRow {
+        action: "Grab",
+        keyboard: "V",
+        gamepad: "Y or Back",
+    },
+    ManualRow {
+        action: "Shield / dodge",
+        keyboard: "Z",
+        gamepad: "L1 (left shoulder)",
+    },
+    ManualRow {
+        action: "Down / fast-fall",
+        keyboard: "Down arrow",
+        gamepad: "Left stick / D-pad Down",
+    },
+    ManualRow {
+        action: "C-stick (smash / aerial aim)",
+        keyboard: "n/a",
+        gamepad: "Right stick",
+    },
+    ManualRow {
+        action: "Pick up / throw",
+        keyboard: "C near an item to pick up, V to drop/throw",
+        gamepad: "X near an item to pick up, Y/Back to drop/throw",
+    },
+    ManualRow {
+        action: "Pause",
+        keyboard: "Esc",
+        gamepad: "Start",
+    },
+];
+
 /// True if any alias of `a` is currently held.
 fn held(input: &mut Input, a: GameAction) -> bool {
     a.names().iter().any(|n| input.is_action_pressed(*n))

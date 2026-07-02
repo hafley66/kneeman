@@ -1,25 +1,17 @@
 use super::router::{Intent, MenuCtx};
 use super::Screen;
+use crate::controls::P1_MANUAL;
 use crate::ui::themes::Theme;
 
-/// Keyboard controls reference (display only -- no rebinding).
+/// The game manual (display only -- no rebinding). `Nav::default`'s `last_page` lands new players
+/// here, so it is the first thing a fresh pause shows: player 1's keyboard + gamepad bindings, read
+/// from `controls::P1_MANUAL` (that module owns every raw device read; this screen only renders the
+/// static table it exports).
 pub struct Controls;
 
-// P1: arrow keys move, Space jump, X shorthop, Z shield, C attack/grab/hold-fire, V drop, B special.
-// P2: WASD move, G jump, Y shorthop, H attack, K shield, L grab, J special.
-// Keycodes from project.godot [input]: shorthop=88(X) shield=90(Z) attack=67(C) grab=86(V) special=66(B) jump=32(Space).
-// P2 raw keys from controls/mod.rs p2_key().
-
-const P1: &[(&str, &str)] = &[
-    ("Arrows", "move"),
-    ("Space", "jump"),
-    ("X", "shorthop"),
-    ("Z", "shield"),
-    ("C", "attack / grab / hold to fire"),
-    ("V", "drop item"),
-    ("B", "special"),
-];
-
+// P2 (couch co-op, keyboard only): WASD move, G jump, Y shorthop, H attack, K shield, L grab, J
+// special, S fast-fall. See `controls::mod::p2_key` -- P2 has no named-action table since Godot's
+// named actions can't tell two keyboards apart, so it isn't exported as a `ManualRow` list.
 const P2: &[(&str, &str)] = &[
     ("WASD", "move"),
     ("G", "jump"),
@@ -28,21 +20,42 @@ const P2: &[(&str, &str)] = &[
     ("K", "shield"),
     ("L", "grab"),
     ("J", "special"),
+    ("S", "fast-fall"),
 ];
 
 impl Screen for Controls {
     fn view<T: Theme>(&self, ui: &mut egui::Ui, _theme: &T, _cx: &MenuCtx, _out: &mut Vec<Intent>) {
-        ui.label("Keyboard controls. Both players also support a connected gamepad.");
+        ui.label(egui::RichText::new("Player 1").strong());
+        ui.add_space(4.0);
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                egui::Grid::new("p1_manual")
+                    .striped(true)
+                    .num_columns(3)
+                    .spacing([14.0, 6.0])
+                    .show(ui, |ui| {
+                        for h in ["Action", "Keyboard", "Gamepad"] {
+                            ui.label(egui::RichText::new(h).strong().weak());
+                        }
+                        ui.end_row();
+
+                        for row in P1_MANUAL {
+                            ui.label(row.action);
+                            ui.label(row.keyboard);
+                            ui.label(row.gamepad);
+                            ui.end_row();
+                        }
+                    });
+            });
+
+        ui.add_space(10.0);
+        ui.separator();
         ui.add_space(6.0);
-        ui.columns(2, |cols| {
-            cols[0].label(egui::RichText::new("Player 1").strong());
-            for (key, action) in P1 {
-                cols[0].label(format!("{key}  -  {action}"));
-            }
-            cols[1].label(egui::RichText::new("Player 2").strong());
-            for (key, action) in P2 {
-                cols[1].label(format!("{key}  -  {action}"));
-            }
-        });
+        ui.label(egui::RichText::new("Player 2 (keyboard, couch co-op)").strong());
+        ui.add_space(4.0);
+        for (key, action) in P2 {
+            ui.label(format!("{key}  -  {action}"));
+        }
     }
 }

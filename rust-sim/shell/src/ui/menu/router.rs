@@ -88,7 +88,10 @@ impl Default for Nav {
                 dialog: None,
             },
             history: Vec::new(),
-            last_page: Route::Items,
+            // A fresh pause (nobody has navigated yet) lands on the manual, not Items -- new players
+            // need the control reference before they need the item spawner. Once a player visits any
+            // other page, `close` makes it sticky (see `close` below) and this default no longer applies.
+            last_page: Route::Controls,
         }
     }
 }
