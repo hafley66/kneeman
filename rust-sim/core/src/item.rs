@@ -2,12 +2,12 @@
 //! held-tool follow, and projectile resolution (bolt hits, bomb blast). `Item` is the single home
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
-use crate::body::{sweep_floors, FloorHit, Soup};
+use crate::body::{sweep_floors, sweep_walls, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
 use crate::{
-    airborne, geo, hurtbox, out_of_bounds, resolve_hit_ink, strike_ink, tetromino_path, Fighter,
-    Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT,
-    GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
+    airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
+    Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT,
+    FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,31 @@ impl ItemConfig {
             angle: 12.0, // near-flat: lasers push, don't launch
             bkb: 10.0,
             kbg: 18.0,
+            transcendent: true,
+            ..Hitbox::NONE
+        },
+    };
+
+    /// The AC energy cannon's round (and any future cannon's): slow, fat, hits like a truck.
+    /// Cadence/speed/lifetime live in `ac::arm_spec` (the trigger); this row is the ROUND —
+    /// spawn_weight/ammo/cooldown unused until a hand-held cannon item exists.
+    pub const PLASMA: Self = Self {
+        spawn_weight: 0.0,
+        ammo: 0,
+        cooldown: 0,
+        autofire_cd: 0,
+        autofire_dmg: 1.0,
+        speed: 380.0,
+        range: 90,
+        proj_gravity: 0.0,
+        blast_r: 0.0,
+        model_id: 0,
+        hit: Hitbox {
+            r: 30.0,
+            damage: 14.0,
+            angle: 42.0,
+            bkb: 46.0,
+            kbg: 80.0,
             transcendent: true,
             ..Hitbox::NONE
         },
@@ -140,6 +165,9 @@ pub enum ItemKind {
     InkGun, // drawn-shot gun: c-stick aims the anchor, hold A to draw a shape riding the hand,
     // release to fire it as an impulsed ink body (plans/body-bus.md step 8)
     WingsBadge, // badge: attaches on pickup (no hand slot, no drop/throw) — infinite air jumps
+    AcCore, // AUTO-attaches on touch: body replaced by an Armored Core (boost + c-stick arm gun)
+    Rocket, // straight-flying explosive (a bazooka round); detonates like a Bomb (shared blast)
+    PlasmaBall, // slow fat energy shot (the AC cannon's round; any future cannon fires it too)
 }
 
 /// A passive character mod, granted by picking up a badge item. Bitmask bits in
@@ -150,13 +178,20 @@ pub enum ItemKind {
 #[repr(u8)]
 pub enum Badge {
     Wings = 1 << 0, // air jumps never run out
+    /// Body replaced by an Armored Core: extreme gravity + held-jump boost thrust, jump-tap
+    /// quick boost on a cooldown, c-stick fires the rolled arm weapon (`Fighter.arm`).
+    /// Attach is touch-based (see the AcCore arm in `update_items`), never a button.
+    AcCore = 1 << 1,
 }
 
 impl ItemKind {
     /// Projectiles are transient hit-effects, not pickups: they don't count toward the field's
     /// pickup cap and can never be grabbed. Every new emitted-hit kind goes here.
     pub fn is_projectile(self) -> bool {
-        matches!(self, ItemKind::LaserBolt | ItemKind::Bomb)
+        matches!(
+            self,
+            ItemKind::LaserBolt | ItemKind::Bomb | ItemKind::Rocket | ItemKind::PlasmaBall
+        )
     }
 
     /// A held weapon that fires on the attack button. Guns count toward the one-pickup cap.
@@ -237,6 +272,7 @@ pub struct ItemCard {
     pub kind: ItemKind,
     pub name: &'static str,
     pub blurb: &'static str,
+    pub how: &'static str, // one-line usage tell, shown in the pickup-reach tooltip
     pub tool: ToolKind,
     pub stroke: StrokeId,
 }
@@ -247,6 +283,7 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         kind: ItemKind::LaserGun,
         name: "Laser Gun",
         blurb: "hold attack to spray flat bolts",
+        how: "hold attack: spray bolts",
         tool: ToolKind::TrailPen,
         stroke: 0,
     },
@@ -254,6 +291,7 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         kind: ItemKind::BobGun,
         name: "Bob Gun",
         blurb: "lobs an arcing bomb that blasts",
+        how: "attack: lob a bomb",
         tool: ToolKind::TrailPen,
         stroke: 0,
     },
@@ -261,6 +299,7 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         kind: ItemKind::Pen,
         name: "Pen",
         blurb: "tap attack to paint terrain as you move, tap again to set it",
+        how: "attack: draw ink, release: done",
         tool: ToolKind::TrailPen,
         stroke: 0,
     },
@@ -268,6 +307,7 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         kind: ItemKind::InkGun,
         name: "Ink Gun",
         blurb: "tap attack to paint (stick draws), tap again to fire the shape",
+        how: "attack: draw a shape, tap again: fire it",
         tool: ToolKind::TrailPen, // unused: anchored drawing has its own cursor
         stroke: 0,
     },
@@ -275,6 +315,7 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         kind: ItemKind::TetrisGun,
         name: "Tetris Gun",
         blurb: "lobs a big blocky boy — stand on it, smack it away",
+        how: "attack: lob a block",
         tool: ToolKind::TrailPen, // unused: it's a gun
         stroke: crate::StrokeRegistry::TETRIS_ROW,
     },
@@ -282,7 +323,16 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         kind: ItemKind::WingsBadge,
         name: "Wings",
         blurb: "grab it and it's part of you: air jumps never run out",
+        how: "walk up + attack: attach",
         tool: ToolKind::TrailPen, // unused: badges aren't tools
+        stroke: 0,
+    },
+    ItemCard {
+        kind: ItemKind::AcCore,
+        name: "AC Core",
+        blurb: "touch it: body replaced by a mech — boost frame + c-stick arm gun",
+        how: "touch it: transform",
+        tool: ToolKind::TrailPen, // unused
         stroke: 0,
     },
 ];
@@ -333,6 +383,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
         (ItemKind::TetrisGun, t.tetris.spawn_weight),
         (ItemKind::InkGun, t.ink_spawn_weight), // drawn-shot gun spawns like the pen for now
         (ItemKind::WingsBadge, t.badge_spawn_weight),
+        (ItemKind::AcCore, t.ac_spawn_weight),
     ];
     let total: f32 = table.iter().map(|&(_, w)| w.max(0.0)).sum();
     if total <= 0.0 {
@@ -375,7 +426,7 @@ fn fresh_gas(kind: ItemKind, t: &Tune) -> f32 {
         ItemKind::BobGun => t.bomb.ammo as f32,
         ItemKind::TetrisGun => t.tetris.ammo as f32,
         ItemKind::Pen | ItemKind::InkGun => t.ink_budget,
-        ItemKind::WingsBadge => 1.0, // consumed whole on pickup; gas is meaningless
+        ItemKind::WingsBadge | ItemKind::AcCore => 1.0, // consumed whole on attach
         _ => t.laser.ammo as f32,
     }
 }
@@ -415,7 +466,7 @@ pub fn clear_items(n: &mut SimState) {
 /// Nearest unowned ground pickup (gun OR pen) reachable by a grounded, actionable fighter via a
 /// forward capsule (PM/Ultimate feel: generous cone ahead of the body, not just a tight circle at
 /// the feet). None in the air / during hitstun so attack stays an aerial.
-pub(crate) fn nearest_pickup(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -> Option<usize> {
+pub fn nearest_pickup(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -> Option<usize> {
     if airborne(f.state) || f.hitstun != 0 || f.hitlag != 0 {
         return None;
     }
@@ -661,10 +712,29 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
             ricochet: false,
             boom_on_hit: false,
         },
-        // ground physics only: a badge exists as an item just long enough to be grabbed
-        ItemKind::WingsBadge => ItemLogic {
+        // ground physics only: a badge exists as an item just long enough to be grabbed.
+        // AcCore shares the row — it settles like a badge, but attach is touch (its own arm).
+        ItemKind::WingsBadge | ItemKind::AcCore => ItemLogic {
             gravity: true,
             land: Land::Settle,
+            aims: false,
+            draws: false,
+            ricochet: false,
+            boom_on_hit: false,
+        },
+        // a bazooka round: no arc (self-propelled), pops on anything it meets
+        ItemKind::Rocket => ItemLogic {
+            gravity: false,
+            land: Land::Detonate,
+            aims: false,
+            draws: false,
+            ricochet: false,
+            boom_on_hit: true,
+        },
+        // fat energy shot: flies straight, spent on the first body it burns
+        ItemKind::PlasmaBall => ItemLogic {
+            gravity: false,
+            land: Land::Ignore,
             aims: false,
             draws: false,
             ricochet: false,
@@ -789,6 +859,44 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     }
                 }
             }
+            ItemKind::AcCore => {
+                // falls/settles like a badge, but attach is TOUCH, not a button: the first
+                // hurtbox that overlaps it (falling or resting) gets body-replaced. Rolls
+                // the arm weapon off the sim LCG; touching a second core re-rolls the arm.
+                let mut p = it.pos;
+                let mut v = it.vel;
+                p += v * DT;
+                if let Some(h) = item_landing(&it, p, v, &soup) {
+                    p.y = h.y;
+                    v = Vector2::ZERO;
+                } else {
+                    v.y += t.gravity * DT;
+                }
+                n.items[k].pos = p;
+                n.items[k].vel = v;
+                if out_of_bounds(p) {
+                    n.items[k] = Item::EMPTY;
+                    continue;
+                }
+                for fi in 0..np {
+                    let f = &n.fighters[fi];
+                    if f.invuln > 0 || f.intangible {
+                        continue; // ghosts don't get drafted
+                    }
+                    let (bc, br) = hurtbox(f);
+                    if geo::circles_touch(p, ITEM_R + 6.0, bc, br) {
+                        let roll = (next_rng(&mut n.rng) % crate::ac::ARM_WEAPONS as u64) as u8;
+                        let f = &mut n.fighters[fi];
+                        f.badges |= Badge::AcCore as u8;
+                        f.arm = roll;
+                        f.arm_cd = 0;
+                        f.qb_cd = 0;
+                        n.items[k] = Item::EMPTY;
+                        push_fx(n, FxKind::Transform, bc);
+                        break;
+                    }
+                }
+            }
             ItemKind::LaserGun
             | ItemKind::BobGun
             | ItemKind::TetrisGun
@@ -890,6 +998,91 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     n.items[k] = Item::EMPTY;
                 }
             }
+            ItemKind::Rocket => {
+                // self-propelled bomb: straight line (no gravity), same detonation triggers
+                // as the lob — fuse-out, terrain, or grazing any non-owner — same blast.
+                let p = it.pos + it.vel * DT;
+                n.items[k].pos = p;
+                n.items[k].timer -= 1;
+                // terrain pops it: a floor crossed from above (the shared landing sweep) OR any
+                // wall face the flight line crosses (the same swept-ECB walls fighters block on).
+                let hit_wall = sweep_walls(
+                    it.pos.x,
+                    Vector2::new(p.x, p.y + 8.0),
+                    8.0,
+                    8.0,
+                    soup.surfs(),
+                )
+                .is_some();
+                let mut boom = n.items[k].timer <= 0
+                    || hit_wall
+                    || item_landing(&it, p, it.vel, &soup).is_some();
+                for fi in 0..np {
+                    if fi as i8 == it.owner {
+                        continue;
+                    }
+                    let (bc, br) = hurtbox(&n.fighters[fi]);
+                    if geo::circles_touch(p, t.bomb.hit.r, bc, br) {
+                        boom = true;
+                    }
+                }
+                if out_of_bounds(p) {
+                    n.items[k] = Item::EMPTY;
+                } else if boom {
+                    explode(n, p, t);
+                    n.items[k] = Item::EMPTY;
+                }
+            }
+            ItemKind::PlasmaBall => {
+                // fat slow bolt: flies straight, burns the first non-owner it touches with its
+                // own hit row (t.plasma), chips ink like everything else, fizzles at range.
+                let p = it.pos + it.vel * DT;
+                n.items[k].pos = p;
+                n.items[k].timer -= 1;
+                let mut spent = n.items[k].timer <= 0 || out_of_bounds(p);
+                for fi in 0..np {
+                    if fi as i8 == it.owner {
+                        continue;
+                    }
+                    let (bc, br) = hurtbox(&n.fighters[fi]);
+                    if geo::circles_touch(p, t.plasma.hit.r, bc, br) {
+                        let hit = strike(
+                            &mut n.fighters[fi],
+                            &Swing {
+                                hb: &t.plasma.hit,
+                                dmg: t.plasma.hit.damage,
+                                kb_scale: 1.0,
+                                hitlag_bonus: 3,
+                                interrupt: false,
+                                aim: Aim::Carry {
+                                    vel: it.vel,
+                                    up: 0.25,
+                                },
+                            },
+                            bc,
+                            t,
+                        );
+                        if hit.is_some() {
+                            push_fx(n, FxKind::Explosion, p);
+                        }
+                        spent = true;
+                    }
+                }
+                if strike_ink(
+                    &mut n.paths,
+                    p,
+                    t.plasma.hit.r,
+                    &t.plasma.hit,
+                    t.plasma.hit.damage,
+                    it.facing,
+                    t,
+                ) {
+                    spent = true;
+                }
+                if spent {
+                    n.items[k] = Item::EMPTY;
+                }
+            }
             ItemKind::None => {}
         }
     }
@@ -976,6 +1169,7 @@ pub(crate) fn ink_hits_items(n: &mut SimState, t: &Tune) {
 /// center, biased upward so it pops), scaled by `knockback_mult` and distance falloff. Spawn i-frames
 /// and active dodges shrug it off. Hits the thrower too -- standing in your own blast is on you.
 fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
+    push_fx(n, FxKind::Explosion, center); // the shell paints the funni fireball here
     let atk = t.bomb.hit;
     let np = (n.active as usize).min(MAX_PLAYERS);
     for fi in 0..np {

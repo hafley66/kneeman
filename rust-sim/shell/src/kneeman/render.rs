@@ -154,10 +154,18 @@ impl KneeMan {
     /// Drive one fighter's sprite: clip for the state, flip by facing, slot tint, and (for the
     /// world-space siblings, slot != 0) the feet position. Green tint while intangible — the
     /// universal "you can't be hit" read.
+    ///
+    /// An Armored Core fighter has no sprite: the body is replaced by the boxy mech `draw()`
+    /// paints each frame (see `mod.rs`). Hide the AnimatedSprite2D and skip the clip/tint work
+    /// entirely; tags and HUD are driven elsewhere and keep working untouched.
     pub(super) fn render_fighter(&mut self, idx: usize, f: &Fighter) {
         let Some(mut a) = self.sprites[idx].clone() else {
             return;
         };
+        if f.has_badge(sim::Badge::AcCore) {
+            a.set_visible(false);
+            return;
+        }
         a.set_visible(true);
         if idx != 0 {
             a.set_global_position(gv(f.pos)); // slot 0 tracks the node; siblings position here

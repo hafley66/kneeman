@@ -202,6 +202,7 @@ pub fn checksum(s: &SimState) -> u128 {
         fold(f.intangible as u64);
         fold(f.regrab_lock as u64);
         fold(f.ground_plat as u64);
+        fold(f.ground_ink as u64);
         for row in &f.hit_cd {
             for c in row {
                 fold(*c as u64);
@@ -217,8 +218,25 @@ pub fn checksum(s: &SimState) -> u128 {
         fold(f.grab_timer as u64);
         fold(f.tech_buf as u64);
         fold(f.tumble as u64);
+        fold(f.wall_hit as u64);
         fold(f.drop_buf as u64);
+        fold(f.flick_x_age as u64);
+        fold(f.flick_y_age as u64);
+        fold(f.stick_was_hard_x as u64);
+        fold(f.stick_was_hard_y as u64);
+        fold(f.cstick_held as u64);
+        fold(f.b_reversed as u64);
         fold(f.pickup_hold as u64);
+        fold(f.shield_hp.to_bits() as u64);
+        fold(f.shield_stun as u64);
+        fold(f.charge as u64);
+        fold(f.wall_touch as u64);
+        fold(f.wall_nx.to_bits() as u64);
+        fold(f.badges as u64);
+        fold(f.char_id as u64);
+        fold(f.arm as u64);
+        fold(f.arm_cd as u64);
+        fold(f.qb_cd as u64);
     }
     fold(s.tick);
     fold(s.rng);

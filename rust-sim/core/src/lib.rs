@@ -15,6 +15,7 @@ pub mod physics; // kinematics: DI, drift, dodge, ledge snap, math helpers
 pub(crate) use physics::*; // all crate-internal helpers; nothing here is part of the public API
 pub mod item; // items + projectiles: pickups, bolts/bombs, spawning, projectile resolution
 pub use item::*;
+pub mod ac; // the Armored Core overlay: badge-gated boost frame + decoupled arm weapons
 pub mod moves; // moves by kind: shared attack data + special + throw
 pub use moves::*;
 pub mod tune; // character attributes (CharData) + derived pixel-space feel config (Tune)
@@ -137,6 +138,11 @@ pub enum Act {
     /// so the FSM only describes it; `apply_act` pops the jumper and staggers the victim.
     Footstool {
         victim: i8,
+    },
+    /// AC'd + c-stick deflected + arm off cooldown: fire the rolled arm weapon along `aim`.
+    /// Spawns into the shared item array, so the FSM only describes it (like Fire).
+    ArmFire {
+        aim: Vector2,
     },
 }
 
@@ -308,6 +314,9 @@ pub struct Fighter {
     /// Attached badges (bitmask of `Badge` bits): passive character mods from badge item
     /// pickups. No hand slot, no drop, no throw; respawns keep them.
     pub badges: u8,
+    pub arm: u8, // AC arm weapon id (`ac::ArmWeapon`); meaningless without Badge::AcCore
+    pub arm_cd: u8, // frames until the arm gun can fire again (set by ac_fire, ticked in FSM)
+    pub qb_cd: u8, // frames until the next quick boost (jump tap while AC'd)
     /// WHICH character this fighter is — sim state, not shell cosmetics: it rolls back,
     /// folds into the checksum, and respawn keeps it. The shell paints sprites FROM this
     /// (never the other way), so in-map character-switch mechanics just mutate it here.
@@ -335,6 +344,54 @@ pub struct SimState {
     pub tick: u64,                   // global frame counter (drives item spawn cadence)
     pub rng: u64, // deterministic LCG state (item spawn positions/kinds; rolls back with state)
     pub helm: Helm, // the parked ship's engine: aim + throttle, steered by whoever rides the hull
+    pub fx: [Fx; MAX_FX], // cosmetic event ring (explosions, muzzle flashes) — see `push_fx`
+    pub fx_head: u8, // next fx slot to overwrite
+}
+
+/// Cosmetic event slots in the ring. Small on purpose: an fx is a note to the renderer,
+/// not gameplay.
+pub const MAX_FX: usize = 16;
+
+/// What kind of cosmetic burst happened. The shell picks the visual per kind — vector
+/// scribbles today, PNG/AnimatedSprite2D placement later. Adding a kind is one enum row
+/// plus one shell draw arm; the sim only ever records (kind, where, when).
+#[derive(Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FxKind {
+    None,
+    Explosion, // bomb/rocket blast, plasma burn
+    Muzzle,    // arm-gun shot flash
+    Transform, // AC core attach poof
+}
+
+/// One cosmetic event: where and on which tick. The shell derives age (`state.tick - fx.tick`)
+/// and draws anything young enough; stale slots just stop rendering — nothing expires them.
+#[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Fx {
+    pub kind: FxKind,
+    pub pos: Vector2,
+    pub tick: u64,
+}
+
+impl Fx {
+    pub const EMPTY: Self = Self {
+        kind: FxKind::None,
+        pos: Vector2::ZERO,
+        tick: 0,
+    };
+}
+
+/// Record a cosmetic event for the renderer. Ring overwrite, no failure mode. This is the
+/// "tell godot where to put the pngs" seam: the pure scan step emits WHAT/WHERE/WHEN as
+/// plain state; everything about how it looks lives outside the loop. Deterministic (event-
+/// driven), so it rolls back like any state; deliberately NOT folded into the net checksum —
+/// cosmetics can't desync a match, so they don't get to fail one.
+pub(crate) fn push_fx(n: &mut SimState, kind: FxKind, pos: Vector2) {
+    n.fx[n.fx_head as usize % MAX_FX] = Fx {
+        kind,
+        pos,
+        tick: n.tick,
+    };
+    n.fx_head = (n.fx_head + 1) % MAX_FX as u8;
 }
 
 impl Fighter {
@@ -383,6 +440,9 @@ impl Fighter {
             wall_nx: 0.0,
             badges: 0,
             char_id: 0,
+            arm: 0,
+            arm_cd: 0,
+            qb_cd: 0,
         }
     }
 
@@ -530,6 +590,8 @@ impl SimState {
             tick: 0,
             rng: 0x9E37_79B9_7F4A_7C15, // fixed seed: every peer spawns identical items
             helm: Helm::PARKED,
+            fx: [Fx::EMPTY; MAX_FX],
+            fx_head: 0,
         }
     }
 }
@@ -791,6 +853,7 @@ fn respawn(old: &Fighter, t: &Tune) -> Fighter {
     f.invuln = t.spawn_iframes as u8;
     f.badges = old.badges;
     f.char_id = old.char_id;
+    f.arm = old.arm; // the AC rides the badge, so its arm roll survives the stock
     f
 }
 
@@ -931,6 +994,7 @@ fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
         // in `update_paths`. Act::Draw exists only so `reduce_next_state` suppressed the jab; nothing to do here.
         Act::Draw => {}
         Act::Footstool { victim } => footstool(n, idx, victim as usize, t),
+        Act::ArmFire { aim } => ac::ac_fire(n, idx, aim, t),
     }
 }
 
@@ -996,6 +1060,8 @@ fn booster_blast(n: &mut SimState, t: &Tune) {
     }
 }
 
+#[cfg(test)]
+mod ac_tests;
 #[cfg(test)]
 mod art_pass_tests;
 #[cfg(test)]

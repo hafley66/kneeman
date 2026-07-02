@@ -96,6 +96,12 @@ pub(crate) fn reduce_next_state(
     if n.wall_touch > 0 {
         n.wall_touch -= 1;
     }
+    if n.arm_cd > 0 {
+        n.arm_cd -= 1; // AC arm-gun cadence
+    }
+    if n.qb_cd > 0 {
+        n.qb_cd -= 1; // AC quick-boost cooldown
+    }
     // shield regenerates whenever the guard is down. Never during ShieldBreak's dizzy — that
     // restores in one piece when the stagger ends (the ShieldBreak arm).
     if !matches!(n.state, CharState::Shield | CharState::ShieldBreak) {
@@ -162,7 +168,10 @@ pub(crate) fn reduce_next_state(
     // standing on the ship's hull, the c-stick is the HELM (station tradeoff: crew keep
     // tilts and jabs, trade smashes for the engine — see the steer pass in step()).
     let at_helm = !airborne(n.state) && n.ground_ink == crate::stage::SHIP_SLOT as i8;
-    if c_edge && n.holding < 0 && !at_helm {
+    // an attached AC core claims the empty-handed c-stick as its arm-gun trigger (a held
+    // item's own c-stick semantics still win — hands beat shoulders).
+    let ac_armed = n.holding < 0 && n.has_badge(Badge::AcCore);
+    if c_edge && n.holding < 0 && !at_helm && !ac_armed {
         if airborne(n.state) || n.state == CharState::JumpSquat {
             n.record(Lane::Aerial, Action::Aerial, c, t);
         } else {
@@ -249,6 +258,21 @@ pub(crate) fn reduce_next_state(
             n.clear_lane(Lane::Movement);
             act = Act::Footstool { victim: v };
         }
+    }
+    // AC arm gun: continuous fire while the c-stick stays deflected, at the weapon's cadence
+    // (`arm_cd` set by ac_fire, ticked below with the other timers). Every state that can act
+    // shoots — a mech strafes and fires; only stun/grab shut the trigger off.
+    if act == Act::None
+        && ac_armed
+        && !at_helm
+        && c_deflected
+        && n.arm_cd == 0
+        && n.hitstun == 0
+        && n.state != CharState::Grabbed
+    {
+        act = Act::ArmFire {
+            aim: c.normalize_or_zero(),
+        };
     }
     let fire = matches!(act, Act::Fire { .. });
     let grabbing = matches!(act, Act::Pickup | Act::Drop | Act::Throw { .. });
@@ -778,6 +802,23 @@ fn transition(
                     n.fast_falling = false;
                     let h = n.vel.x * t.momentum_carry + i.dir * t.jump_h_init;
                     n.vel.x = h.clamp(-t.jump_h_max, t.jump_h_max);
+                } else if want_djump && n.has_badge(Badge::AcCore) {
+                    // AC frame: the jump tap is a QUICK BOOST — a burst toward the stick on a
+                    // cooldown — never a double jump (the mech traded them away). Neutral stick
+                    // dodges along facing. On cooldown the tap just fizzles (lane still spent,
+                    // no jump banked for later).
+                    n.clear_lane(Lane::Movement);
+                    if n.qb_cd == 0 {
+                        let a = Vector2::new(i.dir, i.aim_y);
+                        let dir = if a.length() >= 0.3 {
+                            a / a.length()
+                        } else {
+                            Vector2::new(n.facing, 0.0)
+                        };
+                        n.vel = dir * t.ac_qb_speed;
+                        n.fast_falling = false;
+                        n.qb_cd = t.ac_qb_cd as u8;
+                    }
                 } else if want_djump && (n.air_jumps > 0 || n.has_badge(Badge::Wings)) {
                     n.clear_lane(Lane::Movement);
                     if !n.has_badge(Badge::Wings) {
@@ -800,6 +841,23 @@ fn transition(
                     // neutral stick: keep current horizontal momentum
                 }
                 air_drift(n, i, t, sgn);
+                if n.has_badge(Badge::AcCore) && i.jump_held {
+                    // AC boost: held jump is constant thrust toward the stick (neutral = straight
+                    // up), speed-capped. Gravity below still pulls every frame — climbing is
+                    // thrust WINNING, not gravity pausing.
+                    let a = Vector2::new(i.dir, i.aim_y);
+                    let dir = if a.length() >= 0.3 {
+                        a / a.length()
+                    } else {
+                        Vector2::new(0.0, -1.0)
+                    };
+                    n.vel += dir * t.ac_boost_accel * DT;
+                    let sp = n.vel.length();
+                    if sp > t.ac_boost_max {
+                        n.vel = n.vel / sp * t.ac_boost_max;
+                    }
+                    n.fast_falling = false;
+                }
                 // fast fall (instant snap) + gravity. Gate on a STEEP-down stick: aim_y past the
                 // threshold AND more vertical than horizontal, so down-forward drifting doesn't
                 // accidentally fast fall (digital down alone still triggers: dir=0).
@@ -810,12 +868,18 @@ fn transition(
                 {
                     n.fast_falling = true;
                 }
-                if n.fast_falling {
-                    n.vel.y = t.fastfall;
+                // AC frame: extreme gravity — the fridge falls hard, boost is what fights it.
+                let g_mult = if n.has_badge(Badge::AcCore) {
+                    t.ac_grav_mult
                 } else {
-                    n.vel.y += t.gravity * DT;
-                    if n.vel.y > t.max_fall {
-                        n.vel.y = t.max_fall;
+                    1.0
+                };
+                if n.fast_falling {
+                    n.vel.y = t.fastfall * g_mult.max(1.0);
+                } else {
+                    n.vel.y += t.gravity * g_mult * DT;
+                    if n.vel.y > t.max_fall * g_mult {
+                        n.vel.y = t.max_fall * g_mult;
                     }
                 }
             }

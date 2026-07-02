@@ -56,6 +56,16 @@ pub(crate) fn gv(v: sim::Vector2) -> Vector2 {
     Vector2::new(v.x, v.y)
 }
 
+/// Deterministic pseudo-random 0..1 float from an fx's spawn tick + a per-use salt (spike index,
+/// etc). Cosmetic jitter only — never touches the sim's own RNG — so an explosion's spikes look
+/// scraggly without needing any state beyond the fx itself.
+fn fx_jitter(tick: u64, salt: u64) -> f32 {
+    let h = tick
+        .wrapping_mul(2654435761)
+        .wrapping_add(salt.wrapping_mul(40503));
+    ((h % 1000) as f32) / 1000.0
+}
+
 mod persist;
 mod render;
 mod session;
@@ -792,6 +802,17 @@ impl INode2D for KneeMan {
             }
         }
 
+        // Armored Core bodies: `render_fighter` hid the AnimatedSprite2D for any fighter
+        // wearing the AcCore badge, so paint the boxy mech here instead — one state read,
+        // one shell draw, the sim never hears about it.
+        for k in 0..active {
+            let f = s.fighters[k];
+            if f.has_badge(sim::Badge::AcCore) {
+                let tint = self.slot_tint(k);
+                self.draw_mech(&f, tint, origin);
+            }
+        }
+
         // items + projectiles (debug shapes for now; model_id -> sprite is the later polish)
         for it in &s.items {
             if !it.active() {
@@ -883,7 +904,139 @@ impl INode2D for KneeMan {
                             .done();
                     }
                 }
+                sim::ItemKind::AcCore => {
+                    // the mech core sitting on the ground: dark slate body with a cyan visor slit.
+                    let size = Vector2::new(40.0, 34.0);
+                    self.base_mut().draw_rect(
+                        Rect2::new(c - size * 0.5, size),
+                        Color::from_rgb(0.16, 0.19, 0.24),
+                    );
+                    self.base_mut()
+                        .draw_line_ex(
+                            c + Vector2::new(-12.0, -6.0),
+                            c + Vector2::new(12.0, -6.0),
+                            Color::from_rgb(0.30, 0.90, 1.0),
+                        )
+                        .width(4.0)
+                        .done();
+                }
+                sim::ItemKind::Rocket => {
+                    // bazooka round: a small grey capsule with an orange tail streaking behind it.
+                    let tail = it.pos - it.vel.normalize_or_zero() * 26.0;
+                    self.base_mut()
+                        .draw_line_ex(gv(tail) - origin, c, Color::from_rgb(1.0, 0.5, 0.12))
+                        .width(4.0)
+                        .done();
+                    self.base_mut()
+                        .draw_circle(c, 9.0, Color::from_rgb(0.6, 0.62, 0.66));
+                }
+                sim::ItemKind::PlasmaBall => {
+                    // energy cannon round: a fat cyan orb with a brighter core.
+                    self.base_mut()
+                        .draw_circle(c, 14.0, Color::from_rgb(0.20, 0.75, 0.95));
+                    self.base_mut()
+                        .draw_circle(c, 6.0, Color::from_rgb(0.80, 0.98, 1.0));
+                }
                 sim::ItemKind::None => {}
+            }
+        }
+
+        // Fx ring: sim-emitted cosmetic events (explosions, muzzle flashes, transform poofs).
+        // A fresh match's untouched slots are `FxKind::None` (tick 0) and skip below, so an
+        // empty slot never misreads as an ancient event. Shitty and funny on purpose.
+        for fx in &s.fx {
+            if fx.kind == sim::FxKind::None {
+                continue;
+            }
+            let age = s.tick.saturating_sub(fx.tick) as f32;
+            let c = gv(fx.pos) - origin;
+            match fx.kind {
+                sim::FxKind::Explosion => {
+                    let life = 24.0_f32;
+                    if age >= life {
+                        continue;
+                    }
+                    let a = age / life;
+                    let alpha = (1.0 - a).powf(1.3);
+                    let r = 12.0 + a * 58.0;
+                    self.base_mut().draw_circle(
+                        c,
+                        r,
+                        Color::from_rgba(1.0, 0.42, 0.08, alpha * 0.55),
+                    );
+                    self.base_mut().draw_circle(
+                        c,
+                        r * 0.42,
+                        Color::from_rgba(1.0, 0.92, 0.35, alpha * 0.85),
+                    );
+                    for spike in 0..6u64 {
+                        let jit = fx_jitter(fx.tick, spike);
+                        let ang = spike as f32 / 6.0 * std::f32::consts::TAU + jit * 0.8;
+                        let dir = Vector2::new(ang.cos(), ang.sin());
+                        let len = r * (0.7 + jit * 0.9);
+                        self.base_mut()
+                            .draw_line_ex(
+                                c + dir * r * 0.5,
+                                c + dir * len,
+                                Color::from_rgba(1.0, 0.6, 0.15, alpha),
+                            )
+                            .width(3.0)
+                            .done();
+                    }
+                }
+                sim::FxKind::Muzzle => {
+                    let life = 5.0_f32;
+                    if age >= life {
+                        continue;
+                    }
+                    let a = age / life;
+                    let alpha = 1.0 - a;
+                    let r = 5.0 + a * 7.0;
+                    for ang in [0.0_f32, std::f32::consts::FRAC_PI_2] {
+                        let dir = Vector2::new(ang.cos(), ang.sin());
+                        self.base_mut()
+                            .draw_line_ex(
+                                c - dir * r,
+                                c + dir * r,
+                                Color::from_rgba(1.0, 0.95, 0.55, alpha),
+                            )
+                            .width(3.0)
+                            .done();
+                    }
+                    self.base_mut().draw_circle(
+                        c,
+                        r * 0.4,
+                        Color::from_rgba(1.0, 1.0, 0.85, alpha),
+                    );
+                }
+                sim::FxKind::Transform => {
+                    let life = 30.0_f32;
+                    if age >= life {
+                        continue;
+                    }
+                    let a = age / life;
+                    let alpha = (1.0 - a).powf(1.2);
+                    for ring in 0..2u32 {
+                        let delay = ring as f32 * 0.35;
+                        let ra = a - delay;
+                        if ra <= 0.0 {
+                            continue;
+                        }
+                        let r = 18.0 + ra * 120.0;
+                        self.base_mut()
+                            .draw_arc_ex(
+                                c,
+                                r,
+                                0.0,
+                                std::f32::consts::TAU,
+                                26,
+                                Color::from_rgba(1.0, 1.0, 1.0, alpha * (1.0 - delay * 0.5)),
+                            )
+                            .width((4.0 * (1.0 - a) + 1.0).max(1.0))
+                            .done();
+                    }
+                }
+                sim::FxKind::None => {}
             }
         }
 
@@ -1091,6 +1244,65 @@ impl INode2D for KneeMan {
                     .done();
             }
         }
+
+        // Pickup tooltip: the LOCAL fighter only (this player's own screen), so a nearby item
+        // pops a popover with its name + how-to-use. Same reach predicate the sim itself uses
+        // to grant the pickup (`nearest_pickup`), so the tooltip never lies about being in
+        // range. Falls back to skipping when a matched kind has no MENU_ITEMS row (shouldn't
+        // happen: every held-tool/badge kind nearest_pickup can match has one).
+        {
+            let local = self.local_handle.min(active.saturating_sub(1));
+            let lf = s.fighters[local];
+            if let Some(idx) = sim::nearest_pickup(&lf, &s.items, &t) {
+                let it = s.items[idx];
+                if let Some(card) = sim::MENU_ITEMS.iter().find(|c| c.kind == it.kind) {
+                    let anchor = gv(it.pos) - origin - Vector2::new(0.0, 38.0);
+                    let name_fs = 15;
+                    let how_fs = 12;
+                    let name_w = card.name.len() as f32 * name_fs as f32 * 0.56;
+                    let how_w = card.how.len() as f32 * how_fs as f32 * 0.5;
+                    let box_w = name_w.max(how_w) + 18.0;
+                    let box_h = name_fs as f32 + how_fs as f32 + 16.0;
+                    let box_tl = anchor - Vector2::new(box_w * 0.5, box_h + 8.0);
+                    let bg = Color::from_rgba(0.05, 0.07, 0.11, 0.82);
+                    self.base_mut()
+                        .draw_rect(Rect2::new(box_tl, Vector2::new(box_w, box_h)), bg);
+                    // pointer triangle: box bottom-center down to the item itself.
+                    let base_l = anchor + Vector2::new(-8.0, -8.0);
+                    let base_r = anchor + Vector2::new(8.0, -8.0);
+                    self.base_mut()
+                        .draw_line_ex(base_l, anchor, bg)
+                        .width(3.0)
+                        .done();
+                    self.base_mut()
+                        .draw_line_ex(base_r, anchor, bg)
+                        .width(3.0)
+                        .done();
+                    self.base_mut()
+                        .draw_line_ex(base_l, base_r, bg)
+                        .width(3.0)
+                        .done();
+                    if let Some(font) = ThemeDb::singleton().get_fallback_font() {
+                        let name_pos = box_tl + Vector2::new(9.0, name_fs as f32 + 1.0);
+                        // faux-bold: draw the name twice, offset by a pixel (no bold font
+                        // resource wired up — see the ThemeDb fallback-only pattern below).
+                        for off in [Vector2::ZERO, Vector2::new(1.0, 0.0)] {
+                            self.base_mut()
+                                .draw_string_ex(&font, name_pos + off, card.name)
+                                .font_size(name_fs)
+                                .modulate(Color::from_rgb(1.0, 1.0, 1.0))
+                                .done();
+                        }
+                        let how_pos = name_pos + Vector2::new(0.0, how_fs as f32 + 4.0);
+                        self.base_mut()
+                            .draw_string_ex(&font, how_pos, card.how)
+                            .font_size(how_fs)
+                            .modulate(Color::from_rgba(0.82, 0.88, 0.95, 0.95))
+                            .done();
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1262,5 +1474,141 @@ impl KneeMan {
     /// CharEdit page: name edits apply to this slot only.
     pub fn local_slot(&self) -> usize {
         self.local_handle
+    }
+
+    /// Boxy Armored Core mech body, painted in place of the AnimatedSprite2D that
+    /// `render_fighter` hid for this fighter. Feet-anchored at `f.pos`, ~140px tall to fill
+    /// the same silhouette the hidden sprite would have. `tint` is the player's slot color
+    /// (torso only, so everyone keeps their color even body-swapped); `origin` is the node
+    /// position already subtracted everywhere else in `draw()`. Deliberately chunky rectangles
+    /// — same hand-drawn vector voice as the wings badge / bangs / puffs elsewhere in this file.
+    fn draw_mech(&mut self, f: &sim::Fighter, tint: Color, origin: Vector2) {
+        let c = gv(f.pos) - origin;
+        let face = if f.facing < 0.0 { -1.0_f32 } else { 1.0 };
+
+        // Legs: two stubby pistons under the hips, flared foot pads at the bottom.
+        let leg_w = 15.0_f32;
+        let leg_h = 46.0_f32;
+        let dark = Color::from_rgb(0.14, 0.16, 0.20);
+        for lx in [-13.0_f32, 13.0] {
+            self.base_mut().draw_rect(
+                Rect2::new(
+                    c + Vector2::new(lx - leg_w * 0.5, -leg_h),
+                    Vector2::new(leg_w, leg_h),
+                ),
+                dark,
+            );
+            self.base_mut().draw_rect(
+                Rect2::new(c + Vector2::new(lx - 11.0, -6.0), Vector2::new(22.0, 8.0)),
+                Color::from_rgb(0.20, 0.22, 0.27),
+            );
+        }
+
+        // Torso: the tinted core, so the player's color still reads body-swapped.
+        let torso_w = 60.0_f32;
+        let torso_h = 58.0_f32;
+        let torso_top = -leg_h - torso_h;
+        self.base_mut().draw_rect(
+            Rect2::new(
+                c + Vector2::new(-torso_w * 0.5, torso_top),
+                Vector2::new(torso_w, torso_h),
+            ),
+            tint,
+        );
+
+        // Head: slate block with a cyan visor slit.
+        let head_w = 26.0_f32;
+        let head_h = 32.0_f32;
+        let head_top = torso_top - head_h;
+        self.base_mut().draw_rect(
+            Rect2::new(
+                c + Vector2::new(-head_w * 0.5, head_top),
+                Vector2::new(head_w, head_h),
+            ),
+            Color::from_rgb(0.16, 0.18, 0.22),
+        );
+        let visor_y = head_top + head_h * 0.45;
+        self.base_mut()
+            .draw_line_ex(
+                c + Vector2::new(-head_w * 0.35, visor_y),
+                c + Vector2::new(head_w * 0.35, visor_y),
+                Color::from_rgb(0.30, 0.92, 1.0),
+            )
+            .width(4.0)
+            .done();
+
+        // Shoulder pod: tinted per the rolled arm weapon, mounted on the facing side so it
+        // reads as "the gun arm". A short barrel nub pokes out toward facing.
+        let w = sim::ac::ArmWeapon::from_u8(f.arm);
+        let pod_col = match w {
+            sim::ac::ArmWeapon::MachineGun => Color::from_rgb(0.55, 0.56, 0.60),
+            sim::ac::ArmWeapon::Bazooka => Color::from_rgb(0.40, 0.46, 0.22),
+            sim::ac::ArmWeapon::EnergyCannon => Color::from_rgb(0.25, 0.78, 0.95),
+        };
+        let pod_size = Vector2::new(26.0, 24.0);
+        let pod_c = c + Vector2::new(
+            face * (torso_w * 0.5 + pod_size.x * 0.5 - 2.0),
+            torso_top + 14.0,
+        );
+        self.base_mut()
+            .draw_rect(Rect2::new(pod_c - pod_size * 0.5, pod_size), pod_col);
+        let barrel_tip = pod_c + Vector2::new(face * 16.0, 2.0);
+        self.base_mut()
+            .draw_line_ex(pod_c, barrel_tip, pod_col)
+            .width(7.0)
+            .done();
+
+        // Weapon label ("MG"/"BZK"/"ENG") under the pod so a player can read their roll.
+        if let Some(font) = ThemeDb::singleton().get_fallback_font() {
+            let label = w.name();
+            let fs = 12;
+            let lp = pod_c
+                + Vector2::new(
+                    -(label.len() as f32) * fs as f32 * 0.3,
+                    pod_size.y * 0.5 + fs as f32,
+                );
+            self.base_mut()
+                .draw_string_ex(&font, lp, label)
+                .font_size(fs)
+                .modulate(Color::from_rgb(0.95, 0.95, 1.0))
+                .done();
+        }
+
+        // Thruster: airborne only, longer + brighter while rising (sim y-down, so vel.y < 0
+        // is up). Stacked shrinking circles under each foot — same idiom as the dirt puffs.
+        let airborne = matches!(
+            f.state,
+            CharState::Air
+                | CharState::AirDodge
+                | CharState::Nair
+                | CharState::Fair
+                | CharState::Bair
+                | CharState::Uair
+                | CharState::Dair
+                | CharState::Helpless
+        );
+        if airborne {
+            let rising = f.vel.y < 0.0;
+            let intensity = if rising {
+                (f.vel.y.abs() / 700.0).clamp(0.4, 1.0)
+            } else {
+                0.3
+            };
+            let flame_len = 16.0 + intensity * 44.0;
+            let steps = 4;
+            for lx in [-13.0_f32, 13.0] {
+                for i in 0..steps {
+                    let t0 = i as f32 / steps as f32;
+                    let y = 6.0 + flame_len * t0;
+                    let r = (9.0 * (1.0 - t0) + 2.0) * (0.6 + 0.4 * intensity);
+                    let col = if i == 0 {
+                        Color::from_rgba(1.0, 0.95, 0.55, 0.9 * intensity)
+                    } else {
+                        Color::from_rgba(1.0, 0.55, 0.15, (0.65 - t0 * 0.5) * intensity)
+                    };
+                    self.base_mut().draw_circle(c + Vector2::new(lx, y), r, col);
+                }
+            }
+        }
     }
 }

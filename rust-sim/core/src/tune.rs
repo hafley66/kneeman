@@ -234,6 +234,15 @@ pub struct Tune {
     pub footstool_stun: i64,  // victim stagger frames (grounded victims take half)
     // crawl
     pub crawl_speed: f32, // crouched creep speed (well under walk)
+    // Armored Core overlay (Badge::AcCore; ac.rs). Weapon trigger data is `ac::arm_spec`
+    // consts; these are the FRAME: how the mech moves and how often the core drops.
+    pub ac_spawn_weight: f32, // AC Core item spawn chance vs the other kinds
+    pub ac_grav_mult: f32,    // extreme gravity: multiplier on airborne gravity while AC'd
+    pub ac_boost_accel: f32,  // held-jump thrust accel toward the stick (px/s^2)
+    pub ac_boost_max: f32,    // speed cap the boost thrusts toward (px/s)
+    pub ac_qb_speed: f32,     // quick-boost burst speed (jump tap, px/s)
+    pub ac_qb_cd: i64,        // quick-boost cooldown (frames)
+    pub plasma: ItemConfig,   // the energy cannon's round (hit row; trigger data in ac.rs)
     // ship booster (the parked hull's engine exhaust; plans/lovers-ship.md)
     pub booster_len: f32,  // exhaust reach past the rim (px)
     pub booster_cos: f32,  // sector half-angle as its cosine (0.86 ≈ ±30°)
@@ -372,6 +381,13 @@ impl Tune {
             footstool_spike: vel(1.5),
             footstool_stun: 24,
             crawl_speed: vel(0.45), // about half walk
+            ac_spawn_weight: 0.35,
+            ac_grav_mult: 2.0,        // falls like a dropped fridge
+            ac_boost_accel: acc(0.5), // out-thrusts the doubled gravity with room to climb
+            ac_boost_max: vel(3.4),   // just past fullhop speed, sustained
+            ac_qb_speed: vel(3.2),
+            ac_qb_cd: 40,
+            plasma: ItemConfig::PLASMA,
             booster_len: 150.0,
             booster_cos: 0.86,    // ±30° sector
             booster_kb: vel(2.6), // walljump-kick class shove at full throttle
