@@ -1450,3 +1450,45 @@ fn a_bomb_detonates_on_a_platform_top() {
     }
     assert!(popped, "platform contact should detonate the bomb");
 }
+
+#[test]
+fn cstick_aims_a_held_gun_and_suppresses_the_smash_macro() {
+    let (mut s, t) = settled();
+    s.items[0] = Item {
+        kind: ItemKind::LaserGun,
+        pos: s.fighters[0].pos,
+        vel: Vector2::ZERO,
+        owner: 0,
+        gas: 5.0,
+        gas_max: 5.0,
+        timer: 0,
+        facing: 1.0,
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+        thrown: false,
+    };
+    s.fighters[0].holding = 0;
+    // c-stick straight up + attack: the shot goes UP, and no Usmash comes out
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.attack = true;
+                i.cy = -1.0; // up
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    let bolt = s.items.iter().find(|it| it.kind == ItemKind::LaserBolt);
+    let bolt = bolt.expect("an aimed shot came out");
+    assert!(
+        bolt.vel.y < -1000.0 && bolt.vel.x.abs() < 1.0,
+        "bolt flies straight up, got {:?}",
+        bolt.vel
+    );
+    assert!(
+        !matches!(s.fighters[0].state, CharState::Usmash),
+        "the c-stick was a gun sight, not a smash macro"
+    );
+}

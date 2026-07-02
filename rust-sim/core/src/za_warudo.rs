@@ -127,9 +127,13 @@ pub(crate) fn reduce_next_state(
     // ── c-stick: a deflection edge is an attack macro carrying its own aim. In the air it queues
     // the aerial (main stick stays free for drift — the PM c-stick promise); on the ground it queues
     // a Strong (smash in the flicked direction). Held deflection doesn't re-trigger.
+    // holding an aiming item routes the c-stick to AIM: no Strong/Aerial reads while
+    // armed (plans/body-bus.md step 7) — the stick is the gun sight, not a macro.
+    let aims_held =
+        n.holding >= 0 && crate::item::item_logic(items[n.holding as usize].kind).aims;
     let c = Vector2::new(i.cx, i.cy);
     let c_deflected = c.length() >= 0.4;
-    if c_deflected && !n.cstick_held {
+    if c_deflected && !n.cstick_held && !aims_held {
         if airborne(n.state) || n.state == CharState::JumpSquat {
             n.record(Lane::Aerial, Action::Aerial, c, t);
         } else {
@@ -164,6 +168,12 @@ pub(crate) fn reduce_next_state(
         } else if !held_pen && (i.attack || i.attack_held) {
             act = Act::Fire {
                 auto: i.attack_held && !i.attack,
+                // deflected c-stick on an aiming gun = the shot direction; else facing
+                aim: if aims_held && c_deflected {
+                    c.normalize_or_zero()
+                } else {
+                    Vector2::ZERO
+                },
             };
         }
     } else if (i.attack || grab) && pickup_target.is_some() {

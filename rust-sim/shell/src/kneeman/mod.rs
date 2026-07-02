@@ -95,6 +95,7 @@ pub struct KneeMan {
     flashes: Vec<(Vector2, f32)>,       // special-attack flashes: world pos + age (0..1); B-move startup
     prev_state: [CharState; sim::MAX_PLAYERS], // prior-frame CharState, for transition edge detection
     prev_vel: [sim::Vector2; sim::MAX_PLAYERS], // prior-frame velocity, for landing-skid speed check
+    last_aim: sim::Vector2, // local c-stick this frame, drives the local aim-arrow tell (cosmetic)
     spawn_prev: [bool; 10],             // last-frame press state of number keys 1..0, for rising-edge test-spawns
     status: Option<Gd<Button>>,         // screen-space netplay status chip; tap it to find a match
     hud: [Option<Gd<Label>>; sim::MAX_PLAYERS], // bottom damage panel: each fighter's name + %
@@ -168,6 +169,7 @@ impl INode2D for KneeMan {
             flashes: Vec::new(),
             prev_state: [CharState::Stand; sim::MAX_PLAYERS],
             prev_vel: [sim::Vector2::new(0.0, 0.0); sim::MAX_PLAYERS],
+            last_aim: sim::Vector2::new(0.0, 0.0),
             spawn_prev: [false; 10],
             status: None,
             hud: Default::default(),
@@ -868,6 +870,44 @@ impl INode2D for KneeMan {
             let fill = Color::from_rgb(1.0 - frac * 0.45, 0.35 + frac * 0.55, 0.22);
             self.base_mut()
                 .draw_rect(Rect2::new(head, Vector2::new(w * frac, h)), fill);
+        }
+
+        // Aim-arrow tell: a held item whose row aims shows where the shot would go. The
+        // local c-stick drives player 0's arrow live; everyone else's reads movement,
+        // falling back to facing (the neutral fire direction). Cosmetic sim read only.
+        // TODO(body-bus): use the net-local handle so the guest's own arrow is stick-live.
+        for k in 0..active {
+            let f = s.fighters[k];
+            if f.holding < 0 {
+                continue;
+            }
+            let it = s.items[f.holding as usize];
+            if !it.active() || !sim::item_logic(it.kind).aims {
+                continue;
+            }
+            let stick = if k == 0 {
+                self.last_aim
+            } else {
+                sim::Vector2::new(0.0, 0.0)
+            };
+            let dir = if stick.length() >= 0.4 {
+                stick.normalize_or_zero()
+            } else if f.vel.length() > 40.0 {
+                f.vel.normalize_or_zero()
+            } else {
+                sim::Vector2::new(f.facing, 0.0)
+            };
+            let mid = f.pos + sim::Vector2::new(0.0, -70.0); // body center, feet-anchored pos
+            let from = gv(mid + dir * 46.0) - origin;
+            let tip = gv(mid + dir * 96.0) - origin;
+            let col = Color::from_rgba(1.0, 1.0, 1.0, 0.85);
+            self.base_mut().draw_line_ex(from, tip, col).width(3.0).done();
+            // two head strokes, swept back from the tip
+            let side = sim::Vector2::new(-dir.y, dir.x);
+            for s in [1.0f32, -1.0] {
+                let wing = gv(mid + dir * 78.0 + side * (10.0 * s)) - origin;
+                self.base_mut().draw_line_ex(tip, wing, col).width(3.0).done();
+            }
         }
     }
 }

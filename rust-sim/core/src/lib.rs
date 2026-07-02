@@ -107,10 +107,13 @@ pub enum CharState {
 /// The "next action" a fighter's state machine emits each frame: a pure descriptor of an effect it
 /// can't apply alone because it needs the whole `SimState` (the item array). `reduce_next_state` returns one;
 /// `step` actuates it via `apply_act`. The input stream is never mutated — the FSM just describes.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Debug)]
 pub enum Act {
     None,
-    Fire { auto: bool }, // held gun + attack: spawn a bolt (auto = held, not a fresh tap: weaker)
+    /// held gun + attack: spawn its projectile. `auto` = held, not a fresh tap (weaker).
+    /// `aim` = unit c-stick direction when the gun aims (ItemLogic.aims) and the stick is
+    /// deflected; ZERO = fire along facing.
+    Fire { auto: bool, aim: Vector2 },
     Drop,                // held item + neutral grab: detach to the ground (the gentle toss)
     Pickup,              // empty hands + attack over an item: claim it (else attack jabs)
     Draw,                // held pen + attack: lay a node on the owner's ink path this frame
@@ -749,7 +752,7 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
 fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
     match act {
         Act::None => {}
-        Act::Fire { auto } => fire_gun(n, idx, auto, t),
+        Act::Fire { auto, aim } => fire_gun(n, idx, auto, aim, t),
         Act::Drop => drop_item(n, idx),
         Act::Throw { dir } => throw_item(n, idx, dir, t),
         Act::Pickup => pickup_item(n, idx, t),

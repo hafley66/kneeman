@@ -392,9 +392,10 @@ pub(crate) fn nearest_pickup(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -
 }
 
 /// Held gun + fire intent: spawn the gun's projectile if off cooldown with ammo, decrement, vanish
-/// when spent. Laser fires a flat bolt (auto-fire = weak); the red gun lobs an arcing bomb.
-/// `auto` (held, not a fresh tap) marks a laser bolt weak via its `ammo` slot.
-pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, t: &Tune) {
+/// when spent. Laser fires a bolt (auto-fire = weak); the red gun lobs an arcing bomb.
+/// `auto` (held, not a fresh tap) marks a laser bolt weak via its `ammo` slot. `aim` is the
+/// unit c-stick direction from the intent scan (ItemLogic.aims), ZERO = fire along facing.
+pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, aim: Vector2, t: &Tune) {
     let holding = n.fighters[idx].holding;
     if holding < 0 {
         return;
@@ -410,6 +411,21 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, t: &Tune) {
         _ => &t.laser,
     };
     let f = n.fighters[idx];
+    // shot direction: the aim stick, falling back to facing on neutral. Aim never turns
+    // the character — only the shot.
+    let dir = if aim.length_squared() > 0.01 {
+        aim.normalize_or_zero()
+    } else {
+        Vector2::new(f.facing, 0.0)
+    };
+    // facing sign for the projectile's hit-angle mirror (and sprite flip)
+    let dir_facing = if dir.x == 0.0 {
+        f.facing
+    } else if dir.x > 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
     let muzzle = f.pos + Vector2::new((HOLD_OFFSET.x + 20.0) * f.facing, HOLD_OFFSET.y);
     if gun == ItemKind::TetrisGun {
         // the shot IS ink: the piece claims a path slot (not an item slot) and is Traveling from
@@ -433,20 +449,22 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, t: &Tune) {
         let Some(slot) = slot else { return };
         let shape = (next_rng(&mut n.rng) % TETROMINO_SHAPES as u64) as u8;
         let props = t.strokes.get(n.items[k].stroke);
-        // steep mortar lob (ink vel is px/frame); birth spin toward travel = the tumbling ball
-        let vel = Vector2::new(f.facing * cfg.speed * 0.8, -cfg.speed) * DT;
+        // steep mortar lob (ink vel is px/frame); aimed fire tilts the lob, neutral matches
+        // the classic up-and-forward. Birth spin toward travel = the tumbling ball.
+        let vel = (dir * 0.8 + Vector2::new(0.0, -1.0)) * cfg.speed * DT;
         let at = muzzle + Vector2::new(0.0, -40.0);
         n.paths[slot] = tetromino_path(shape, at, vel, props, idx as i8, n.tick);
-        n.paths[slot].omega = f.facing * 0.12;
+        n.paths[slot].omega = dir_facing * 0.12;
     } else if let Some(slot) = n.items.iter().position(|x| !x.active()) {
         let (kind, vel) = if gun == ItemKind::BobGun {
-            // lob up-and-forward; gravity in update_items bends it into an arc.
+            // lob along the aim with the same up bias; gravity bends it into an arc.
+            // Neutral (dir = facing) reproduces the classic up-and-forward exactly.
             (
                 ItemKind::Bomb,
-                Vector2::new(f.facing * cfg.speed, -cfg.speed * 0.5),
+                dir * cfg.speed + Vector2::new(0.0, -cfg.speed * 0.5),
             )
         } else {
-            (ItemKind::LaserBolt, Vector2::new(f.facing * cfg.speed, 0.0))
+            (ItemKind::LaserBolt, dir * cfg.speed) // bolts fly angled now
         };
         n.items[slot] = Item {
             kind,
@@ -554,6 +572,8 @@ pub enum Land {
 pub struct ItemLogic {
     pub gravity: bool,
     pub land: Land,
+    /// C-stick aims this held weapon (arrow tell + directional fire); suppresses c-attacks.
+    pub aims: bool,
     /// Ink slam reflects it across the incident normal instead of shoving it (bolts).
     pub ricochet: bool,
     /// Ink slam detonates it on the spot (bombs).
@@ -562,27 +582,38 @@ pub struct ItemLogic {
 
 pub const fn item_logic(k: ItemKind) -> ItemLogic {
     match k {
-        ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen => ItemLogic {
+        ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun => ItemLogic {
             gravity: true,
             land: Land::Settle,
+            aims: true,
+            ricochet: false,
+            boom_on_hit: false,
+        },
+        ItemKind::Pen => ItemLogic {
+            gravity: true,
+            land: Land::Settle,
+            aims: false, // the pen draws; the drawn-shot gun (step 8) aims AND draws
             ricochet: false,
             boom_on_hit: false,
         },
         ItemKind::Bomb => ItemLogic {
             gravity: true,
             land: Land::Detonate,
+            aims: false,
             ricochet: false,
             boom_on_hit: true,
         },
         ItemKind::LaserBolt => ItemLogic {
             gravity: false,
             land: Land::Ignore,
+            aims: false,
             ricochet: true,
             boom_on_hit: false,
         },
         ItemKind::None => ItemLogic {
             gravity: false,
             land: Land::Ignore,
+            aims: false,
             ricochet: false,
             boom_on_hit: false,
         },

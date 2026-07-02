@@ -238,6 +238,7 @@ impl KneeMan {
     /// controls; P2 is couch co-op (second gamepad / WASD), neutral until someone grabs it.
     pub(super) fn step_local(&mut self) {
         let frame = Self::sample_input();
+        self.last_aim = sim::Vector2::new(frame.cx, frame.cy);
         let p2 = crate::controls::poll_p2();
         let mut next = sim::step(&self.state.get(), &[&frame, &p2], &self.tune.get()); // pure scan
         self.poll_spawn_keys(&mut next); // number keys 1..0 force-spawn test items (local play only)
@@ -270,11 +271,13 @@ impl KneeMan {
         // Transport-level drop: ICE failed or the data channel closed. ggrs also reports the peer
         // gone (its packets stopped) via a Disconnected event. Either one opens the reconnect window.
         let mut peer_gone = self.transport_dropped();
+        let sampled = Self::sample_input();
+        self.last_aim = sim::Vector2::new(sampled.cx, sampled.cy);
         {
             let Some(net) = self.net.as_mut() else { return };
             net.poll(); // pump transport + drain session events (may flag a peer drop)
             if !peer_gone {
-                let local = encode(&Self::sample_input());
+                let local = encode(&sampled);
                 if net.advance(local) == Advance::PeerGone {
                     peer_gone = true;
                 }
