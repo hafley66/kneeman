@@ -11,6 +11,7 @@
 
 use futures_signals::signal::Mutable;
 
+use crate::identity::Identity;
 use crate::net::NetDebug;
 use crate::sim::{self, ItemKind, SimState, StrokeId, ToolKind, Tune};
 
@@ -184,6 +185,8 @@ pub struct MenuCtx<'a> {
     pub net: &'a NetDebug, // transport snapshot for the Network page
     pub lobbies: &'a [crate::net::LobbyRow], // shell-held lobby list for the Network page's grid
     pub push_status: &'a str, // web-push opt-in status ("pinging for '<room>'"), mirrored from JS
+    pub identity: &'a Identity, // local player presentation (name/color) for the CharEdit page
+    pub local_handle: usize, // which fighter slot is the local player (name edits apply to it only)
 }
 
 /// The writable cells the effect layer drains into. Borrowed from KneeMan for the frame.
@@ -192,6 +195,7 @@ pub struct MenuCells<'a> {
     pub tune: &'a Mutable<Tune>,
     pub charsel: &'a Mutable<[i64; 2]>,
     pub net: &'a Mutable<NetDebug>,
+    pub identity: &'a Mutable<Identity>,
 }
 
 /// What a screen asks for: nav edges (routed through the pure reducer) + app effects (run on cells).
@@ -209,6 +213,9 @@ pub enum Intent {
         slot: usize,
         idx: i64,
     },
+    /// Rename the local player. Writes the identity cell; KneeMan's `sync_identity` persists the
+    /// change and refreshes the nametag. Cap applied here, trim/empty fallback at `sanitize_name`.
+    SetName(String),
     /// Signal to the shell (`DebugUi::process`) to open the egui debug panel. The pure Router
     /// treats this as a no-op; the shell intercepts and drains it before calling `Router::apply`.
     OpenDebugPanel,
@@ -259,6 +266,11 @@ impl Router {
                     c[slot] = idx;
                     cells.charsel.set(c);
                 }
+            }
+            Intent::SetName(name) => {
+                let mut id = cells.identity.get_cloned();
+                id.name = name.chars().take(16).collect();
+                cells.identity.set(id);
             }
             // Intercepted by the shell before Router::apply is called; pure Router ignores them.
             Intent::OpenDebugPanel

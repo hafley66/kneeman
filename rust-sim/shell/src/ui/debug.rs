@@ -1,8 +1,8 @@
 use godot::classes::{
     Camera2D, CanvasLayer, HttpRequest, INode, Input, InputEvent, InputEventJoypadButton,
-    InputEventKey, Node,
+    InputEventKey, InputEventMouseButton, InputEventScreenTouch, Node,
 };
-use godot::global::{JoyButton, Key};
+use godot::global::{JoyButton, Key, MouseButton};
 use godot::prelude::*;
 
 use futures_signals::signal::Mutable;
@@ -58,6 +58,7 @@ pub struct DebugUi {
     server_status: Mutable<String>, // latest status body (or a fetching/error message)
     router: Router,                 // XP menu nav state (memory-router); independent of the panel
     menu_esc: bool,                 // an Esc was pressed; the next process() resolves it (deferred)
+    menu_nav: Option<Route>, // a shell-side jump request (HUD chip tap -> CharEdit); resolved like menu_esc
     lobbies: Vec<crate::net::LobbyRow>, // relay-fed rows for OTHER hosts (P2 feed); never holds the "you" row
     my_lobby_key: Option<String>, // room we dialed via Open/Join; the "you" row is DERIVED from (net.phase, this)
     push_status: String, // web-push opt-in label mirrored from JS, shown on the Network page
@@ -84,6 +85,7 @@ impl INode for DebugUi {
             server_status: Mutable::new(String::from("(not fetched)")),
             router: Router::default(),
             menu_esc: false,
+            menu_nav: None,
             lobbies: Vec::new(),
             my_lobby_key: None,
             push_status: String::new(),
@@ -221,6 +223,7 @@ impl INode for DebugUi {
                 tune: &tune_cell,
                 charsel: &charsel_cell,
                 net: &net_cell,
+                identity: &identity_cell,
             };
             // resolve a pending Esc BEFORE drawing so the route change shows this frame;
             // clear held dpad state so repeat timers don't fire after the menu closes.
@@ -230,6 +233,10 @@ impl INode for DebugUi {
                 self.pad_hold_secs = 0.0;
                 self.pad_repeats_fired = 0;
                 self.router.apply(vec![Intent::Esc], &cells);
+            }
+            // resolve a shell-side jump (HUD chip tap -> CharEdit) the same deferred way.
+            if let Some(r) = self.menu_nav.take() {
+                self.router.apply(vec![Intent::Nav(r)], &cells);
             }
             // Drive dpad hold-to-repeat: inject synthetic arrow key events so egui
             // processes them in this frame's begin_pass before the menu is drawn.
@@ -254,6 +261,7 @@ impl INode for DebugUi {
                 &cells,
                 &display_lobbies,
                 &self.push_status,
+                fighter.bind().local_slot(),
                 !esc_resolved,
                 &mut out,
             );
@@ -395,6 +403,31 @@ impl DebugUi {
     /// menu_esc, so egui is not poked mid-input.
     pub fn open_pause_menu(&mut self) {
         self.menu_esc = true;
+    }
+
+    /// Jump the menu straight to a fighter's edit page (the HUD chip tap). Deferred to process()
+    /// like menu_esc, so egui is not poked mid-input.
+    pub fn open_char_edit(&mut self, slot: u8) {
+        self.menu_nav = Some(Route::CharEdit { slot });
+    }
+
+    /// HUD damage-chip `gui_input` handler (KneeMan connects each chip with its slot bound): the
+    /// chip is the fighter's edit control, so a click/tap opens the menu on that slot's CharEdit
+    /// page. `gui_input` only fires inside the chip's rect. Touch emulation may deliver both a
+    /// touch and a mouse press for one tap; both land on the same route, so the double fire is
+    /// harmless.
+    #[func]
+    fn on_hud_input(&mut self, event: Gd<InputEvent>, slot: i64) {
+        let pressed = match event.clone().try_cast::<InputEventMouseButton>() {
+            Ok(m) => m.is_pressed() && m.get_button_index() == MouseButton::LEFT,
+            Err(e) => e
+                .try_cast::<InputEventScreenTouch>()
+                .map(|t| t.is_pressed())
+                .unwrap_or(false),
+        };
+        if pressed {
+            self.open_char_edit(slot.clamp(0, 255) as u8);
+        }
     }
 
     /// Handle a gamepad button event while the pause menu is open.

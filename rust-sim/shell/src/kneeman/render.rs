@@ -69,6 +69,7 @@ impl KneeMan {
 
     pub(super) fn update_hud(&mut self) {
         let s = self.state.get();
+        let names = crate::roster::roster_names();
         let active = s.active as usize;
         let view = self.base().get_viewport_rect().size;
         // Lay the panels out evenly across the bottom strip; slot 0 hugs the left, the last slot the
@@ -85,8 +86,9 @@ impl KneeMan {
             }
             l.set_visible(true);
             let name = self.player_name(k);
+            let who = names.get(self.characters[k]).cloned().unwrap_or_default();
             let pct = s.fighters[k].damage.round() as i32;
-            l.set_text(&format!("{name}\n{pct}%"));
+            l.set_text(&format!("{name} · {who}\n{pct}%"));
             let danger = (s.fighters[k].damage / 150.0).clamp(0.0, 1.0);
             l.add_theme_color_override(
                 "font_color",

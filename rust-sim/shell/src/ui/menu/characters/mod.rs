@@ -51,12 +51,67 @@ pub struct CharEdit;
 impl Screen for CharEdit {
     fn view<T: Theme>(&self, ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
         let slot = match cx.route {
-            Route::CharEdit { slot } => slot,
+            Route::CharEdit { slot } => slot as usize,
             _ => 0,
         };
-        ui.label(format!("Editing fighter in slot P{}", slot + 1));
-        ui.small("Per-fighter editor lands here (skins, attributes).");
-        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(format!("P{}", slot + 1))
+                .size(16.0)
+                .strong(),
+        );
+        ui.add_space(6.0);
+
+        // Name: local slot only (the remote name arrives via the handshake, other slots are bots).
+        // Each keystroke pushes SetName; the identity cell round-trips it back next frame.
+        if slot == cx.local_handle {
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                let mut name = cx.identity.name.clone();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut name)
+                        .char_limit(16)
+                        .desired_width(160.0),
+                );
+                if resp.changed() {
+                    out.push(Intent::SetName(name));
+                }
+            });
+            ui.add_space(6.0);
+        }
+
+        // Character: the same roster cycle as the Charss grid, scoped to this slot. Which charsel
+        // entry that is depends on the mode (mirrors sync_charsel): offline hotseat maps slot ->
+        // charsel[slot]; in a net match charsel[0] is ALWAYS the local pick and the remote slot's
+        // pick rides the handshake (not editable here).
+        let sel = if cx.net.phase == "offline" {
+            (slot < 2).then_some(slot)
+        } else {
+            (slot == cx.local_handle).then_some(0)
+        };
+        if let Some(slot) = sel {
+            let names = roster_names();
+            let n = names.len().max(1) as i64;
+            let cur = cx.charsel[slot].rem_euclid(n);
+            let name = names.get(cur as usize).map(String::as_str).unwrap_or("?");
+            ui.horizontal(|ui| {
+                ui.label("Fighter");
+                if theme.button(ui, "◀").clicked() {
+                    out.push(Intent::SetChar {
+                        slot,
+                        idx: (cur - 1).rem_euclid(n),
+                    });
+                }
+                ui.label(egui::RichText::new(name).strong());
+                if theme.button(ui, "▶").clicked() {
+                    out.push(Intent::SetChar {
+                        slot,
+                        idx: (cur + 1).rem_euclid(n),
+                    });
+                }
+            });
+            ui.add_space(8.0);
+        }
+
         if theme.button(ui, "Back").clicked() {
             out.push(Intent::Back);
         }

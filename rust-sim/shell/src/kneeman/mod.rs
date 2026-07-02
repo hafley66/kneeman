@@ -312,15 +312,19 @@ impl INode2D for KneeMan {
         // been moved into the pause menu Network page so the HUD stays clean.
         let mut layer = CanvasLayer::new_alloc();
 
-        // Bottom damage panel: each fighter's name + %, wearing the slot color. Positioned/filled
-        // every frame in `update_hud` (handles window resize + active count).
+        // Bottom damage panel: each fighter's name + character + %, wearing the slot color.
+        // Positioned/filled every frame in `update_hud` (handles window resize + active count).
+        // The chip doubles as the fighter's edit control: a tap/click opens the pause menu on
+        // that slot's CharEdit page (wired to DebugUi below, once its node is resolved -- the
+        // raw-event parsing lives there, inside the intent registry's fence).
         for k in 0..sim::MAX_PLAYERS {
             let color = if k == 0 {
                 self.identity.get_cloned().color
             } else {
                 slot_color(k)
             };
-            let l = make_hud_label(color);
+            let mut l = make_hud_label(color);
+            l.set_mouse_filter(godot::classes::control::MouseFilter::STOP);
             layer.add_child(&l);
             self.hud[k] = Some(l);
         }
@@ -333,6 +337,17 @@ impl INode2D for KneeMan {
         self.debug_ui = self
             .base()
             .try_get_node_as::<crate::ui::debug::DebugUi>("../DebugUi");
+        if let Some(dbg) = self.debug_ui.clone() {
+            for (k, l) in self.hud.iter_mut().enumerate() {
+                if let Some(l) = l.as_mut() {
+                    l.connect(
+                        "gui_input",
+                        &Callable::from_object_method(&dbg, "on_hud_input")
+                            .bind(&[(k as i64).to_variant()]),
+                    );
+                }
+            }
+        }
 
         // Version-check HTTP client: refetches the relay /status on refocus to spot a stale cached
         // web build (web routes this through the browser fetch). Ping once now to catch a stale load.
@@ -1178,5 +1193,11 @@ impl KneeMan {
 
     pub fn toasts_cell(&self) -> crate::toast::Toasts {
         self.toasts.clone()
+    }
+
+    /// Which fighter slot is the local player (0 offline/host, 1 as guest). For the menu's
+    /// CharEdit page: name edits apply to this slot only.
+    pub fn local_slot(&self) -> usize {
+        self.local_handle
     }
 }

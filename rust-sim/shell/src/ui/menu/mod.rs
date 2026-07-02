@@ -28,6 +28,7 @@ pub fn menu<T: Theme>(
     cells: &MenuCells,
     lobbies: &[crate::net::LobbyRow],
     push_status: &str,
+    local_handle: usize,
     kbd_esc: bool,
     out: &mut Vec<Intent>,
 ) {
@@ -64,6 +65,7 @@ pub fn menu<T: Theme>(
     let state = cells.state.get();
     let tune = cells.tune.get();
     let net = cells.net.get();
+    let identity = cells.identity.get_cloned();
     let cx = MenuCtx {
         state: &state,
         tune: &tune,
@@ -72,6 +74,8 @@ pub fn menu<T: Theme>(
         net: &net,
         lobbies,
         push_status,
+        identity: &identity,
+        local_handle,
     };
 
     theme.window(ctx, title_of(loc.base), |ui| {
