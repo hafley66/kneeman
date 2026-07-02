@@ -164,18 +164,29 @@ impl Helm {
     };
 }
 
-/// The hull as a closed circle stroke: PEN material (solid, never expires) with density 0 so
-/// finalize-style mass rules read it as "not a body" — immovable, unstrikeable, zone-exempt,
-/// exactly the baked-stage gates every ink pass already has.
+/// The hull as a circle stroke with a HATCH: the two segments around the top vertex are left
+/// out (a 36° / ~105px opening), so you drop in through the roof and stand INSIDE the bowl — the
+/// cockpit. The rest is PEN material (soft floors, blocking walls, never expires) with density 0
+/// so finalize-style mass rules read it as "not a body" — immovable, unstrikeable, zone-exempt,
+/// exactly the baked-stage gates every ink pass already has. Crew steer from inside; boost/jump
+/// back out the same hole.
 pub fn bake_ship() -> InkPath {
     let mut p = InkPath::EMPTY;
     p.props = StrokeProps::PEN;
     p.props.density = 0.0;
-    for k in 0..SHIP_SEGS {
-        p.pts[k] = SHIP_RIM[k] * SHIP_R;
+    // open polyline: vertex 16 (right of the top gap) around the bottom to vertex 14
+    // (left of the gap). Vertex 15 — the exact top — is the hole.
+    let mut i = 0;
+    let mut k = 16;
+    loop {
+        p.pts[i] = SHIP_RIM[k] * SHIP_R;
+        i += 1;
+        if k == 14 {
+            break;
+        }
+        k = (k + 1) % SHIP_SEGS;
     }
-    p.pts[SHIP_SEGS] = SHIP_RIM[0] * SHIP_R; // close the loop
-    p.len = SHIP_SEGS as u8 + 1;
+    p.len = i as u8;
     p.pos = SHIP_HOME;
     classify(&mut p);
     p
@@ -198,7 +209,7 @@ pub enum SegClass {
     #[default]
     None, // too short / a too-steep ramp: pass-through (no surface)
     Floor, // shallow enough to walk + land on (top face)
-    Wall,  // near-vertical: blocks / reflects (only when the stroke is solid)
+    Wall,  // near-vertical: blocks / reflects (regardless of `solid` — walls always block)
     Ledge, // a Floor tip with a sharp corner: grabbable lip
 }
 
@@ -220,10 +231,12 @@ pub struct StrokeProps {
 }
 
 impl StrokeProps {
-    /// Baseline pen: a SOLID draw-everything pen. Classifies by slope — flat is Floor (stand on it),
-    /// near-vertical is Wall (blocks), the middle band is a sloped Floor (stand/slide, never a hole).
-    /// `solid` means you land on it and never fade/drop through. No segment is left as an empty None
-    /// surface, so the whole stroke is a real collision face.
+    /// Baseline pen. Classifies by slope — flat is Floor (stand on it), near-vertical is Wall
+    /// (blocks), the middle band is a sloped Floor (stand/slide, never a hole). Blue (Floor/Ledge)
+    /// segments are SOFT: land from above, tap down to drop through, never blocked from below.
+    /// Purple (Wall) segments block regardless — walls ignore `solid`. The ship hull inherits
+    /// this, so dropping OUT through the cockpit bowl's bottom is intended. No segment is left as
+    /// an empty None surface, so the whole stroke is a real collision face.
     pub const PEN: Self = Self {
         // never expires (building material). The decay loop + shell countdown tag both honor the
         // < 0 sentinel, so the timer machinery stays intact — set a positive frame count to get
@@ -235,7 +248,7 @@ impl StrokeProps {
         min_seg: 10.0,
         bounce: 0.4,
         density: 1.0, // 1 mass unit per px: a 300px stroke weighs 300 (kb formula rescales)
-        solid: true,  // solid surface: land on it, never fade/drop through
+        solid: false, // blue floors are soft platforms: land on top, held down drops through
         force_wall: false, // classify by slope (flat Floor / steep Wall / mid sloped Floor)
         zone: false,  // the prototype pencil: temporary ink, does NOT grow the blast zone
     };

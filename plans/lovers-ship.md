@@ -37,6 +37,59 @@ are input reroutes gated on WHERE you stand, and the ship is terrain that moves.
   groundling c-stick still smashes and never steers, exhaust launches down −aim,
   idle engine is safe.
 
+## v2: stations, the ship-as-fighter, and the meteor (design captured 2026-07-02, not started)
+
+Constraint from the top: don't make the code a mess. Every piece below maps to a primitive
+that already exists; the additions are rows and one new field each, not new systems.
+
+### The shape
+
+- Bigger hull (SHIP_R up, still one baked stroke), 4 STATION anchors at fixed hull-local
+  points (helm, turret, shield, engine — final set TBD).
+- A station is an ITEM socketed at that anchor (`Item.mount: i8` = ship anchor index, -1 =
+  free). Mounted items render in place, never fall, never despawn, and the pickup tooltip
+  popover applies unchanged — a station is discoverable exactly like a ground item.
+- Interacting (attack/grab in pickup range — `nearest_pickup` already matches held-tool
+  rules) OCCUPIES the station instead of pocketing it: the fighter is locked to the anchor
+  (pos follows the ship's body each frame, like Grabbed follows the grabber) and the
+  station kind intercepts input lanes (the AC/helm pattern: c-stick to the turret, stick to
+  the engine, shield button to the arc). Jump/escape releases.
+- The ship becomes a BODY like everyone else: the hull stroke already carries pos/vel/rot/
+  omega/mass/hp (`InkPath` rigid-body fields) and already exchanges impulses through
+  `body::collide` + `resolve_ink_billiard`. Unparking = density > 0 at bake. Its "ECB
+  grade" is `StrokeProps.bounce` (restitution) — meteors bounce off the hull the same way
+  fighters bounce off walls, one solver.
+- Riders lock to the RIGID body (anchor rotates with `rot`), and free-standing crew inherit
+  motion via `Surf.vel` (the dormant rider-inherit hook).
+- The METEOR is an enemy body with health: a big circle stroke with density > 0 and `hp`,
+  spawned traveling. Strikeable (fighters punch it — strokes are already punchable bodies),
+  bounces (billiard solver), hurts on contact (`ink_hits_fighters` — a flying piece is
+  already a live hazard), and DIES when hp runs out (today over-hp strokes get launched;
+  the meteor row instead despawns + Explosion fx). A huge one bouncing around INSIDE the
+  bowl is the same physics, no special case.
+- Ship destruction: hull hp + segment chipping already exist (`strike_ink`); a dead hull
+  stroke despawns like drawn ink. Stations on a dead ship unmount to free items.
+
+### Type deltas (signatures first)
+
+```rust
+// item.rs
+pub struct Item { /* existing */ pub mount: i8 }       // ship anchor index, -1 = free
+pub enum StationKind { Helm, Turret, ShieldArc, Engine } // data row per kind, like ItemLogic
+
+// lib.rs
+pub struct Fighter { /* existing */ pub station: i8 }   // occupied mount, -1 = none
+// occupy/release = the pickup/drop act pair with a mount target; lock = pos follows
+// anchor in the same place Grabbed follows grab_link.
+
+// stage/mod.rs — anchors as hull-local unit offsets, like SHIP_RIM
+pub const SHIP_STATIONS: [Vector2; 4];
+```
+
+Sequencing: AFTER the AC overlay lands (same intercept pattern, proves the seam), then
+mount+occupy+lock, then unpark (density + reaction impulse), then meteor row. Each step
+ships alone and keeps every existing test green.
+
 ## Unparking (the one real next step)
 
 The engine is already "just knockback"; flight is its reaction force:

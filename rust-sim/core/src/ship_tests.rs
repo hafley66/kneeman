@@ -43,7 +43,8 @@ fn crewed() -> (SimState, Tune) {
 }
 
 #[test]
-fn hull_is_parked_terrain() {
+fn hull_is_enterable_terrain() {
+    // dropped over the center: falls THROUGH the top hatch and lands inside the bowl.
     let (s, _t) = crewed();
     let f = &s.fighters[0];
     assert_eq!(
@@ -51,10 +52,10 @@ fn hull_is_parked_terrain() {
         "settled on the hull stroke, state={:?}",
         f.state
     );
-    let dome_top = SHIP_HOME.y - SHIP_R;
+    let bowl_floor = SHIP_HOME.y + SHIP_R;
     assert!(
-        (f.pos.y - dome_top).abs() < 12.0,
-        "feet on the dome vertex, y={}",
+        (f.pos.y - bowl_floor).abs() < 20.0,
+        "feet inside the cockpit bowl, y={}",
         f.pos.y
     );
 }
