@@ -1205,18 +1205,21 @@ fn try_ground_action(n: &mut Fighter, i: &InputFrame, atk: bool, grab: bool, t: 
     } else if atk || n.live(Lane::Attack) == Action::Attack {
         n.clear_lane(Lane::Attack);
         n.arm_hits();
-        if matches!(n.state, CharState::Dash | CharState::Run) {
-            // attacking out of momentum = a dash attack: drive a forward lunge (faster than a plain
-            // run) so it carries even from a standing dash, then the arm slides it out.
-            n.vel.x = n.facing * t.run_speed * 1.25;
-            n.state = CharState::DashAttack;
-        } else if n.flick_y_age as i64 <= t.smash_window && i.aim_y.abs() >= DASH_THRESH {
+        if n.flick_y_age as i64 <= t.smash_window && i.aim_y.abs() >= DASH_THRESH {
             // fresh vertical flick + attack = up/down smash (held up/down stays the tilt below).
             let dir = Vector2::new(0.0, sign(i.aim_y));
             enter_smash(n, dir, t);
         } else if n.flick_x_age as i64 <= t.smash_window && i.dir.abs() >= DASH_THRESH {
-            // fresh horizontal flick + attack = forward smash toward the stick.
+            // fresh horizontal flick + attack = forward smash toward the stick. Checked BEFORE the
+            // dash/run arm: the flick that STARTS a dash is the same flick that authors an fsmash,
+            // so for smash_window frames after it the smash wins (else every fsmash whose stick
+            // landed a frame early would read as a dash attack).
             enter_smash(n, Vector2::new(sign(i.dir), 0.0), t);
+        } else if matches!(n.state, CharState::Dash | CharState::Run) {
+            // attacking out of momentum (flick gone stale) = a dash attack: drive a forward lunge
+            // (faster than a plain run) so it carries even from a standing dash.
+            n.vel.x = n.facing * t.run_speed * 1.25;
+            n.state = CharState::DashAttack;
         } else if i.down {
             // down + attack from a standing/crouching pose = the down-tilt pothole.
             n.state = CharState::Dtilt;
