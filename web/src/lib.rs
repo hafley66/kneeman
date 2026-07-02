@@ -74,6 +74,8 @@ impl Keys {
         let frame = InputFrame {
             dir: (right as i32 - left as i32) as f32,
             aim_y: (dn as i32 - up as i32) as f32, // -1 up .. +1 down
+            cx: 0.0, // no c-stick on the web keyboard; smashes come from flick + attack
+            cy: 0.0,
             jump: any_hit(&["Space", "ArrowUp", "KeyW"]),
             jump_held: any_held(&["Space", "ArrowUp", "KeyW"]),
             shorthop: hit("KeyC"),

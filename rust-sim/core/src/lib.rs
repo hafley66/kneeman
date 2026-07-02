@@ -73,8 +73,16 @@ pub enum CharState {
     LedgeClimb,  // ledge getup
     Jab,         // grounded quick attack
     Nair,        // neutral aerial
+    Fair,        // forward aerial (stick toward facing at the press)
+    Bair,        // back aerial (stick behind facing; facing does NOT flip)
+    Uair,        // up aerial: the juggle flip above the head
     Dair,        // down aerial: steep spike, drives the opponent down
     Dtilt,       // down-tilt (down + attack, grounded): low pothole poke that pops them up
+    Ftilt,       // forward-tilt (held direction + attack): mid kick, faces the stick
+    Utilt,       // up-tilt (held up + attack): anti-air swipe over the head
+    Fsmash,      // forward smash (fresh flick + attack, or c-stick): plants and swings hard
+    Usmash,      // up smash (up-flick + attack, c-stick up, or jump-cancel): vertical kill
+    Dsmash,      // down smash (down-flick + attack, or c-stick down): low hit on both sides
     DashAttack,  // attack out of dash/run: lunges forward, keeps momentum
     Grab,        // grab attempt: short reach, heavy whiff recovery on miss
     GrabHold,    // holding a grabbed opponent (pummel / throw / they mash out)
@@ -121,8 +129,19 @@ fn airborne(st: CharState) -> bool {
         CharState::Air
             | CharState::AirDodge
             | CharState::Nair
+            | CharState::Fair
+            | CharState::Bair
+            | CharState::Uair
             | CharState::Dair
             | CharState::Helpless
+    )
+}
+
+/// The five aerial-attack states (drift + gravity while swinging, land-cancelable).
+pub(crate) fn is_aerial_attack(st: CharState) -> bool {
+    matches!(
+        st,
+        CharState::Nair | CharState::Fair | CharState::Bair | CharState::Uair | CharState::Dair
     )
 }
 
@@ -141,6 +160,7 @@ pub enum Action {
     AirDodge,
     Aerial,
     Attack,
+    Strong, // c-stick flick on the ground: a smash in the flicked direction
     Grab,
     Special,
 }
@@ -155,6 +175,7 @@ impl Action {
             Action::AirDodge => "AIRDODGE",
             Action::Aerial => "AERIAL",
             Action::Attack => "ATTACK",
+            Action::Strong => "STRONG",
             Action::Grab => "GRAB",
             Action::Special => "SPECIAL",
         }
@@ -168,6 +189,7 @@ impl Action {
             | Action::AirDodge
             | Action::Aerial
             | Action::Attack
+            | Action::Strong
             | Action::Special => t.buffer_frames,
         }
     }
@@ -183,10 +205,11 @@ enum Lane {
     Movement,
     Aerial,
     Attack,
+    Strong, // grounded c-stick: pending smash, aim = the c-stick at the flick
     Grab,
     Special,
 }
-const N_LANE: usize = 5;
+const N_LANE: usize = 6;
 
 /// One lane's pending action. `timer == 0` (or `action == None`) means empty; while live, `aim` is
 /// the stick captured at the press and, on the movement lane, refreshed within the window — the
@@ -237,7 +260,16 @@ pub struct Fighter {
     pub tumble: bool,    // this launch is hard enough to knock down (or be teched) on landing
     pub wall_hit: i64, // frames left in the wall-bounce tilt window (cosmetic: shell tilts + swaps clip)
     pub drop_buf: i64, // soft-platform drop tilt-window: a Down tap arms it; an attack in-window
-                       // converts to Dtilt + cancels; expires -> drop through. 0 = no pending drop.
+    // converts to Dtilt + cancels; expires -> drop through. 0 = no pending drop.
+    // smash-input flick memory: frames since the stick last crossed into the hard zone (255 = stale).
+    // An attack press while the matching age is fresh reads as a smash, not a tilt — the classic
+    // flick-vs-hold split that works on both analog sticks and digital keyboards.
+    pub flick_x_age: u8,       // horizontal flick age
+    pub flick_y_age: u8,       // vertical flick age (sign read off the live stick at the press)
+    pub stick_was_hard_x: bool, // |dir| was past DASH_THRESH last frame (edge detector state)
+    pub stick_was_hard_y: bool, // |aim_y| was past DASH_THRESH last frame
+    pub cstick_held: bool,      // c-stick was deflected last frame (edge detector for Strong/Aerial)
+    pub b_reversed: bool,       // this special already spent its one B-reverse (reset on entry)
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -293,6 +325,12 @@ impl Fighter {
             tumble: false,
             wall_hit: 0,
             drop_buf: 0,
+            flick_x_age: u8::MAX,
+            flick_y_age: u8::MAX,
+            stick_was_hard_x: false,
+            stick_was_hard_y: false,
+            cstick_held: false,
+            b_reversed: false,
         }
     }
 
@@ -373,8 +411,16 @@ impl Fighter {
             CharState::LedgeClimb => "LEDGE_CLIMB",
             CharState::Jab => "JAB",
             CharState::Nair => "NAIR",
+            CharState::Fair => "FAIR",
+            CharState::Bair => "BAIR",
+            CharState::Uair => "UAIR",
             CharState::Dair => "DAIR",
             CharState::Dtilt => "DTILT",
+            CharState::Ftilt => "FTILT",
+            CharState::Utilt => "UTILT",
+            CharState::Fsmash => "FSMASH",
+            CharState::Usmash => "USMASH",
+            CharState::Dsmash => "DSMASH",
             CharState::DashAttack => "DASHATK",
             CharState::Grab => "GRAB",
             CharState::GrabHold => "GRAB_HOLD",
@@ -440,6 +486,8 @@ fn spawn_slot(p: usize, count: usize) -> (f32, f32) {
 pub struct InputFrame {
     pub dir: f32,             // stick x, -1..1
     pub aim_y: f32,           // stick y, -1 up .. +1 down (air-dodge / wavedash aim)
+    pub cx: f32,              // c-stick x, -1..1 (smash on the ground, aerial in the air)
+    pub cy: f32,              // c-stick y, -1 up .. +1 down (same convention as aim_y)
     pub jump: bool,           // jump pressed THIS frame (rising edge) -> full hop
     pub jump_held: bool,      // jump currently held (release before takeoff = short hop)
     pub shorthop: bool,       // dedicated short-hop pressed THIS frame
@@ -658,7 +706,7 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
     };
     a.hit_cd[bi][vb] = cd.max(1) as i16;
 
-    let dmg = if matches!(a.state, CharState::Nair | CharState::Dair) && a.autohop_aerial {
+    let dmg = if is_aerial_attack(a.state) && a.autohop_aerial {
         hb.damage * t.autohop_dmg // auto short-hop aerial: reduced damage (Ultimate)
     } else {
         hb.damage

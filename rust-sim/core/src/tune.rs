@@ -135,10 +135,20 @@ pub struct Tune {
     pub buffer_frames: i64,
     pub jab: AttackData,
     pub nair: AttackData,
+    pub fair: AttackData,
+    pub bair: AttackData,
+    pub uair: AttackData,
     pub dair: AttackData,
     pub dtilt: AttackData,
+    pub ftilt: AttackData,
+    pub utilt: AttackData,
+    pub fsmash: AttackData,
+    pub usmash: AttackData,
+    pub dsmash: AttackData,
     pub dash_attack: AttackData,
-    pub dair_threshold: f32, // aim_y past this (and steeper than horizontal) picks dair over nair
+    pub dair_threshold: f32, // |aim_y| past this (and steeper than horizontal) picks dair/uair
+    pub smash_window: i64, // attack within this many frames of a hard stick flick = smash, not tilt
+    pub b_rev_window: i64, // frames into a special where a back-flick still B-reverses it
     pub autohop_dmg: f32,    // damage multiplier for auto-short-hop aerials (jump+attack macro)
     pub di_max_angle: f32, // max degrees the victim's stick can rotate a launch trajectory (survival DI)
     pub coyote_frames: i64, // grace window after walking off an edge to still get a full grounded jump
@@ -235,10 +245,20 @@ impl Tune {
             buffer_frames: c.buffer_frames,
             jab: AttackData::JAB,
             nair: AttackData::NAIR,
+            fair: AttackData::FAIR,
+            bair: AttackData::BAIR,
+            uair: AttackData::UAIR,
             dair: AttackData::DAIR,
             dtilt: AttackData::DTILT,
+            ftilt: AttackData::FTILT,
+            utilt: AttackData::UTILT,
+            fsmash: AttackData::FSMASH,
+            usmash: AttackData::USMASH,
+            dsmash: AttackData::DSMASH,
             dash_attack: AttackData::DASH_ATTACK,
             dair_threshold: 0.5,
+            smash_window: 5, // flick + attack within 5f = smash (Melee's ~4f, a touch lenient)
+            b_rev_window: 8, // back-flick inside 8f of a special = B-reverse (PM ~2f is brutal)
             autohop_dmg: 0.85, // Ultimate-ish 15% cut on the easy jump+attack aerial
             di_max_angle: 18.0, // ~18 deg of trajectory DI, the survival-DI ceiling
             coyote_frames: 9, // walk off the lip and you keep your real jump for ~9f (forgiving edge grace)

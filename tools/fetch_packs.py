@@ -39,7 +39,8 @@ ALIAS = {
     "dash": "run", "walkturn": "skid", "dashstop": "skid", "land": "fall", "jumpstart": "jump",
     "doublejump": "jump", "airjump": "jump", "djump": "jump",
     "crouchidle": "crouch", "duck": "crouch",
-    "attack": "jab", "jab1": "jab", "nattack": "jab", "ftilt": "jab",
+    "attack": "jab", "jab1": "jab", "nattack": "jab",
+    "kick": "ftilt",  # Falcon's rip names its forward tilt "kick"
     "nair_": "nair", "airattack": "nair",
     "ladder": "climb", "wall": "hang",
     "hurt": "wallbounce",

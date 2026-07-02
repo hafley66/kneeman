@@ -352,6 +352,198 @@ impl AttackData {
         ],
         nbox: 2,
     };
+    // forward aerial — the Knee: a short early sweetspot that sends hard and low, then a long
+    // sour tail that just taps. Two boxes at the extended leg, id 0 wins while both are live.
+    pub(crate) const FAIR: Self = Self {
+        startup: 7,
+        recovery: 16,
+        boxes: [
+            Hitbox {
+                id: 0,
+                start: 7,
+                len: 3,
+                off: Vector2::new(58.0, -56.0),
+                r: 44.0,
+                damage: 16.0,
+                angle: 32.0,
+                bkb: 28.0,
+                kbg: 78.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 10,
+                len: 10,
+                off: Vector2::new(56.0, -54.0),
+                r: 38.0,
+                damage: 6.0,
+                angle: 45.0,
+                bkb: 12.0,
+                kbg: 20.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
+            Hitbox::NONE,
+            Hitbox::NONE,
+        ],
+        nbox: 2,
+    };
+    // back aerial — quick, strong, behind you (negative off.x: hitbox_center flips by facing).
+    // Facing does NOT change; this is the reward for attacking with your back to them.
+    pub(crate) const BAIR: Self = Self::one(
+        5,
+        4,
+        12,
+        Hitbox {
+            damage: 12.0,
+            off: Vector2::new(-54.0, -60.0),
+            r: 44.0,
+            angle: 35.0,
+            bkb: 24.0,
+            kbg: 62.0,
+            transcendent: true,
+            ..Hitbox::NONE
+        },
+    );
+    // up aerial — the juggle flip: a front-up window sweeping to a behind-up window overhead.
+    pub(crate) const UAIR: Self = Self {
+        startup: 6,
+        recovery: 12,
+        boxes: [
+            Hitbox {
+                id: 0,
+                start: 6,
+                len: 4,
+                off: Vector2::new(20.0, -110.0),
+                r: 46.0,
+                damage: 10.0,
+                angle: 75.0,
+                bkb: 20.0,
+                kbg: 48.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 10,
+                len: 4,
+                off: Vector2::new(-16.0, -114.0),
+                r: 42.0,
+                damage: 8.0,
+                angle: 88.0,
+                bkb: 16.0,
+                kbg: 40.0,
+                set_kb: 0.0,
+                transcendent: true,
+                refresh: 0,
+            },
+            Hitbox::NONE,
+            Hitbox::NONE,
+        ],
+        nbox: 2,
+    };
+    // forward tilt — a mid-range planted kick; quick, safe-ish, sends at a combo-breaking 35°.
+    pub(crate) const FTILT: Self = Self::one(
+        6,
+        4,
+        14,
+        Hitbox {
+            damage: 9.0,
+            off: Vector2::new(72.0, -48.0),
+            r: 40.0,
+            angle: 35.0,
+            bkb: 20.0,
+            kbg: 40.0,
+            ..Hitbox::NONE
+        },
+    );
+    // up tilt — anti-air swipe over the head: pops near-vertical, the juggle starter.
+    pub(crate) const UTILT: Self = Self::one(
+        7,
+        6,
+        16,
+        Hitbox {
+            damage: 9.0,
+            off: Vector2::new(6.0, -118.0),
+            r: 46.0,
+            angle: 84.0,
+            bkb: 22.0,
+            kbg: 46.0,
+            ..Hitbox::NONE
+        },
+    );
+    // forward smash — the planted haymaker: slow, huge payoff, the grounded kill move.
+    pub(crate) const FSMASH: Self = Self::one(
+        13,
+        4,
+        24,
+        Hitbox {
+            damage: 17.0,
+            off: Vector2::new(80.0, -56.0),
+            r: 50.0,
+            angle: 40.0,
+            bkb: 32.0,
+            kbg: 88.0,
+            ..Hitbox::NONE
+        },
+    );
+    // up smash — vertical killer above the head; slides with jump-cancel momentum (PM).
+    pub(crate) const USMASH: Self = Self::one(
+        9,
+        6,
+        26,
+        Hitbox {
+            damage: 15.0,
+            off: Vector2::new(0.0, -122.0),
+            r: 54.0,
+            angle: 86.0,
+            bkb: 28.0,
+            kbg: 84.0,
+            ..Hitbox::NONE
+        },
+    );
+    // down smash — front hit then back hit, low and semi-spiky send: the ledge-clearer.
+    pub(crate) const DSMASH: Self = Self {
+        startup: 8,
+        recovery: 22,
+        boxes: [
+            Hitbox {
+                id: 0,
+                start: 8,
+                len: 3,
+                off: Vector2::new(58.0, -10.0),
+                r: 42.0,
+                damage: 13.0,
+                angle: 24.0,
+                bkb: 26.0,
+                kbg: 70.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox {
+                id: 1,
+                start: 13,
+                len: 3,
+                off: Vector2::new(-58.0, -10.0),
+                r: 42.0,
+                damage: 13.0,
+                angle: 156.0, // past 90°: sends backward-and-low relative to facing
+                bkb: 26.0,
+                kbg: 70.0,
+                set_kb: 0.0,
+                transcendent: false,
+                refresh: 0,
+            },
+            Hitbox::NONE,
+            Hitbox::NONE,
+        ],
+        nbox: 2,
+    };
 }
 
 /// Community / Project-M knockback in KB units (NOT the Melee decomp). `p` = victim % AFTER the hit's
@@ -370,19 +562,35 @@ pub fn attack_for(t: &Tune, st: CharState) -> Option<AttackData> {
     match st {
         CharState::Jab => Some(t.jab),
         CharState::Nair => Some(t.nair),
+        CharState::Fair => Some(t.fair),
+        CharState::Bair => Some(t.bair),
+        CharState::Uair => Some(t.uair),
         CharState::Dair => Some(t.dair),
         CharState::Dtilt => Some(t.dtilt),
+        CharState::Ftilt => Some(t.ftilt),
+        CharState::Utilt => Some(t.utilt),
+        CharState::Fsmash => Some(t.fsmash),
+        CharState::Usmash => Some(t.usmash),
+        CharState::Dsmash => Some(t.dsmash),
         CharState::DashAttack => Some(t.dash_attack),
         _ => special_slot(st).map(|s| t.specials[s].hit),
     }
 }
 
-/// Pick which aerial comes out from the aim captured at the attack press. Down past the threshold
-/// picks dair; otherwise nair. No diagonal-vs-cardinal gate yet: with only nair + dair, holding a
-/// horizontal for drift must NOT steal the dair (that gate returns when fair/bair land).
-pub fn aerial_for(aim: Vector2, t: &Tune) -> CharState {
-    if aim.y >= t.dair_threshold {
+/// Pick which aerial comes out from the aim captured at the attack press, relative to `facing`.
+/// Cardinal gate: a vertical pick needs the stick steeper than horizontal, so holding forward for
+/// drift with a touch of down still gives the horizontal aerial. Toward facing = fair, away = bair
+/// (facing does NOT flip — bair is the back hit, not a turnaround). Near-neutral = nair.
+pub fn aerial_for(aim: Vector2, facing: f32, t: &Tune) -> CharState {
+    let steep = aim.y.abs() > aim.x.abs();
+    if aim.y >= t.dair_threshold && steep {
         CharState::Dair
+    } else if -aim.y >= t.dair_threshold && steep {
+        CharState::Uair
+    } else if aim.x * facing >= 0.3 {
+        CharState::Fair
+    } else if aim.x * facing <= -0.3 {
+        CharState::Bair
     } else {
         CharState::Nair
     }
@@ -429,9 +637,13 @@ pub fn hurtbox(f: &Fighter) -> (Vector2, f32) {
         // floored: lying low and compact until getup.
         CharState::Knockdown => (base * 0.40, DUMMY_R * 0.88),
         // airborne poses tuck the legs up: center rides a little higher than standing.
-        CharState::Nair | CharState::Dair | CharState::Air | CharState::Helpless => {
-            (base - 6.0, DUMMY_R)
-        }
+        CharState::Nair
+        | CharState::Fair
+        | CharState::Bair
+        | CharState::Uair
+        | CharState::Dair
+        | CharState::Air
+        | CharState::Helpless => (base - 6.0, DUMMY_R),
         _ => (base, DUMMY_R),
     };
     (f.pos + Vector2::new(0.0, dy), r)

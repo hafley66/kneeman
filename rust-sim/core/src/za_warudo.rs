@@ -104,6 +104,39 @@ pub(crate) fn reduce_next_state(
         n.record(Lane::Movement, Action::AirDodge, aim, t);
     }
 
+    // ── smash-input flick memory: age the flick counters, refresh them on a fresh crossing into
+    // the hard zone. An attack press while an age is fresh (<= t.smash_window) reads as a smash;
+    // a held direction reads as a tilt. Works for analog flicks AND digital taps (a keyboard key
+    // going down IS a crossing). ──
+    let hard_x = mag >= DASH_THRESH;
+    let hard_y = i.aim_y.abs() >= DASH_THRESH;
+    n.flick_x_age = if hard_x && !n.stick_was_hard_x {
+        0
+    } else {
+        n.flick_x_age.saturating_add(1)
+    };
+    n.flick_y_age = if hard_y && !n.stick_was_hard_y {
+        0
+    } else {
+        n.flick_y_age.saturating_add(1)
+    };
+    n.stick_was_hard_x = hard_x;
+    n.stick_was_hard_y = hard_y;
+
+    // ── c-stick: a deflection edge is an attack macro carrying its own aim. In the air it queues
+    // the aerial (main stick stays free for drift — the PM c-stick promise); on the ground it queues
+    // a Strong (smash in the flicked direction). Held deflection doesn't re-trigger.
+    let c = Vector2::new(i.cx, i.cy);
+    let c_deflected = c.length() >= 0.4;
+    if c_deflected && !n.cstick_held {
+        if airborne(n.state) || n.state == CharState::JumpSquat {
+            n.record(Lane::Aerial, Action::Aerial, c, t);
+        } else {
+            n.record(Lane::Strong, Action::Strong, c, t);
+        }
+    }
+    n.cstick_held = c_deflected;
+
     // ── item intents: emit a pure descriptor; do NOT mutate the input. `reduce_next_state` only reads `items`
     // (to know if an attack should grab vs jab); `apply_act` does the mutation. ──
     //   holding: grab=drop, attack(held)=fire (full-auto, weaker when held not freshly tapped)
@@ -409,16 +442,17 @@ fn transition(
         }
         CharState::Skid => {
             if !try_ground_action(n, i, atk, grab_now, t) {
-                if sgn != 0.0 && sgn != n.facing && mag >= DASH_THRESH {
-                    // pivot out of the skid: flip into Dash and let it bleed the leftover braking
-                    // momentum through 0 at dash_turn_accel (no teleport). The state change resets
-                    // the dash window.
-                    n.facing = sgn;
-                    n.state = CharState::Dash;
-                } else {
-                    n.vel.x = move_toward(n.vel.x, 0.0, t.dashstop_friction * DT);
-                    if n.vel.x.abs() < STOP_EPS {
-                        n.vel.x = 0.0;
+                // No instant pivot: the brake always runs the velocity down THROUGH zero first.
+                // Only at the zero-velocity point does a held reverse turn into a fresh dash the
+                // other way — the Melee run-turnaround, not a free momentum teleport.
+                n.vel.x = move_toward(n.vel.x, 0.0, t.dashstop_friction * DT);
+                if n.vel.x.abs() < STOP_EPS {
+                    n.vel.x = 0.0;
+                    if sgn != 0.0 && sgn != n.facing && mag >= DASH_THRESH {
+                        n.facing = sgn;
+                        n.vel.x = sgn * t.dash_init; // planted, then burst out the other way
+                        n.state = CharState::Dash;
+                    } else {
                         n.state = CharState::Stand;
                     }
                 }
@@ -496,7 +530,16 @@ fn transition(
             if !i.jump_held && n.full_hop {
                 n.full_hop = false; // released before takeoff -> short hop
             }
-            if n.frame >= t.jumpsquat - 1 {
+            // jump-cancel up smash (PM): an attack during the squat with the stick (or c-stick)
+            // held up converts the jump into a usmash that KEEPS the slide momentum. This is also
+            // how tap-jump stick users reach usmash at all — their up-flick became this squat.
+            let squat_aerial = n.live(Lane::Aerial) == Action::Aerial;
+            let up_now = i.aim_y <= -0.35 || n.buf[Lane::Aerial as usize].aim.y <= -0.35;
+            if squat_aerial && up_now {
+                n.clear_lane(Lane::Aerial);
+                n.arm_hits();
+                n.state = CharState::Usmash;
+            } else if n.frame >= t.jumpsquat - 1 {
                 let wavedash = n.live(Lane::Movement) == Action::AirDodge;
                 if wavedash {
                     let aim = dodge_aim(&n, i);
@@ -537,7 +580,7 @@ fn transition(
                     Vector2::new(i.dir, i.aim_y)
                 };
                 n.clear_lane(Lane::Aerial);
-                n.state = aerial_for(aim, t); // nair or dair, by the captured stick direction
+                n.state = aerial_for(aim, n.facing, t); // 5-way pick, stick relative to facing
                 n.arm_hits();
             } else if want_dodge && n.air_dodges > 0 {
                 let a = dodge_aim(&n, i);
@@ -736,30 +779,58 @@ fn transition(
                 n.state = CharState::Stand;
             }
         }
-        CharState::Nair => {
-            // aerial: drift + gravity still apply; ends back to Air (or lands via integrate).
+        st @ (CharState::Nair
+        | CharState::Fair
+        | CharState::Bair
+        | CharState::Uair
+        | CharState::Dair) => {
+            // aerial swing: drift + gravity still apply; ends back to Air (or lands via integrate).
             air_drift(n, i, t, sgn);
             n.vel.y += t.gravity * DT;
             if n.vel.y > t.max_fall {
                 n.vel.y = t.max_fall;
             }
-            let atk = attack_for(t, CharState::Nair).unwrap();
+            let atk = attack_for(t, st).unwrap();
             if n.frame >= atk.total() - 1 {
                 n.state = CharState::Air;
                 n.autohop_aerial = false;
             }
         }
-        CharState::Dair => {
-            // down aerial: reduced air control (it's a commitment), gravity still pulls, ends to Air.
-            air_drift(n, i, t, sgn);
-            n.vel.y += t.gravity * DT;
-            if n.vel.y > t.max_fall {
-                n.vel.y = t.max_fall;
-            }
-            let atk = attack_for(t, CharState::Dair).unwrap();
+        st @ (CharState::Ftilt | CharState::Utilt) => {
+            // planted tilt: same hard brake + frame-data runout as a jab.
+            n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * 3.0 * DT);
+            let atk = attack_for(t, st).unwrap();
             if n.frame >= atk.total() - 1 {
-                n.state = CharState::Air;
-                n.autohop_aerial = false;
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
+            }
+        }
+        st @ (CharState::Fsmash | CharState::Dsmash) => {
+            // planted smash: dashstop-grade brake — the commitment is standing still and swinging.
+            n.vel.x = move_toward(n.vel.x, 0.0, t.dashstop_friction * DT);
+            let atk = attack_for(t, st).unwrap();
+            if n.frame >= atk.total() - 1 {
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
+            }
+        }
+        CharState::Usmash => {
+            // up smash keeps its slide (PM jump-cancel usmash out of a run): only normal ground
+            // friction bleeds the momentum, so a running JC usmash travels through the swing.
+            n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
+            let atk = attack_for(t, CharState::Usmash).unwrap();
+            if n.frame >= atk.total() - 1 {
+                n.state = if i.shield_held {
+                    CharState::Shield
+                } else {
+                    CharState::Stand
+                };
             }
         }
         CharState::SpecialN => run_special(n, 0, i, t),
@@ -1110,6 +1181,21 @@ fn try_ground_action(n: &mut Fighter, i: &InputFrame, atk: bool, grab: bool, t: 
         n.vel.x *= 0.25; // plant feet for the reach
         n.state = CharState::Grab;
         true
+    } else if n.live(Lane::Strong) == Action::Strong {
+        // c-stick on the ground: a smash in the flicked direction, aim captured at the flick.
+        // Out of a dash/run a horizontal flick is the dash attack (PM), but an up flick still
+        // reaches usmash directly — it slides, standing in for the jump-cancel from momentum.
+        let ca = n.buf[Lane::Strong as usize].aim;
+        n.clear_lane(Lane::Strong);
+        n.arm_hits();
+        let moving = matches!(n.state, CharState::Dash | CharState::Run);
+        if moving && !(ca.y < 0.0 && ca.y.abs() > ca.x.abs()) {
+            n.vel.x = n.facing * t.run_speed * 1.25;
+            n.state = CharState::DashAttack;
+        } else {
+            enter_smash(n, ca, t);
+        }
+        true
     } else if atk || n.live(Lane::Attack) == Action::Attack {
         n.clear_lane(Lane::Attack);
         n.arm_hits();
@@ -1118,9 +1204,25 @@ fn try_ground_action(n: &mut Fighter, i: &InputFrame, atk: bool, grab: bool, t: 
             // run) so it carries even from a standing dash, then the arm slides it out.
             n.vel.x = n.facing * t.run_speed * 1.25;
             n.state = CharState::DashAttack;
+        } else if n.flick_y_age as i64 <= t.smash_window && i.aim_y.abs() >= DASH_THRESH {
+            // fresh vertical flick + attack = up/down smash (held up/down stays the tilt below).
+            let dir = Vector2::new(0.0, sign(i.aim_y));
+            enter_smash(n, dir, t);
+        } else if n.flick_x_age as i64 <= t.smash_window && i.dir.abs() >= DASH_THRESH {
+            // fresh horizontal flick + attack = forward smash toward the stick.
+            enter_smash(n, Vector2::new(sign(i.dir), 0.0), t);
         } else if i.down {
             // down + attack from a standing/crouching pose = the down-tilt pothole.
             n.state = CharState::Dtilt;
+            n.vel.x *= 0.25;
+        } else if i.aim_y <= -0.35 {
+            // held up + attack = the up-tilt anti-air.
+            n.state = CharState::Utilt;
+            n.vel.x *= 0.25;
+        } else if i.dir.abs() >= WALK_THRESH {
+            // held direction + attack = forward tilt; a back-held tilt turns you first.
+            n.facing = sign(i.dir);
+            n.state = CharState::Ftilt;
             n.vel.x *= 0.25;
         } else {
             n.state = CharState::Jab;
@@ -1132,6 +1234,26 @@ fn try_ground_action(n: &mut Fighter, i: &InputFrame, atk: bool, grab: bool, t: 
         true
     } else {
         false
+    }
+}
+
+/// Enter the smash state matching a flick/c-stick direction: vertical beats horizontal when the
+/// aim is steeper. Fsmash faces the flick; usmash keeps its slide momentum (PM jump-cancel feel),
+/// fsmash/dsmash plant in their state arms.
+fn enter_smash(n: &mut Fighter, aim: Vector2, t: &Tune) {
+    let _ = t;
+    let steep = aim.y.abs() > aim.x.abs();
+    if steep && aim.y < 0.0 {
+        n.state = CharState::Usmash;
+    } else if steep && aim.y > 0.0 {
+        n.state = CharState::Dsmash;
+        n.vel.x *= 0.25;
+    } else {
+        if aim.x != 0.0 {
+            n.facing = sign(aim.x);
+        }
+        n.state = CharState::Fsmash;
+        n.vel.x *= 0.25;
     }
 }
 

@@ -14,6 +14,8 @@ fn gen_input(seed: &mut u64) -> NetInput {
         buttons: Buttons::from_bits_truncate((r & 0x7ff) as u16), // 11 button bits now
         stick_x: ((r >> 10) & 0xff) as i8,
         stick_y: ((r >> 18) & 0xff) as i8,
+        c_x: ((r >> 14) & 0xff) as i8,
+        c_y: ((r >> 22) & 0xff) as i8,
     }
 }
 
@@ -107,6 +109,8 @@ fn encode_decode_roundtrip() {
     let i = InputFrame {
         dir: 1.0,
         aim_y: -1.0,
+        cx: -1.0,
+        cy: 0.5,
         jump: true,
         jump_held: true,
         shorthop: false,
@@ -128,6 +132,8 @@ fn encode_decode_roundtrip() {
     assert_eq!(d.down, i.down);
     assert!((d.dir - 1.0).abs() < 0.02);
     assert!((d.aim_y + 1.0).abs() < 0.02);
+    assert!((d.cx + 1.0).abs() < 0.02);
+    assert!((d.cy - 0.5).abs() < 0.02);
 }
 
 /// The reconnect resume ships a `SimState` snapshot as bincode; a mid-match state must survive

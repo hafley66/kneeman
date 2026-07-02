@@ -43,6 +43,8 @@ pub struct NetInput {
     pub buttons: Buttons,
     pub stick_x: i8, // dir   * 127
     pub stick_y: i8, // aim_y * 127
+    pub c_x: i8,     // cx    * 127 (c-stick: smash on ground, aerial in air)
+    pub c_y: i8,     // cy    * 127
 }
 
 #[inline]
@@ -69,6 +71,8 @@ pub fn encode(i: &InputFrame) -> NetInput {
         buttons: b,
         stick_x: q(i.dir),
         stick_y: q(i.aim_y),
+        c_x: q(i.cx),
+        c_y: q(i.cy),
     }
 }
 
@@ -78,6 +82,8 @@ pub fn decode(n: NetInput) -> InputFrame {
     InputFrame {
         dir: n.stick_x as f32 / 127.0,
         aim_y: n.stick_y as f32 / 127.0,
+        cx: n.c_x as f32 / 127.0,
+        cy: n.c_y as f32 / 127.0,
         jump: b.contains(Buttons::JUMP),
         jump_held: b.contains(Buttons::JUMP_HELD),
         shorthop: b.contains(Buttons::SHORTHOP),

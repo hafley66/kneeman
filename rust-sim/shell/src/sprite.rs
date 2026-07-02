@@ -99,10 +99,14 @@ pub(crate) fn clip_for(f: &Fighter) -> &'static str {
     }
     match f.state {
         Stand => "idle",
-        Walk | Roll => "walk",
-        Dash | Run => "run",
-        Turn | Skid => "skid",
-        Crouch | JumpSquat | SpotDodge | Landing | Shield => "crouch",
+        Walk => "walk",
+        Roll => "roll_forward",
+        Dash => "dashstart",
+        Run => "run",
+        Turn => "dashturn",
+        Skid => "skid",
+        Crouch | JumpSquat | SpotDodge | Shield => "crouch",
+        Landing => "landinglag",
         Air | AirDodge => {
             if f.vel.y < 0.0 {
                 "jump"
@@ -114,19 +118,29 @@ pub(crate) fn clip_for(f: &Fighter) -> &'static str {
         LedgeClimb => "climb",
         Jab => "jab",
         Dtilt => "dtilt",
+        Ftilt => "ftilt",
+        Utilt => "utilt",
         Nair => "nair",
+        Fair => "fair",
+        Bair => "bair",
+        Uair => "uair",
         Dair => "dair",
-        DashAttack => "run",
+        Fsmash => "fstrong", // Rivals rips name the smashes "strongs"
+        Usmash => "ustrong",
+        Dsmash => "dstrong",
+        DashAttack => "dattack",
         Grab | GrabHold => "jab",   // reach / hold reuse the swing pose
         Grabbed => "skid",          // held: a stumbled pose
         Knockdown => "crouch",      // floored: low pose
         Getup => "crouch",          // rising
-        TechInPlace => "skid",      // braced recovery
-        TechRoll => "walk",         // rolling across the ground
+        TechInPlace => "tech",      // braced recovery
+        TechRoll => "roll_forward", // rolling across the ground
 
-        SpecialN | SpecialS | SpecialD => "jab", // reuse the swing pose until specials get art
-        SpecialU => "jump",
-        Helpless => "fall",
+        SpecialN => "nspecial",
+        SpecialS => "fspecial",
+        SpecialU => "uspecial",
+        SpecialD => "dspecial",
+        Helpless => "pratfall",
         // launched/hitstun: tumble through the air (the sim drives the slide); rising vs falling pose.
         Launched => {
             if f.vel.y < 0.0 {
@@ -142,8 +156,10 @@ pub(crate) fn clip_for(f: &Fighter) -> &'static str {
 /// one of them is reported once at load, not discovered as a blank frame mid-match. Keep in sync with
 /// `clip_for` (adding a state there with a new clip name means adding it here).
 const ALL_CLIPS: &[&str] = &[
-    "idle", "walk", "run", "skid", "crouch", "jump", "fall", "hang", "climb", "jab", "nair", "dtilt",
-    "dair", "wallbounce",
+    "idle", "walk", "run", "skid", "crouch", "jump", "fall", "hang", "climb", "jab", "nair", "fair",
+    "bair", "uair", "dair", "dtilt", "ftilt", "utilt", "fstrong", "ustrong", "dstrong", "dattack",
+    "dashstart", "dashturn", "landinglag", "roll_forward", "tech", "pratfall", "nspecial",
+    "fspecial", "uspecial", "dspecial", "wallbounce",
 ];
 
 /// Where a missing clip falls back to. `clip_for` names a rich set of poses; a character need only
@@ -155,8 +171,22 @@ pub(crate) fn clip_fallback(name: &str) -> &'static str {
         "crouch" => "skid",
         "skid" => "idle",
         "nair" => "jab",
+        "fair" | "bair" | "uair" => "nair", // any missing aerial reads as the neutral kick
         "jab" => "idle",
         "dair" => "fall",
+        "ftilt" | "utilt" => "jab",
+        "fstrong" => "ftilt", // smash degrades to its tilt, then the tilt to jab
+        "ustrong" => "utilt",
+        "dstrong" => "dtilt",
+        "dattack" => "run",
+        "dashstart" => "run",
+        "dashturn" => "skid",
+        "landinglag" => "crouch",
+        "roll_forward" => "walk",
+        "tech" => "skid",
+        "pratfall" => "fall",
+        "nspecial" | "fspecial" | "dspecial" => "jab",
+        "uspecial" => "jump",
         "wallbounce" => "fall",
         "fall" => "jump",
         "jump" => "idle",

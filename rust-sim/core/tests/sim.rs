@@ -1066,3 +1066,282 @@ fn a_jab_strikes_the_ink_it_touches() {
         s.paths[0].hp
     );
 }
+
+// --- moveset: aerials / tilts / smashes / turnaround / B-reverse --------------------------------
+
+/// Jump, coast a few airborne frames, and return the state for asserting aerial picks.
+fn airborne_then(dir: f32, aim_y: f32) -> (SimState, Tune) {
+    let (mut s, t) = settled();
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    for _ in 0..10 {
+        s = step(&s, &[&press(|i| i.jump_held = true), &idle()], &t);
+    }
+    assert_eq!(s.fighters[0].state, CharState::Air, "should be airborne");
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.attack = true;
+                i.dir = dir;
+                i.aim_y = aim_y;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    (s, t)
+}
+
+#[test]
+fn aerials_pick_by_stick_relative_to_facing() {
+    // spawn faces +1: forward = right, back = left.
+    let (s, _) = airborne_then(1.0, 0.0);
+    assert_eq!(s.fighters[0].state, CharState::Fair, "toward facing = fair");
+    let (s, _) = airborne_then(-1.0, 0.0);
+    assert_eq!(s.fighters[0].state, CharState::Bair, "behind facing = bair");
+    assert_eq!(s.fighters[0].facing, 1.0, "bair must NOT turn you around");
+    let (s, _) = airborne_then(0.0, -1.0);
+    assert_eq!(s.fighters[0].state, CharState::Uair, "up = uair");
+    let (s, _) = airborne_then(0.0, 0.0);
+    assert_eq!(s.fighters[0].state, CharState::Nair, "neutral = nair");
+}
+
+#[test]
+fn held_direction_attack_is_a_tilt_not_a_smash() {
+    // walk-strength hold (under DASH_THRESH) for long enough that the flick is stale, then attack.
+    let (mut s, t) = settled();
+    for _ in 0..10 {
+        s = step(&s, &[&press(|i| i.dir = 0.4), &idle()], &t);
+    }
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.dir = 0.4;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(s.fighters[0].state, CharState::Ftilt, "held direction + attack = ftilt");
+}
+
+#[test]
+fn held_up_attack_is_utilt() {
+    let (mut s, t) = settled();
+    for _ in 0..10 {
+        s = step(&s, &[&press(|i| i.aim_y = -1.0), &idle()], &t);
+    }
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.aim_y = -1.0;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(s.fighters[0].state, CharState::Utilt, "held up + attack = utilt");
+}
+
+#[test]
+fn fresh_flick_attack_is_a_smash() {
+    // same-frame hard flick + attack = fsmash (the smash input), even on a digital stick.
+    let (mut s, t) = settled();
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.dir = -1.0;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(s.fighters[0].state, CharState::Fsmash, "flick + attack = fsmash");
+    assert_eq!(s.fighters[0].facing, -1.0, "fsmash faces the flick");
+}
+
+#[test]
+fn fresh_up_flick_attack_is_usmash() {
+    let (mut s, t) = settled();
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.aim_y = -1.0;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(s.fighters[0].state, CharState::Usmash, "up-flick + attack = usmash");
+}
+
+#[test]
+fn cstick_on_the_ground_smashes() {
+    let (mut s, t) = settled();
+    s = step(&s, &[&press(|i| i.cx = 1.0), &idle()], &t);
+    // the flick queued a Strong; the next actionable frame consumes it.
+    for _ in 0..2 {
+        if s.fighters[0].state == CharState::Fsmash {
+            break;
+        }
+        s = step(&s, &[&idle(), &idle()], &t);
+    }
+    assert_eq!(s.fighters[0].state, CharState::Fsmash, "grounded c-stick = fsmash");
+}
+
+#[test]
+fn cstick_in_the_air_throws_the_aerial() {
+    let (mut s, t) = settled();
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    for _ in 0..10 {
+        s = step(&s, &[&press(|i| i.jump_held = true), &idle()], &t);
+    }
+    s = step(&s, &[&press(|i| i.cx = -1.0), &idle()], &t);
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Bair,
+        "c-stick back in the air = bair, main stick untouched"
+    );
+}
+
+/// `settled()` lands on the small top platform; drop the fighter over the far-left main floor and
+/// let it land there, so momentum tests have the whole 900px stage to run on.
+fn settled_on_main() -> (SimState, Tune) {
+    let (mut s, t) = settled();
+    s.fighters[0].pos = Vector2::new(200.0, 250.0);
+    s.fighters[0].vel = Vector2::ZERO;
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_plat = -1;
+    for _ in 0..120 {
+        s = step(&s, &[&idle(), &idle()], &t);
+    }
+    assert_eq!(s.fighters[0].state, CharState::Stand, "re-settled on the main floor");
+    assert_eq!(s.fighters[0].ground_plat, 0, "on the solid main stage");
+    (s, t)
+}
+
+#[test]
+fn skid_reverse_turns_around_only_at_zero_velocity() {
+    let (mut s, t) = settled_on_main();
+    // dash right into a full run.
+    for _ in 0..25 {
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
+    }
+    assert!(s.fighters[0].vel.x > 0.0, "running right");
+    // slam the stick the other way: must pass through a braking skid, not flip instantly.
+    s = step(&s, &[&press(|i| i.dir = -1.0), &idle()], &t);
+    assert_eq!(s.fighters[0].state, CharState::Skid, "reverse enters the brake");
+    let mut skid_frames = 0;
+    for _ in 0..60 {
+        if s.fighters[0].state != CharState::Skid {
+            break;
+        }
+        assert!(
+            s.fighters[0].facing > 0.0,
+            "facing must not flip while still sliding forward"
+        );
+        skid_frames += 1;
+        s = step(&s, &[&press(|i| i.dir = -1.0), &idle()], &t);
+    }
+    assert!(skid_frames > 3, "the brake takes real frames (got {skid_frames})");
+    assert_eq!(s.fighters[0].state, CharState::Dash, "zero point -> dash out the other way");
+    assert_eq!(s.fighters[0].facing, -1.0);
+    assert!(s.fighters[0].vel.x < 0.0, "fresh burst goes the new way");
+}
+
+#[test]
+fn b_reverse_flips_facing_and_mirrors_momentum() {
+    let (mut s, t) = settled();
+    // dash-jump right for real forward momentum.
+    for _ in 0..10 {
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
+    }
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.dir = 1.0;
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    for _ in 0..8 {
+        s = step(&s, &[&press(|i| i.jump_held = true), &idle()], &t);
+    }
+    assert_eq!(s.fighters[0].state, CharState::Air);
+    let vx = s.fighters[0].vel.x;
+    assert!(vx > 0.0, "drifting right into the special");
+    // neutral-B, then flick back inside the window: the wavebounce.
+    s = step(&s, &[&press(|i| i.special = true), &idle()], &t);
+    assert_eq!(s.fighters[0].state, CharState::SpecialN);
+    s = step(&s, &[&press(|i| i.dir = -1.0), &idle()], &t);
+    let f = &s.fighters[0];
+    assert_eq!(f.facing, -1.0, "B-reverse flips facing");
+    assert!(f.vel.x < 0.0, "momentum mirrors (vel.x {} -> {})", vx, f.vel.x);
+}
+
+#[test]
+fn jump_cancel_usmash_keeps_the_slide() {
+    let (mut s, t) = settled_on_main();
+    for _ in 0..25 {
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
+    }
+    // jump out of the run, then attack + up during the squat = JC usmash carrying momentum.
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.dir = 1.0;
+                i.jump = true;
+                i.jump_held = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(s.fighters[0].state, CharState::JumpSquat);
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.attack = true;
+                i.aim_y = -1.0;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(s.fighters[0].state, CharState::Usmash, "attack+up in squat = JC usmash");
+    assert!(s.fighters[0].vel.x > 0.0, "the usmash slides with run momentum");
+}

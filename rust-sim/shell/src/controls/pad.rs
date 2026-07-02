@@ -17,6 +17,8 @@ use crate::sim::InputFrame;
 pub struct RawPad {
     pub move_x: f32,
     pub move_y: f32,
+    pub c_x: f32, // c-stick (right stick): smash on the ground, aerial in the air
+    pub c_y: f32,
     pub jump_held: bool,
     pub jump_pressed: bool,
     pub shorthop_pressed: bool,
@@ -48,6 +50,8 @@ impl PadMemory {
         InputFrame {
             dir: raw.move_x,
             aim_y: raw.move_y,
+            cx: raw.c_x,
+            cy: raw.c_y,
             jump: tap_jump || raw.jump_pressed,
             jump_held: raw.jump_held,
             shorthop: raw.shorthop_pressed,

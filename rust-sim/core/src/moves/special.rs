@@ -169,6 +169,7 @@ pub(crate) fn try_special(n: &mut Fighter) -> bool {
         2 => CharState::SpecialU,
         _ => CharState::SpecialD,
     };
+    n.b_reversed = false; // a fresh special gets one B-reverse (see run_special)
     n.arm_hits();
     true
 }
@@ -177,6 +178,20 @@ pub(crate) fn try_special(n: &mut Fighter) -> bool {
 /// run by whether we're airborne (`ground_plat < 0`). Up-B ends in Helpless if it finishes in the air.
 pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune) {
     let m = t.specials[slot];
+    // B-reverse / wavebounce: one back-flick inside the early window flips facing AND mirrors the
+    // horizontal momentum. Drifting forward off a jump, tapping B, then flicking back is the
+    // wavebounce — the body kicks back the way it came while the move fires the other way. Once
+    // per special; the up-B keeps its own stick-aimed launch (reversing a recovery is a trap).
+    if !n.b_reversed
+        && n.frame < t.b_rev_window
+        && m.kind != SpecialKind::Rise
+        && i.dir.abs() >= 0.5
+        && sign(i.dir) == -n.facing
+    {
+        n.facing = -n.facing;
+        n.vel.x = -n.vel.x;
+        n.b_reversed = true;
+    }
     // Up-B lifts off on frame 0 (instant recovery, no ground-snap); the rest burst at the active
     // window. The hitbox window (startup..) is independent of this movement timing.
     let launch_frame = if m.kind == SpecialKind::Rise {

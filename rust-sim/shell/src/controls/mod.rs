@@ -148,6 +148,8 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     let mut dir = input.get_axis("ui_left", "ui_right");
     let mut aim_y = input.get_axis("ui_up", "ui_down"); // -1 up .. +1 down
     let mut pad_down = false;
+    let mut c_x = 0.0;
+    let mut c_y = 0.0;
     // Web: the default ui_* movement actions don't carry the pad's stick/dpad, so read the first
     // connected joypad directly and merge it in (keyboard still works; pad wins when held).
     if let Some(dev) = input.get_connected_joypads().get(0) {
@@ -155,6 +157,13 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
         let dz = 0.2;
         let sx = input.get_joy_axis(dev, JoyAxis::LEFT_X);
         let sy = input.get_joy_axis(dev, JoyAxis::LEFT_Y);
+        // right stick = the c-stick (smash / aerial macro); deadzone like the move stick.
+        let rx = input.get_joy_axis(dev, JoyAxis::RIGHT_X);
+        let ry = input.get_joy_axis(dev, JoyAxis::RIGHT_Y);
+        if (rx * rx + ry * ry).sqrt() > dz {
+            c_x = rx;
+            c_y = ry;
+        }
         let dpx = input.is_joy_button_pressed(dev, JoyButton::DPAD_RIGHT) as i32 as f32
             - input.is_joy_button_pressed(dev, JoyButton::DPAD_LEFT) as i32 as f32;
         let dpy = input.is_joy_button_pressed(dev, JoyButton::DPAD_DOWN) as i32 as f32
@@ -197,6 +206,8 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     let raw = RawPad {
         move_x: dir,
         move_y: aim_y,
+        c_x,
+        c_y,
         jump_held: held(&mut input, GameAction::Jump),
         jump_pressed: pressed(&mut input, GameAction::Jump),
         shorthop_pressed: pressed(&mut input, GameAction::ShortHop),
@@ -265,9 +276,17 @@ pub fn poll_p2() -> InputFrame {
         - input.is_physical_key_pressed(Key::A) as i32 as f32;
     let mut aim_y = input.is_physical_key_pressed(Key::S) as i32 as f32
         - input.is_physical_key_pressed(Key::W) as i32 as f32;
+    let mut c_x = 0.0;
+    let mut c_y = 0.0;
     if let Some(dev) = pad2 {
         let sx = input.get_joy_axis(dev, JoyAxis::LEFT_X);
         let sy = input.get_joy_axis(dev, JoyAxis::LEFT_Y);
+        let rx = input.get_joy_axis(dev, JoyAxis::RIGHT_X);
+        let ry = input.get_joy_axis(dev, JoyAxis::RIGHT_Y);
+        if (rx * rx + ry * ry).sqrt() > STICK_DEADZONE {
+            c_x = rx;
+            c_y = ry;
+        }
         let dpx = input.is_joy_button_pressed(dev, JoyButton::DPAD_RIGHT) as i32 as f32
             - input.is_joy_button_pressed(dev, JoyButton::DPAD_LEFT) as i32 as f32;
         let dpy = input.is_joy_button_pressed(dev, JoyButton::DPAD_DOWN) as i32 as f32
@@ -321,6 +340,8 @@ pub fn poll_p2() -> InputFrame {
     let raw = RawPad {
         move_x: dir,
         move_y: aim_y,
+        c_x,
+        c_y,
         jump_held: held(B_JUMP),
         jump_pressed: edge(B_JUMP),
         shorthop_pressed: edge(B_SHORTHOP),
