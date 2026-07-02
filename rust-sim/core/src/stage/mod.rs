@@ -146,10 +146,13 @@ pub struct StrokeProps {
 impl StrokeProps {
     /// Baseline pen: a SOLID draw-everything pen. Classifies by slope — flat is Floor (stand on it),
     /// near-vertical is Wall (blocks), the middle band is a sloped Floor (stand/slide, never a hole).
-    /// `solid` means you land on it and never fade/drop through. The stroke exits a few seconds after
-    /// finish. No segment is left as an empty None surface, so the whole stroke is a real collision face.
+    /// `solid` means you land on it and never fade/drop through. No segment is left as an empty None
+    /// surface, so the whole stroke is a real collision face.
     pub const PEN: Self = Self {
-        stroke_life: 240, // ~4s at 60fps after the stroke is finished, then it vanishes whole
+        // never expires (building material). The decay loop + shell countdown tag both honor the
+        // < 0 sentinel, so the timer machinery stays intact — set a positive frame count to get
+        // timed ink back (panel: stroke life slider).
+        stroke_life: -1,
         floor_tol: 0.55,  // ~31° — flat enough to just stand
         wall_tol: 1.20,   // ~69° — steep enough to be a blocking wall
         ledge_curve: 0.7, // ~40° corner makes a lip grabbable

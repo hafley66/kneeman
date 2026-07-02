@@ -227,12 +227,19 @@ fn tetris_material_never_expires() {
     let mut perm = body_at(Vector2::new(600.0, 500.0));
     perm.props = StrokeProps::TETRIS;
     n.paths[0] = perm;
-    n.paths[1] = body_at(Vector2::new(500.0, 500.0)); // control: a pencil stroke, expires
-    n.tick = StrokeProps::PEN.stroke_life as u64 + 100; // well past the pencil's life
+    // control: a TIMED stroke (the default pen is now also permanent, so the control sets an
+    // explicit positive stroke_life to prove the decay loop still runs for finite material).
+    let mut timed = body_at(Vector2::new(500.0, 500.0));
+    timed.props = StrokeProps {
+        stroke_life: 240,
+        ..StrokeProps::PEN
+    };
+    n.paths[1] = timed;
+    n.tick = 240 + 100; // well past the timed control's life
     let inputs = crate::InputFrame::default();
     update_paths(&mut n, &[&inputs, &inputs], &t);
     assert!(n.paths[0].active(), "stroke_life < 0 = never expires");
-    assert!(!n.paths[1].active(), "the pencil control decayed");
+    assert!(!n.paths[1].active(), "the timed control decayed");
 }
 
 #[test]
