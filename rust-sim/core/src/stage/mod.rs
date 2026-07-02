@@ -3,9 +3,8 @@
 //! polyline of segments — so stage geometry and ink share this module. Everything here is pure and
 //! `Copy`-friendly so it rides inside the rolled-back `SimState`. Re-exported at the crate root.
 
-use crate::{
-    geo, knockback_units, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG,
-};
+use crate::combat::{strike, Aim, Guard, PunchableFace, Swing};
+use crate::{geo, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG};
 use serde::{Deserialize, Serialize};
 
 // Battlefield-style stage: one solid main platform (with grabbable ledges) + soft platforms
@@ -875,15 +874,10 @@ pub fn mass_as_weight(mass: f32) -> f32 {
     mass * INK_WEIGHT_SCALE
 }
 
-/// A hit landing on a finalized ink body: the un-lock primitive (plans/ink-billiards.md step 4).
-/// Damage accumulates on `hp` like a fighter's percent; knockback runs the same community formula
-/// with `mass_as_weight` standing in for victim weight. A launch below `Tune.ink_launch_speed`
-/// does NOT un-lock the stroke — it shakes in place for a few frames (the ink "hitstun"), so a
-/// weak graze can't knock a platform out from under someone, but chip damage still builds `hp`
-/// toward a real launch. `dmg` is passed separately so callers keep their own scaling
-/// (auto-fire weakness, blast falloff). `contact` is the world point the hit landed at: an
-/// off-center contact torques the body (rigid-body ω = r×v / |r|²), so clipping a piece's corner
-/// sends it tumbling — the Brawl soccer ball.
+/// A hit landing on a finalized ink body: the un-lock primitive (plans/ink-billiards.md step 4),
+/// now a thin wrapper over `combat::strike` — the formula half lives in the shared ritual, the
+/// launch-vs-shake policy in `InkPath::absorb`. `dmg` is passed separately so callers keep their
+/// own scaling (auto-fire weakness, blast falloff).
 pub fn resolve_hit_ink(
     hb: &Hitbox,
     dmg: f32,
@@ -892,26 +886,71 @@ pub fn resolve_hit_ink(
     ink: &mut InkPath,
     t: &Tune,
 ) {
-    if ink.mass <= 0.0 || ink.drawing {
-        return; // baked stage / still-being-authored ink is not a body
+    strike(
+        ink,
+        &Swing {
+            hb,
+            dmg,
+            kb_scale: 1.0,
+            hitlag_bonus: 2,
+            interrupt: false,
+            aim: Aim::Angle {
+                deg: hb.angle,
+                facing,
+            },
+        },
+        contact,
+        t,
+    );
+}
+
+/// Ink is another Sandbag (plans/body-bus.md): hurt shapes + damage% + weight into the shared
+/// KB formula, no FSM, never promoted to fighter. The launch-vs-shake threshold — a weak graze
+/// can't knock a platform out from under someone, but chip damage still builds `hp` toward a
+/// real launch — is THIS impl's policy, living in `absorb`, not bus law.
+impl PunchableFace for InkPath {
+    fn bound(&self) -> (Vector2, f32) {
+        self.bound_circle()
     }
-    ink.hp += dmg;
-    let units = knockback_units(ink.hp, dmg, mass_as_weight(ink.mass), hb);
-    let speed = units * t.kb_speed * t.knockback_mult;
-    if speed >= t.ink_launch_speed {
-        let ang = hb.angle.to_radians();
-        // ink vel is px/frame (integrate_ink adds gravity and steps pos += vel with no DT).
-        ink.vel = Vector2::new(ang.cos() * facing, -ang.sin()) * speed * DT;
-        let r = contact - ink.pos;
-        let rr = r.length_squared();
-        if rr > 1.0 {
-            // spin as if the launch impulse acted at the contact: ω matches the tangential rate there
-            ink.omega =
-                ((r.x * ink.vel.y - r.y * ink.vel.x) / rr).clamp(-INK_MAX_SPIN, INK_MAX_SPIN);
+    fn hurt_shapes(&self, out: &mut impl FnMut(geo::Iso, geo::Shape)) {
+        // the hurtbox IS the polyline: one segment per span, world space (rot applied in
+        // flight). Zero-width, matching every existing contact test — the toucher's shape
+        // carries the radius.
+        for i in 0..(self.len as usize).saturating_sub(1) {
+            let (a, b) = self.world_seg(i);
+            out(geo::Iso::at(Vector2::ZERO), geo::Shape::Segment { a, b });
         }
-        ink.shake = 0; // launched: the travel IS the reaction
-    } else {
-        ink.shake = (dmg * HITLAG_PER_DMG) as i64 + 2; // too weak to un-lock: jiggle in place
+    }
+    fn percent(&self) -> f32 {
+        self.hp
+    }
+    fn heft(&self, _t: &Tune) -> f32 {
+        mass_as_weight(self.mass)
+    }
+    fn guard(&self) -> Guard {
+        if self.mass <= 0.0 || self.drawing {
+            Guard::Invuln // baked stage / still-being-authored ink is not a body
+        } else {
+            Guard::Open
+        }
+    }
+    fn absorb(&mut self, l: crate::combat::Launch, contact: Vector2, t: &Tune) {
+        self.hp += l.dmg;
+        if l.speed >= t.ink_launch_speed {
+            // ink vel is px/frame (integrate_ink adds gravity and steps pos += vel with no DT).
+            self.vel = l.vel * DT;
+            let r = contact - self.pos;
+            let rr = r.length_squared();
+            if rr > 1.0 {
+                // spin as if the launch impulse acted at the contact: ω matches the tangential
+                // rate there — clipping a corner sends it tumbling, the Brawl soccer ball.
+                self.omega =
+                    ((r.x * self.vel.y - r.y * self.vel.x) / rr).clamp(-INK_MAX_SPIN, INK_MAX_SPIN);
+            }
+            self.shake = 0; // launched: the travel IS the reaction
+        } else {
+            self.shake = (l.dmg * HITLAG_PER_DMG) as i64 + 2; // too weak to un-lock: jiggle in place
+        }
     }
 }
 

@@ -27,6 +27,9 @@ pub enum Guard {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Launch {
     pub dmg: f32,
+    /// The formula's scalar launch speed (`|vel|` before rounding): receivers with their
+    /// own launch thresholds (ink's unlock-vs-shake) compare against this exactly.
+    pub speed: f32,
     pub vel: Vector2,
     pub hitstun: i64,
     pub tumble: bool,
@@ -120,6 +123,7 @@ pub fn strike<S: PunchableFace>(s: &mut S, sw: &Swing, contact: Vector2, t: &Tun
     let speed = kb * t.kb_speed * t.knockback_mult;
     let l = Launch {
         dmg: sw.dmg,
+        speed,
         vel: sw.aim.resolve(s.bound().0) * speed,
         hitstun: (kb * t.kb_hitstun) as i64,
         tumble: speed > t.tumble_speed,
