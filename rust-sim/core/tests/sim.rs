@@ -565,18 +565,9 @@ fn a_pen_stamps_its_registry_preset_onto_the_path() {
         stroke: 2,
         ..Item::EMPTY
     };
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t); // toggle paint ON
     for _ in 0..20 {
-        s = step(
-            &s,
-            &[
-                &press(|i| {
-                    i.attack_held = true;
-                    i.dir = 1.0;
-                }),
-                &idle(),
-            ],
-            &t,
-        );
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
     }
     let path = s
         .paths
@@ -600,13 +591,11 @@ fn holding_a_pen_and_attacking_lays_an_ink_path() {
         gas_max: t.ink_budget,
         ..Item::EMPTY
     };
-    // hold attack + walk right; the trail pen lays nodes along the movement.
+    // tap attack to toggle paint ON, then walk right; the trail pen lays nodes along
+    // the movement with the button UP (jump/special stay reachable while painting).
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
     for _ in 0..40 {
-        let p0 = press(|i| {
-            i.attack_held = true;
-            i.dir = 1.0;
-        });
-        s = step(&s, &[&p0, &idle()], &t);
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
     }
     let path = s.paths.iter().find(|p| p.active() && p.owner == 0);
     assert!(
@@ -1591,10 +1580,9 @@ fn ink_gun_mid_draw() -> (SimState, Tune) {
         ..Item::EMPTY
     };
     s.fighters[0].holding = 0;
-    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t); // toggle paint ON
     for k in 0..12 {
         let sweep = press(|i| {
-            i.attack_held = true;
             i.cx = -1.0 + k as f32 / 6.0;
             i.cy = -0.6;
         });
@@ -1622,8 +1610,8 @@ fn releasing_an_anchored_draw_fires_it_as_a_traveling_body() {
         "neutral c at press anchors along facing, got {:?}",
         mid.anchor_dir
     );
-    // let go of A: the shape solidifies and fires along the anchor direction
-    s = step(&s, &[&idle(), &idle()], &t);
+    // second attack press: the toggle ends the stroke and fires it along the anchor dir
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
     let shot = s
         .paths
         .iter()
@@ -1644,7 +1632,7 @@ fn a_mid_draw_hit_rips_the_shape_loose_at_half_mass() {
     // clobber the drawer: next frame update_paths sees hitstun and rips the shape free
     s.fighters[0].state = CharState::Launched;
     s.fighters[0].hitstun = 20;
-    s = step(&s, &[&press(|i| i.attack_held = true), &idle()], &t);
+    s = step(&s, &[&idle(), &idle()], &t);
     let ripped = s
         .paths
         .iter()

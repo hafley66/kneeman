@@ -240,14 +240,14 @@ pub const MENU_ITEMS: &[ItemCard] = &[
     ItemCard {
         kind: ItemKind::Pen,
         name: "Pen",
-        blurb: "draw ink terrain to stand on",
+        blurb: "tap attack to paint terrain as you move, tap again to set it",
         tool: ToolKind::TrailPen,
         stroke: 0,
     },
     ItemCard {
         kind: ItemKind::InkGun,
         name: "Ink Gun",
-        blurb: "aim with c-stick, hold attack to draw, release to fire the shape",
+        blurb: "tap attack to paint (stick draws), tap again to fire the shape",
         tool: ToolKind::TrailPen, // unused: anchored drawing has its own cursor
         stroke: 0,
     },

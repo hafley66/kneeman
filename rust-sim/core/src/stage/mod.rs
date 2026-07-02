@@ -576,9 +576,11 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
         // aims AND draws = the ink gun: the mid-draw shape anchors to the hand and fires on release
         let anchored = logic.is_some_and(|l| l.draws && l.aims);
         let inp = inputs[idx];
-        // pickup_hold: the attack press that claimed the tool hasn't been released yet —
-        // no auto-draw on pickup (same latch that stops a picked-up gun auto-firing).
-        let want = draws && (inp.attack || inp.attack_held) && f.hitstun == 0 && !f.pickup_hold;
+        // Paint is a TOGGLE: one attack press starts the stroke, the next ends it (and
+        // fires an anchored shape). Holding the button pinned the thumb and blocked
+        // jump/special — toggling frees the hand while painting. pickup_hold keeps the
+        // press that claimed the tool from also being the press that starts painting.
+        let toggle = draws && inp.attack && !f.pickup_hold;
         let active_slot = n
             .paths
             .iter()
@@ -605,11 +607,23 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
             }
             continue;
         }
-        if want {
-            let tool = n.items[holding as usize].tool;
-            let slot = match active_slot {
-                Some(s) => s,
-                None => {
+        let slot = match active_slot {
+            Some(s) => {
+                if toggle || !draws {
+                    // second press — or the tool left the hand (thrown/dropped/spent) —
+                    // ends the stroke; an anchored shape fires on the way out.
+                    finalize_path(&mut n.paths[s]);
+                    fire_drawn(&mut n.paths[s], f.vel);
+                    continue;
+                }
+                s // still painting: keep laying, no button required
+            }
+            None => {
+                if !toggle {
+                    continue;
+                }
+                let tool = n.items[holding as usize].tool;
+                {
                     let Some(s) = n.paths.iter().position(|p| !p.active() && !p.drawing) else {
                         continue; // no free path slot — drop the stroke
                     };
@@ -636,7 +650,9 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                     n.paths[s] = fresh;
                     s
                 }
-            };
+            }
+        };
+        {
             let plant = if n.paths[slot].anchor >= 0 {
                 // anchored: `pos` rides the hand each frame (pts are offsets, so the whole
                 // half-drawn shape moves with the fighter); the c-stick steers the drawing
@@ -668,7 +684,7 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                     }
                 }
             } else {
-                tool_sample(tool, &f, inp, &n.paths[slot], t)
+                tool_sample(n.paths[slot].kind, &f, inp, &n.paths[slot], t)
             };
             if let Some(p) = plant {
                 let path = n.paths[slot];
@@ -690,9 +706,6 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                     n.fighters[idx].holding = -1;
                 }
             }
-        } else if let Some(s) = active_slot {
-            finalize_path(&mut n.paths[s]); // released the button: solidify
-            fire_drawn(&mut n.paths[s], f.vel); // release IS the shot for an anchored shape
         }
     }
 

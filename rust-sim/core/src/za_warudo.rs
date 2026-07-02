@@ -195,8 +195,8 @@ pub(crate) fn reduce_next_state(
             act = Act::Throw {
                 dir: throw_dir_from(c, n.facing),
             };
-        } else if held_draws && (i.attack || i.attack_held) && !n.pickup_hold {
-            act = Act::Draw; // a drawing tool draws instead of firing
+        } else if held_draws && i.attack && !n.pickup_hold {
+            act = Act::Draw; // paint TOGGLE press (start/stop a stroke) — never a jab
         } else if !held_draws && (i.attack || i.attack_held) && !n.pickup_hold {
             act = Act::Fire {
                 auto: i.attack_held && !i.attack,
