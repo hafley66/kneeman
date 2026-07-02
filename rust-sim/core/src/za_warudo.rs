@@ -208,9 +208,11 @@ pub(crate) fn reduce_next_state(
                 },
             };
         }
-    } else if (i.attack || grab) && pickup_target.is_some() {
+    } else if pickup_target.is_some() && (i.attack || grab || n.state == CharState::DashAttack) {
         // item grab: attack OR the grab button claims an item you're standing over (empty-handed).
         // The grab press routes here instead of a fighter-grab whenever there's an item to take.
+        // A running DashAttack scoops hands-free (Melee): an attack pressed a beat before the item
+        // is in reach starts the dash attack, and the slide claims it on the pass-over frame.
         act = Act::Pickup;
     }
     let fire = matches!(act, Act::Fire { .. });

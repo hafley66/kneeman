@@ -1841,3 +1841,52 @@ fn a_throw_inherits_the_throwers_momentum() {
         it.vel
     );
 }
+
+#[test]
+fn a_dash_attack_scoops_an_item_it_passes_over() {
+    let (mut s, t) = settled_on_main();
+    // gun well ahead ON THE SAME FLOOR: an attack pressed now is out of pickup reach, so it
+    // starts a dash attack instead of a direct pickup.
+    let fy = s.fighters[0].pos.y;
+    s.items[0] = Item {
+        kind: ItemKind::LaserGun,
+        pos: Vector2::new(s.fighters[0].pos.x + 320.0, fy),
+        vel: Vector2::ZERO,
+        owner: -1,
+        gas: 16.0,
+        gas_max: 16.0,
+        timer: 0,
+        facing: 1.0,
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+        thrown: false,
+    };
+    // flick into a dash, let it establish past the smash window, then press attack (= dash attack).
+    for _ in 0..8 {
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
+    }
+    s = step(
+        &s,
+        &[
+            &press(|i| {
+                i.dir = 1.0;
+                i.attack = true;
+            }),
+            &idle(),
+        ],
+        &t,
+    );
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::DashAttack,
+        "an out-of-reach press from a run is the dash attack"
+    );
+    // the lunge carries the fighter over the gun; the slide should claim it hands-free.
+    for _ in 0..40 {
+        s = step(&s, &[&idle(), &idle()], &t);
+    }
+    assert_eq!(
+        s.fighters[0].holding, 0,
+        "the dash attack should scoop the item on the pass-over frame"
+    );
+}
