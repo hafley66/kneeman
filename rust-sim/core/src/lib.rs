@@ -4,7 +4,10 @@ pub use glam::Vec2 as Vector2;
 
 use serde::{Deserialize, Serialize};
 
+pub mod combat; // one hit ritual: strike + PunchableFace (plans/body-bus.md)
+pub use combat::*;
 pub mod geo; // deterministic collision geometry, API-shaped to mirror parry2d (swap-in later)
+pub mod slice; // reducer trait + combinators: Slice/Never/Then/MapEffect (plans/step-slices.md)
 pub mod stage; // all surfaces: static stage geometry + drawn ink paths
 pub use stage::*;
 pub mod physics; // kinematics: DI, drift, dodge, ledge snap, math helpers
@@ -621,16 +624,19 @@ fn ink_hits_fighters(n: &mut SimState, np: usize, t: &Tune) {
                 ..Hitbox::NONE
             };
             let dmg = (6.0 + sp * 0.5).min(18.0); // impact speed feeds the damage
-            f.damage += dmg;
-            let kb = knockback_units(f.damage, dmg, t.weight, &hb);
-            let speed = kb * t.kb_speed * t.knockback_mult;
-            let dir = (p.vel.normalize_or_zero() + Vector2::new(0.0, -0.5)).normalize_or_zero();
-            f.vel = dir * speed;
-            f.hitstun = (kb * t.kb_hitstun) as i64;
-            f.tumble = speed > t.tumble_speed;
-            f.state = CharState::Launched;
-            f.frame = 0;
-            f.hitlag = (dmg * HITLAG_PER_DMG) as i64 + 4;
+            strike(
+                f,
+                &Swing {
+                    hb: &hb,
+                    dmg,
+                    kb_scale: 1.0,
+                    hitlag_bonus: 4,
+                    interrupt: true,
+                    aim: Aim::Carry { vel: p.vel, up: 0.5 },
+                },
+                c,
+                t,
+            );
         }
     }
 }
@@ -711,22 +717,28 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
     } else {
         hb.damage
     };
-    b.damage += dmg;
-    // community / Project-M knockback: units -> px/s via kb_speed, then the global multiplier.
-    let kb = knockback_units(b.damage, dmg, t.weight, &hb);
-    let speed = kb * t.kb_speed * t.knockback_mult;
-    let ang = hb.angle.to_radians();
-    b.vel = Vector2::new(ang.cos() * a.facing, -ang.sin()) * speed; // launch away from attacker
+    // community / Project-M knockback via the shared ritual; interrupt launches the victim,
+    // cancelling whatever move it was mid-swing (attack_for(Launched) is None).
+    let Some(l) = strike(
+        b,
+        &Swing {
+            hb: &hb,
+            dmg,
+            kb_scale: 1.0,
+            hitlag_bonus: 4,
+            interrupt: true,
+            aim: Aim::Angle {
+                deg: hb.angle,
+                facing: a.facing,
+            },
+        },
+        bc,
+        t,
+    ) else {
+        return;
+    };
     b.vel = apply_di(b.vel, b_aim, t.di_max_angle); // victim angles the trajectory (survival DI)
-    b.hitstun = (kb * t.kb_hitstun) as i64; // floor(0.4 * KB)
-    b.tumble = speed > t.tumble_speed; // hard enough to knock down (or be teched) on landing
-                                       // hit interrupt: launch the victim, cancelling whatever move it was mid-swing. attack_for(Launched)
-                                       // is None, so the interrupted move's remaining windows never fire, and the shell plays the launch.
-    b.state = CharState::Launched;
-    b.frame = 0;
-    let freeze = (dmg * HITLAG_PER_DMG) as i64 + 4; // both fighters pop on impact
-    a.hitlag = freeze;
-    b.hitlag = freeze;
+    a.hitlag = l.hitlag; // both fighters pop on impact
 }
 
 /// Actuate one fighter's emitted `Act` into the SimState. The only place item intents become item

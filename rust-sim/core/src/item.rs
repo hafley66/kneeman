@@ -2,10 +2,11 @@
 //! held-tool follow, and projectile resolution (bolt hits, bomb blast). `Item` is the single home
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
+use crate::combat::{strike, Aim, Swing};
 use crate::{
-    airborne, hurtbox, knockback_units, out_of_bounds, resolve_hit_ink, strike_ink, tetromino_path,
-    Fighter, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT,
-    FLOOR_RIGHT, GROUND_Y, HITLAG_PER_DMG, MAX_ITEMS, TETROMINO_SHAPES,
+    airborne, hurtbox, out_of_bounds, resolve_hit_ink, strike_ink, tetromino_path, Fighter, Hitbox,
+    SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y,
+    MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -512,19 +513,25 @@ pub(crate) fn throw_item(n: &mut SimState, idx: usize, dir: ThrowDir, t: &Tune) 
 
 /// An armed thrown item connecting with a non-thrower: damage + knockback from `throw_item.hit`,
 /// launch direction = the throw's travel direction (the item's `facing`). Mirrors `apply_bolt_hit`.
+/// No interrupt: item hits historically don't cancel the victim's mid-swing move.
 fn apply_item_throw_hit(b: &mut Fighter, facing: f32, t: &Tune) {
-    if b.invuln > 0 || b.intangible {
-        return; // spawn i-frames / active dodge
-    }
     let atk = t.throw_item.hit;
-    b.damage += atk.damage;
-    let kb = knockback_units(b.damage, atk.damage, t.weight, &atk);
-    let speed = kb * t.kb_speed * t.knockback_mult;
-    let ang = atk.angle.to_radians();
-    b.vel = Vector2::new(ang.cos() * facing, -ang.sin()) * speed;
-    b.hitstun = (kb * t.kb_hitstun) as i64;
-    b.tumble = speed > t.tumble_speed;
-    b.hitlag = (atk.damage * HITLAG_PER_DMG) as i64 + 2;
+    strike(
+        b,
+        &Swing {
+            hb: &atk,
+            dmg: atk.damage,
+            kb_scale: 1.0,
+            hitlag_bonus: 2,
+            interrupt: false,
+            aim: Aim::Angle {
+                deg: atk.angle,
+                facing,
+            },
+        },
+        hurtbox(b).0,
+        t,
+    );
 }
 
 /// Pickup intent: claim the nearest reachable unowned ground item.
@@ -539,6 +546,7 @@ pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
 /// Post-step item physics: ground guns fall + rest, held guns follow their owner (dropping if the
 /// owner died/respawned), bolts fly + hit + expire.
 pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
+    let np = (n.active as usize).min(MAX_PLAYERS);
     for k in 0..MAX_ITEMS {
         let it = n.items[k];
         if !it.active() {
@@ -557,7 +565,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 n.items[k].vel = v;
                 let over_stage = p.x >= FLOOR_LEFT && p.x <= FLOOR_RIGHT;
                 let mut hit_someone = false;
-                for fi in 0..2 {
+                for fi in 0..np {
                     if fi as i8 == it.owner {
                         continue; // your own throw passes through you
                     }
@@ -633,7 +641,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     || p.x < FLOOR_LEFT - 400.0
                     || p.x > FLOOR_RIGHT + 400.0
                     || out_of_bounds(p);
-                for fi in 0..2 {
+                for fi in 0..np {
                     if fi as i8 == it.owner {
                         continue; // your own bolts pass through you
                     }
@@ -677,7 +685,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 // when the bomb is actually over the platform.
                 let over_stage = p.x >= FLOOR_LEFT && p.x <= FLOOR_RIGHT;
                 let mut boom = n.items[k].timer <= 0 || (over_stage && p.y >= GROUND_Y);
-                for fi in 0..2 {
+                for fi in 0..np {
                     if fi as i8 == it.owner {
                         continue; // doesn't detonate on its own thrower's body in flight
                     }
@@ -703,32 +711,32 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
 /// and active dodges shrug it off. Hits the thrower too -- standing in your own blast is on you.
 fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
     let atk = t.bomb.hit;
-    for fi in 0..2 {
-        if n.fighters[fi].invuln > 0 || n.fighters[fi].intangible {
-            continue;
-        }
+    let np = (n.active as usize).min(MAX_PLAYERS);
+    for fi in 0..np {
         let (bc, _) = hurtbox(&n.fighters[fi]);
-        let d = bc - center;
-        let dist = d.length();
+        let dist = (bc - center).length();
         if dist > t.bomb.blast_r {
             continue;
         }
         let falloff = 1.0 - 0.5 * (dist / t.bomb.blast_r); // full at center, ~half at the rim
-        let f = &mut n.fighters[fi];
-        let dmg = atk.damage * falloff;
-        f.damage += dmg;
-        let kb = knockback_units(f.damage, dmg, t.weight, &atk) * falloff;
-        let speed = kb * t.kb_speed * t.knockback_mult;
-        let radial = if dist > 1.0 {
-            d / dist
-        } else {
-            Vector2::new(0.0, -1.0)
-        };
-        f.vel = (radial + Vector2::new(0.0, -0.4)).normalize_or_zero() * speed; // up-biased pop
-        f.hitstun = (kb * t.kb_hitstun) as i64;
-        f.tumble = speed > t.tumble_speed;
-        f.hitlag = (dmg * HITLAG_PER_DMG) as i64 + 4;
-        f.arm_hits();
+        // falloff scales the formula OUTPUT too (kb_scale), not just the damage.
+        // No interrupt: blast hits historically don't cancel the victim's mid-swing move.
+        let hit = strike(
+            &mut n.fighters[fi],
+            &Swing {
+                hb: &atk,
+                dmg: atk.damage * falloff,
+                kb_scale: falloff,
+                hitlag_bonus: 4,
+                interrupt: false,
+                aim: Aim::Radial { center, up: 0.4 }, // up-biased pop
+            },
+            bc,
+            t,
+        );
+        if hit.is_some() {
+            n.fighters[fi].arm_hits();
+        }
     }
     // the blast shoves ink bodies too: radial-ish (the box's up-and-out angle, signed away from the
     // center), damage falls off by distance to the body's rim like the fighter hit does.
@@ -752,23 +760,28 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
 
 /// A laser bolt connecting: damage + flat push + brief hitstun/hitlag. Mirrors `resolve_combat`'s
 /// tail but sourced from a projectile (launch direction = the bolt's travel direction).
+/// No interrupt: item hits historically don't cancel the victim's mid-swing move.
 fn apply_bolt_hit(b: &mut Fighter, bolt: &Item, t: &Tune) {
-    if b.invuln > 0 || b.intangible {
-        return; // spawn i-frames / active dodge
-    }
     let atk = t.laser.hit;
     let scale = if bolt.gas == 1.0 {
         t.laser.autofire_dmg
     } else {
         1.0
     }; // auto-fire bolts are weaker
-    let dmg = atk.damage * scale;
-    b.damage += dmg;
-    let kb = knockback_units(b.damage, dmg, t.weight, &atk);
-    let speed = kb * t.kb_speed * t.knockback_mult;
-    let ang = atk.angle.to_radians();
-    b.vel = Vector2::new(ang.cos() * bolt.facing, -ang.sin()) * speed;
-    b.hitstun = (kb * t.kb_hitstun) as i64;
-    b.tumble = speed > t.tumble_speed;
-    b.hitlag = (dmg * HITLAG_PER_DMG) as i64 + 2;
+    strike(
+        b,
+        &Swing {
+            hb: &atk,
+            dmg: atk.damage * scale,
+            kb_scale: 1.0,
+            hitlag_bonus: 2,
+            interrupt: false,
+            aim: Aim::Angle {
+                deg: atk.angle,
+                facing: bolt.facing,
+            },
+        },
+        hurtbox(b).0,
+        t,
+    );
 }
