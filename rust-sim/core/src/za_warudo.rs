@@ -8,8 +8,8 @@ use crate::geo;
 use crate::{
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, grab_ledge,
     ink_floor_y_at, is_special, move_toward, nearest_pickup, out_of_bounds, respawn, run_special,
-    sign, try_special, Act, Action, CharState, Fighter, InkPath, InputFrame, Item, Lane, ThrowDir,
-    Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
+    sign, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame, Item, Lane,
+    ThrowDir, Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
     FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS,
     MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
@@ -274,7 +274,7 @@ pub(crate) fn reduce_next_state(
 
     // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not here)
     if out_of_bounds(n.pos) {
-        *f = respawn(n.pos.x, n.facing, t);
+        *f = respawn(&n, t);
         return Act::None;
     }
 
@@ -450,7 +450,7 @@ fn hitstun_slide(
         }
     }
     if out_of_bounds(n.pos) {
-        *f = respawn(n.pos.x, n.facing, t);
+        *f = respawn(&n, t);
         return;
     }
     *f = n;
@@ -775,9 +775,11 @@ fn transition(
                     n.fast_falling = false;
                     let h = n.vel.x * t.momentum_carry + i.dir * t.jump_h_init;
                     n.vel.x = h.clamp(-t.jump_h_max, t.jump_h_max);
-                } else if want_djump && n.air_jumps > 0 {
+                } else if want_djump && (n.air_jumps > 0 || n.has_badge(Badge::Wings)) {
                     n.clear_lane(Lane::Movement);
-                    n.air_jumps -= 1;
+                    if !n.has_badge(Badge::Wings) {
+                        n.air_jumps -= 1; // Wings: air jumps never spend (the badge's whole deal)
+                    }
                     n.vel.y = t.airjump_v;
                     n.fast_falling = false;
                     if sgn != 0.0 {

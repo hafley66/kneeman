@@ -409,3 +409,88 @@ fn ledge_roll_comes_up_intangible_and_inward() {
     assert_eq!(f.state, CharState::Stand);
     assert!(f.pos.x < x0, "ended deeper onto the stage");
 }
+
+// ── badges (items that mod the character) ───────────────────────────────────
+
+/// A wings badge resting at the fighter's feet.
+fn badge_at_feet(s: &mut SimState, x: f32) {
+    s.items[0] = Item {
+        kind: ItemKind::WingsBadge,
+        pos: Vector2::new(x, GROUND_Y),
+        vel: Vector2::ZERO,
+        owner: -1,
+        gas: 1.0,
+        gas_max: 1.0,
+        timer: 0,
+        facing: 1.0,
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+        thrown: false,
+    };
+}
+
+#[test]
+fn badge_attaches_instead_of_being_held() {
+    let (mut s, t) = duo(400.0);
+    badge_at_feet(&mut s, 610.0);
+    let atk = InputFrame {
+        attack: true,
+        ..IDLE
+    };
+    let c = step(&s, &[&atk, &IDLE], &t);
+    let f = c.fighters[0];
+    assert!(f.has_badge(Badge::Wings), "the pickup set the badge bit");
+    assert_eq!(f.holding, -1, "no hand slot taken");
+    assert!(!c.items[0].active(), "the item was consumed on the spot");
+    // nothing to drop or throw: a grab press now is just a fighter-grab attempt
+    let grab = InputFrame { grab: true, ..IDLE };
+    let c = step(&c, &[&grab, &IDLE], &t);
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::Grab,
+        "grab has no item to toss"
+    );
+}
+
+#[test]
+fn wings_badge_air_jumps_forever() {
+    let (mut s, t) = duo(400.0);
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    f.pos = Vector2::new(600.0, GROUND_Y - 400.0);
+    f.badges = Badge::Wings as u8;
+    f.air_jumps = 1;
+    let jump = InputFrame {
+        jump: true,
+        jump_held: true,
+        ..IDLE
+    };
+    let mut c = s;
+    for round in 0..4 {
+        c = step(&c, &[&jump, &IDLE], &t);
+        let f = c.fighters[0];
+        assert!(f.vel.y < 0.0, "jump #{round} popped upward");
+        assert_eq!(f.air_jumps, 1, "jump #{round} spent nothing");
+        for _ in 0..12 {
+            c = step(&c, &[&IDLE, &IDLE], &t); // fall a beat between presses
+        }
+    }
+}
+
+#[test]
+fn badge_survives_respawn() {
+    let (mut s, t) = duo(400.0);
+    s.fighters[0].badges = Badge::Wings as u8;
+    s.fighters[0].damage = 80.0;
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[0].pos = Vector2::new(-4000.0, GROUND_Y); // past the blast zone
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    let f = c.fighters[0];
+    assert_eq!(f.damage, 0.0, "the stock reset");
+    assert!(
+        f.has_badge(Badge::Wings),
+        "the badge attached to the player, not the stock"
+    );
+}

@@ -305,6 +305,9 @@ pub struct Fighter {
     pub charge: i64,    // smash-charge frames banked while the swing's clock is pinned
     pub wall_touch: u8, // frames left in the walljump window after an airborne wall contact
     pub wall_nx: f32,   // outward normal x of that wall (+1 = wall on the left, kick right)
+    /// Attached badges (bitmask of `Badge` bits): passive character mods from badge item
+    /// pickups. No hand slot, no drop, no throw; respawns keep them.
+    pub badges: u8,
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -372,7 +375,14 @@ impl Fighter {
             charge: 0,
             wall_touch: 0,
             wall_nx: 0.0,
+            badges: 0,
         }
+    }
+
+    /// Is a badge's passive mod active on this fighter?
+    #[inline]
+    pub fn has_badge(&self, b: Badge) -> bool {
+        self.badges & b as u8 != 0
     }
 
     /// The action currently buffered in a lane, or `None` if the lane is empty/expired.
@@ -741,10 +751,12 @@ fn spawn_x(x: f32) -> f32 {
 }
 
 /// Fresh fighter after a KO: clean spawn (0%) plus a window of i-frames so the player isn't combo'd
-/// off the respawn point. `t.spawn_iframes` sizes the window.
-fn respawn(x: f32, facing: f32, t: &Tune) -> Fighter {
-    let mut f = Fighter::spawn(spawn_x(x), facing);
+/// off the respawn point. `t.spawn_iframes` sizes the window. Badges carry over — they attached to
+/// the player, not the stock.
+fn respawn(old: &Fighter, t: &Tune) -> Fighter {
+    let mut f = Fighter::spawn(spawn_x(old.pos.x), old.facing);
     f.invuln = t.spawn_iframes as u8;
+    f.badges = old.badges;
     f
 }
 

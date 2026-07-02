@@ -862,6 +862,19 @@ impl INode2D for KneeMan {
                         Color::from_rgb(0.9, 0.97, 1.0),
                     );
                 }
+                sim::ItemKind::WingsBadge => {
+                    // badge pickup: a gold coin with a white wing-flick either side.
+                    self.base_mut()
+                        .draw_circle(c, 15.0, Color::from_rgb(0.98, 0.82, 0.25));
+                    for side in [-1.0f32, 1.0] {
+                        let root = c + Vector2::new(13.0 * side, -2.0);
+                        let tip = c + Vector2::new(26.0 * side, -14.0);
+                        self.base_mut()
+                            .draw_line_ex(root, tip, Color::from_rgb(0.97, 0.97, 1.0))
+                            .width(5.0)
+                            .done();
+                    }
+                }
                 sim::ItemKind::None => {}
             }
         }

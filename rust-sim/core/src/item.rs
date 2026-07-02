@@ -138,7 +138,18 @@ pub enum ItemKind {
     Pen,  // drawing tool: hold + attack to lay down an ink path (the tool is in `Item.tool`)
     TetrisGun, // lobs a whole closed tetromino ink body — instantly standable, strikeable terrain
     InkGun, // drawn-shot gun: c-stick aims the anchor, hold A to draw a shape riding the hand,
-          // release to fire it as an impulsed ink body (plans/body-bus.md step 8)
+    // release to fire it as an impulsed ink body (plans/body-bus.md step 8)
+    WingsBadge, // badge: attaches on pickup (no hand slot, no drop/throw) — infinite air jumps
+}
+
+/// A passive character mod, granted by picking up a badge item. Bitmask bits in
+/// `Fighter.badges`: attaching is `|=`, checking is `has_badge`. A badge never occupies the
+/// hand, so it is structurally undropable and unthrowable; respawns keep it (it belongs to
+/// the player now, not the stock).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Badge {
+    Wings = 1 << 0, // air jumps never run out
 }
 
 impl ItemKind {
@@ -165,6 +176,15 @@ impl ItemKind {
     /// Held in hand on pickup (gun or pen): follows the hand, drops on grab/death.
     pub fn is_held_tool(self) -> bool {
         self.is_gun() || self.is_pen() || self == ItemKind::InkGun
+    }
+
+    /// The badge this kind grants on pickup, if it IS a badge. Badge pickups consume the
+    /// item and set the fighter's bit instead of taking the hand slot.
+    pub fn badge(self) -> Option<Badge> {
+        match self {
+            ItemKind::WingsBadge => Some(Badge::Wings),
+            _ => None,
+        }
     }
 }
 
@@ -258,6 +278,13 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         tool: ToolKind::TrailPen, // unused: it's a gun
         stroke: crate::StrokeRegistry::TETRIS_ROW,
     },
+    ItemCard {
+        kind: ItemKind::WingsBadge,
+        name: "Wings",
+        blurb: "grab it and it's part of you: air jumps never run out",
+        tool: ToolKind::TrailPen, // unused: badges aren't tools
+        stroke: 0,
+    },
 ];
 
 // --- items ---------------------------------------------------------------------------------------
@@ -305,6 +332,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
         (ItemKind::Pen, t.ink_spawn_weight),
         (ItemKind::TetrisGun, t.tetris.spawn_weight),
         (ItemKind::InkGun, t.ink_spawn_weight), // drawn-shot gun spawns like the pen for now
+        (ItemKind::WingsBadge, t.badge_spawn_weight),
     ];
     let total: f32 = table.iter().map(|&(_, w)| w.max(0.0)).sum();
     if total <= 0.0 {
@@ -347,6 +375,7 @@ fn fresh_gas(kind: ItemKind, t: &Tune) -> f32 {
         ItemKind::BobGun => t.bomb.ammo as f32,
         ItemKind::TetrisGun => t.tetris.ammo as f32,
         ItemKind::Pen | ItemKind::InkGun => t.ink_budget,
+        ItemKind::WingsBadge => 1.0, // consumed whole on pickup; gas is meaningless
         _ => t.laser.ammo as f32,
     }
 }
@@ -396,7 +425,7 @@ pub(crate) fn nearest_pickup(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -
     items.iter().position(|it| {
         it.active()
             && it.owner < 0
-            && it.kind.is_held_tool()
+            && (it.kind.is_held_tool() || it.kind.badge().is_some())
             && geo::seg_circle_hit(bc, end, it.pos, t.pickup_r + ITEM_R)
     })
 }
@@ -569,10 +598,17 @@ fn apply_item_throw_hit(b: &mut Fighter, vel: Vector2, facing: f32, t: &Tune) {
     );
 }
 
-/// Pickup intent: claim the nearest reachable unowned ground item.
+/// Pickup intent: claim the nearest reachable unowned ground item. A badge attaches
+/// instead of being held: the item is consumed on the spot and the fighter's badge bit
+/// turns on — no hand slot, so it can never be dropped, thrown, or knocked loose.
 pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
     let f = n.fighters[idx];
     if let Some(k) = nearest_pickup(&f, &n.items, t) {
+        if let Some(b) = n.items[k].kind.badge() {
+            n.fighters[idx].badges |= b as u8;
+            n.items[k] = Item::EMPTY;
+            return;
+        }
         n.items[k].owner = idx as i8;
         n.fighters[idx].holding = k as i8;
         // the press that claimed it must be RELEASED before it can fire/draw (no
@@ -622,6 +658,15 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
             land: Land::Settle,
             aims: false,
             draws: true,
+            ricochet: false,
+            boom_on_hit: false,
+        },
+        // ground physics only: a badge exists as an item just long enough to be grabbed
+        ItemKind::WingsBadge => ItemLogic {
+            gravity: true,
+            land: Land::Settle,
+            aims: false,
+            draws: false,
             ricochet: false,
             boom_on_hit: false,
         },
@@ -748,10 +793,12 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             | ItemKind::BobGun
             | ItemKind::TetrisGun
             | ItemKind::Pen
-            | ItemKind::InkGun => {
+            | ItemKind::InkGun
+            | ItemKind::WingsBadge => {
                 // unowned: gravity, settle on whatever floor catches it — platforms and drawn
                 // ink included now, not just the main span. Off every edge there is no floor,
-                // so it keeps falling and despawns at the blast zone.
+                // so it keeps falling and despawns at the blast zone. (A badge only ever runs
+                // this arm: pickup consumes it, so it can't be held or thrown.)
                 let mut p = it.pos;
                 let mut v = it.vel;
                 p += v * DT;
