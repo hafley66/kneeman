@@ -1,0 +1,268 @@
+//! Per-frame render pass: camera tracking, fighter sprites, nametags, edge chips,
+//! and the bottom damage HUD. Pure SimState reads; no sim writes.
+
+use godot::prelude::*;
+
+use crate::identity::{save_identity, slot_color, slot_name};
+use crate::roster::roster;
+use crate::sim::{self, Fighter, SimState};
+use crate::sprite::{
+    apply_character, clip_for, impact_pop, place_tag,
+    resolve_clip, sprite_tint, sync_attack_frame, wall_tilt,
+};
+
+use super::{gv, KneeMan};
+
+impl KneeMan {
+    /// Bottom damage panel: name + % per fighter, P1 anchored bottom-left, P2 bottom-right. The %
+    /// tints from white toward red as damage climbs (the "about to die" read).
+    /// Track the camera to keep both fighters framed: center on their midpoint, zoom out so the
+    /// pair (plus margin) fits the viewport, clamp loosely to the stage, and ease toward the target
+    /// so it glides instead of snapping. Mirrors melee/PM "shared camera". Render-only (no sim state).
+    pub(super) fn update_camera(&mut self) {
+        let Some(mut cam) = self.cam.clone() else { return };
+        let s = self.state.get();
+        let active = (s.active as usize).max(1);
+        // Bounding box over every live fighter; the camera frames the whole pack, not just a pair.
+        let mut lo = gv(s.fighters[0].pos);
+        let mut hi = lo;
+        for f in &s.fighters[..active] {
+            let p = gv(f.pos);
+            lo = Vector2::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = Vector2::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        let mid = (lo + hi) * 0.5;
+        let view = self.base().get_viewport_rect().size;
+        let aspect = if view.y > 0.0 { view.x / view.y } else { 1.78 };
+        // Portrait / near-square (a phone held upright, or a tall window): a wide whole-pack frame
+        // zooms the action to a speck. Lean the focus onto the local player and tighten the zoom so
+        // they stay big; landscape keeps the classic shared-camera framing.
+        let portrait = aspect < 1.3;
+        let local = gv(s.fighters[self.local_handle.min(active - 1)].pos);
+        let focus = if portrait { mid.lerp(local, 0.7) } else { mid };
+
+        // world span the camera must show: spread of the pack + breathing room.
+        let span_x = (hi.x - lo.x) + 700.0;
+        let span_y = (hi.y - lo.y) + 450.0;
+        // Camera2D zoom is inverse: smaller zoom = wider view. Fit both axes, take the tighter.
+        // Portrait floors the zoom higher (don't shrink to fit a far-away dummy) and allows a
+        // closer max so a lone player on mobile fills the screen.
+        let (zmin, zmax) = if portrait { (0.9, 1.7) } else { (0.65, 1.35) };
+        let fit = (view.x / span_x).min(view.y / span_y).clamp(zmin, zmax);
+        // Keep the focus near the stage so a launched player doesn't drag the view into the void.
+        // Portrait pans further toward the edges so following the local player actually works.
+        let (cx0, cx1) = if portrait { (250.0, 950.0) } else { (350.0, 850.0) };
+        let target = Vector2::new(focus.x.clamp(cx0, cx1), focus.y.clamp(250.0, 640.0));
+        let zoom = Vector2::splat(fit);
+        let k = 0.12; // ease factor per frame
+        let next_pos = cam.get_position().lerp(target, k);
+        let next_zoom = cam.get_zoom().lerp(zoom, k);
+        cam.set_position(next_pos);
+        cam.set_zoom(next_zoom);
+    }
+
+    pub(super) fn update_hud(&mut self) {
+        let s = self.state.get();
+        let active = s.active as usize;
+        let view = self.base().get_viewport_rect().size;
+        // Lay the panels out evenly across the bottom strip; slot 0 hugs the left, the last slot the
+        // right, the rest spaced between. Dormant slots (>= active) are hidden.
+        let y = view.y - 150.0;
+        let span = (view.x - 300.0).max(0.0); // inset both ends so the chips clear the screen edges
+        for k in 0..sim::MAX_PLAYERS {
+            let Some(mut l) = self.hud[k].clone() else { continue };
+            if k >= active {
+                l.set_visible(false);
+                continue;
+            }
+            l.set_visible(true);
+            let name = self.player_name(k);
+            let pct = s.fighters[k].damage.round() as i32;
+            l.set_text(&format!("{name}\n{pct}%"));
+            let danger = (s.fighters[k].damage / 150.0).clamp(0.0, 1.0);
+            l.add_theme_color_override("font_color", Color::from_rgb(1.0, 1.0 - danger, 1.0 - danger));
+            let t = if active <= 1 { 0.0 } else { k as f32 / (active - 1) as f32 };
+            l.set_position(Vector2::new(70.0 + t * span, y));
+        }
+    }
+
+    /// Nametag/HUD text for fighter `idx`. In netplay the local fighter is `local_handle` (0 for
+    /// host, 1 for guest), not always slot 0. The remote slot uses `peer_identity` if received, else
+    /// falls back to the generic "Pn" label. Cosmetic only.
+    pub(super) fn player_name(&self, idx: usize) -> String {
+        if idx == self.local_handle {
+            self.identity.get_cloned().name
+        } else if idx == 1 - self.local_handle {
+            self.peer_identity.as_ref().map(|id| id.name.clone()).unwrap_or_else(|| slot_name(idx))
+        } else {
+            slot_name(idx)
+        }
+    }
+
+    /// Slot color for fighter `idx`. Local fighter wears the live identity color; the remote slot
+    /// wears `peer_identity.color` if received, else the fixed slot palette. Cosmetic only.
+    pub(super) fn slot_tint(&self, idx: usize) -> Color {
+        if idx == self.local_handle {
+            self.identity.get_cloned().color
+        } else if idx == 1 - self.local_handle {
+            self.peer_identity.as_ref().map(|id| id.color).unwrap_or_else(|| slot_color(idx))
+        } else {
+            slot_color(idx)
+        }
+    }
+
+    /// Drive every live fighter's sprite, hiding the dormant slots (>= active). Slot 0 is the node's
+    /// own child, so it tracks the node position; slots 1.. are world-space siblings positioned here.
+    pub(super) fn render_fighters(&mut self, s: &SimState) {
+        let active = s.active as usize;
+        for k in 0..active {
+            self.render_fighter(k, &s.fighters[k]);
+        }
+        for k in active..sim::MAX_PLAYERS {
+            if let Some(mut a) = self.sprites[k].clone() {
+                a.set_visible(false);
+            }
+        }
+    }
+
+    /// Drive one fighter's sprite: clip for the state, flip by facing, slot tint, and (for the
+    /// world-space siblings, slot != 0) the feet position. Green tint while intangible — the
+    /// universal "you can't be hit" read.
+    pub(super) fn render_fighter(&mut self, idx: usize, f: &Fighter) {
+        let Some(mut a) = self.sprites[idx].clone() else { return };
+        a.set_visible(true);
+        if idx != 0 {
+            a.set_global_position(gv(f.pos)); // slot 0 tracks the node; siblings position here
+        }
+        let clip = resolve_clip(&a, clip_for(f));
+        if a.get_animation() != clip {
+            a.play_ex().name(&clip).done(); // only restart when the clip actually changes
+        }
+        sync_attack_frame(&mut a, f, &self.tune.get());
+        a.set_flip_h(f.facing < 0.0); // frog faces right by default
+        a.set_rotation(wall_tilt(f));
+        a.set_scale(Vector2::splat(self.base_scale[idx] * impact_pop(f))); // squash-pop on a connect
+        a.set_modulate(sprite_tint(f, self.slot_tint(idx)));
+    }
+
+    /// Persist the identity when the panel changes it, and refresh P1's nametag to match.
+    pub(super) fn sync_identity(&mut self) {
+        let id = self.identity.get_cloned();
+        if id == self.saved_identity {
+            return;
+        }
+        save_identity(&id);
+        // Local fighter's tag wears the live name + color; every tag shares the local player's font size.
+        let local = self.local_handle;
+        for (k, tag) in self.tags.iter().enumerate() {
+            let Some(mut tag) = tag.clone() else { continue };
+            if k == local {
+                tag.set_text(&id.name);
+                tag.add_theme_color_override("font_color", id.color);
+            }
+            tag.add_theme_font_size_override("font_size", id.font_px);
+        }
+        self.saved_identity = id;
+    }
+
+    /// Apply the character picks to the live sprites. Cosmetic: roster index rides the SDP handshake
+    /// (display-only, never folds into the checksum), so swapping can't desync. In a net match the
+    /// local pick (charsel[0]) paints THIS peer's slot (`local_handle`) and the peer's pick (`peer_char`
+    /// from the handshake) paints the remote slot; in local hotseat each charsel entry paints its slot.
+    /// Clamps to the roster and rebuilds frames/scale/offset only on slots that actually changed.
+    pub(super) fn sync_charsel(&mut self) {
+        let roster = roster();
+        let clamp = |v: i64| (v.max(0) as usize).min(roster.len() - 1);
+        let want = self.charsel.get_cloned();
+
+        let mut desired = self.characters;
+        if self.net.is_some() {
+            let local = self.local_handle.min(1);
+            desired[local] = clamp(want[0]);
+            if let Some(pc) = self.peer_char {
+                desired[1 - local] = pc.min(roster.len() - 1);
+            }
+        } else {
+            for slot in 0..want.len().min(desired.len()) {
+                desired[slot] = clamp(want[slot]);
+            }
+        }
+
+        for slot in 0..desired.len() {
+            if desired[slot] == self.characters[slot] {
+                continue;
+            }
+            self.characters[slot] = desired[slot];
+            let c = &roster[desired[slot]];
+            if let Some(mut a) = self.sprites[slot].clone() {
+                apply_character(&mut a, c);
+                self.base_scale[slot] = c.scale;
+            }
+        }
+    }
+
+    /// Hover each live fighter's nametag a fixed height over its head; hide the dormant slots.
+    /// Refreshes text and color every frame so the peer's tag shows their name+color as soon as
+    /// `peer_identity` arrives from the SDP handshake (no separate change-detection needed).
+    pub(super) fn place_tags(&mut self) {
+        let s = self.state.get();
+        let active = s.active as usize;
+        for k in 0..sim::MAX_PLAYERS {
+            let Some(mut tag) = self.tags[k].clone() else { continue };
+            if k >= active {
+                tag.set_visible(false);
+                continue;
+            }
+            tag.set_visible(true);
+            tag.set_text(&self.player_name(k));
+            tag.add_theme_color_override("font_color", self.slot_tint(k));
+            place_tag(&mut tag, s.fighters[k].pos);
+        }
+        self.place_edge_tags();
+    }
+
+    /// Show a screen-edge chip for any fighter launched out of view: name + a pointer arrow toward
+    /// them + the off-screen distance. Hidden while the fighter is on-screen (the world nametag
+    /// covers that case). Uses the live camera transform to map world feet -> screen pixels.
+    pub(super) fn place_edge_tags(&mut self) {
+        let Some(cam) = self.cam.clone() else { return };
+        let s = self.state.get();
+        let view = self.base().get_viewport_rect().size;
+        let cam_c = cam.get_position();
+        let zoom = cam.get_zoom();
+        let active = s.active as usize;
+        let names: Vec<String> = (0..sim::MAX_PLAYERS).map(|k| self.player_name(k)).collect();
+        const M: f32 = 56.0; // keep the chip this far inside the screen edge
+        for k in 0..sim::MAX_PLAYERS {
+            let Some(tag) = self.edge_tags[k].as_mut() else { continue };
+            if k >= active {
+                tag.set_visible(false);
+                continue;
+            }
+            let world = gv(s.fighters[k].pos);
+            let screen = (world - cam_c) * zoom + view * 0.5;
+            let off = screen.x < M || screen.x > view.x - M || screen.y < M || screen.y > view.y - M;
+            if !off {
+                tag.set_visible(false);
+                continue;
+            }
+            // dominant off-screen direction picks the arrow; distance is the raw off-stage pixels.
+            let dx = if screen.x < M { M - screen.x } else if screen.x > view.x - M { screen.x - (view.x - M) } else { 0.0 };
+            let dy = if screen.y < M { M - screen.y } else if screen.y > view.y - M { screen.y - (view.y - M) } else { 0.0 };
+            let arrow = if dy >= dx {
+                if screen.y < M { "▲" } else { "▼" }
+            } else if screen.x < M {
+                "◀"
+            } else {
+                "▶"
+            };
+            let dist = dx.max(dy).round() as i32;
+            tag.set_text(&format!("{arrow} {} {dist}", names[k]));
+            tag.set_visible(true);
+            let sz = tag.get_size();
+            let px = (screen.x - sz.x * 0.5).clamp(M, view.x - M - sz.x);
+            let py = (screen.y - sz.y * 0.5).clamp(M, view.y - M - sz.y);
+            tag.set_position(Vector2::new(px, py));
+        }
+    }
+}
