@@ -5,7 +5,9 @@
 
 use smash_core::world::fold::{fold, World};
 use smash_core::world::store::{Slot, WorldStore};
-use smash_core::world::{AssetId, BuildVersion, EventId, PlayerId, Seed, Seq, StageId, WorldEvent, WorldId};
+use smash_core::world::{
+    AssetId, BuildVersion, EventId, PlayerId, Seed, Seq, StageId, WorldEvent, WorldId,
+};
 use smash_core::Tune;
 
 /// Genesis build of a home world. Bumping it is a namespace split (new `WorldId`), so it is pinned.
@@ -42,7 +44,13 @@ impl<S: WorldStore> WorldRuntime<S> {
         // publish is idempotent (re-attach on disk / INSERT OR IGNORE): create once, re-open after.
         let current = store.publish(&home_seed(owner));
         let head = store.head(current);
-        WorldRuntime { store, current, head, owner, auto_accum: 0.0 }
+        WorldRuntime {
+            store,
+            current,
+            head,
+            owner,
+            auto_accum: 0.0,
+        }
     }
 
     pub fn owner(&self) -> PlayerId {
@@ -103,7 +111,12 @@ impl<S: WorldStore> WorldRuntime<S> {
     pub fn save_slot(&mut self, label: &str, at_ms: u64) -> Slot {
         let head = self.head.unwrap_or(GENESIS);
         let seq = Seq(self.store.since(self.current, None).len() as u64);
-        let slot = Slot { label: label.to_string(), at_ms, head, seq };
+        let slot = Slot {
+            label: label.to_string(),
+            at_ms,
+            head,
+            seq,
+        };
         self.store.put_slot(self.current, &slot);
         slot
     }
@@ -142,8 +155,11 @@ impl<S: WorldStore> WorldRuntime<S> {
 
     /// Drop the oldest `auto ` saves beyond `MAX_AUTOSAVES`. Manual saves are untouched.
     fn prune_autos(&mut self) {
-        let mut autos: Vec<Slot> =
-            self.slots().into_iter().filter(|s| s.label.starts_with(AUTO_PREFIX)).collect();
+        let mut autos: Vec<Slot> = self
+            .slots()
+            .into_iter()
+            .filter(|s| s.label.starts_with(AUTO_PREFIX))
+            .collect();
         autos.sort_by_key(|s| s.at_ms);
         let excess = autos.len().saturating_sub(MAX_AUTOSAVES);
         for s in autos.into_iter().take(excess) {
@@ -161,6 +177,11 @@ fn home_seed(owner: PlayerId) -> Seed {
         rules: Tune::default(),
         stage: StageId::DEFAULT,
         bg: None,
-        authored: vec![WorldEvent::PlayerJoin { player: owner, name: String::new(), color: 0, char_pick: 0 }],
+        authored: vec![WorldEvent::PlayerJoin {
+            player: owner,
+            name: String::new(),
+            color: 0,
+            char_pick: 0,
+        }],
     }
 }

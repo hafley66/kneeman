@@ -113,11 +113,16 @@ pub enum Act {
     /// held gun + attack: spawn its projectile. `auto` = held, not a fresh tap (weaker).
     /// `aim` = unit c-stick direction when the gun aims (ItemLogic.aims) and the stick is
     /// deflected; ZERO = fire along facing.
-    Fire { auto: bool, aim: Vector2 },
-    Drop,                // held item + neutral grab: detach to the ground (the gentle toss)
-    Pickup,              // empty hands + attack over an item: claim it (else attack jabs)
-    Draw,                // held pen + attack: lay a node on the owner's ink path this frame
-    Throw { dir: ThrowDir }, // held item + directional grab: launch it as a live projectile
+    Fire {
+        auto: bool,
+        aim: Vector2,
+    },
+    Drop,   // held item + neutral grab: detach to the ground (the gentle toss)
+    Pickup, // empty hands + attack over an item: claim it (else attack jabs)
+    Draw,   // held pen + attack: lay a node on the owner's ink path this frame
+    Throw {
+        dir: ThrowDir,
+    }, // held item + directional grab: launch it as a live projectile
 }
 
 /// Directional item throw (Smash-style). Neutral grab is the soft toss (`Act::Drop`); a real stick
@@ -271,12 +276,12 @@ pub struct Fighter {
     // smash-input flick memory: frames since the stick last crossed into the hard zone (255 = stale).
     // An attack press while the matching age is fresh reads as a smash, not a tilt — the classic
     // flick-vs-hold split that works on both analog sticks and digital keyboards.
-    pub flick_x_age: u8,       // horizontal flick age
-    pub flick_y_age: u8,       // vertical flick age (sign read off the live stick at the press)
+    pub flick_x_age: u8,        // horizontal flick age
+    pub flick_y_age: u8,        // vertical flick age (sign read off the live stick at the press)
     pub stick_was_hard_x: bool, // |dir| was past DASH_THRESH last frame (edge detector state)
     pub stick_was_hard_y: bool, // |aim_y| was past DASH_THRESH last frame
-    pub cstick_held: bool,      // c-stick was deflected last frame (edge detector for Strong/Aerial)
-    pub b_reversed: bool,       // this special already spent its one B-reverse (reset on entry)
+    pub cstick_held: bool, // c-stick was deflected last frame (edge detector for Strong/Aerial)
+    pub b_reversed: bool,  // this special already spent its one B-reverse (reset on entry)
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -638,7 +643,10 @@ fn ink_hits_fighters(n: &mut SimState, np: usize, t: &Tune) {
                     kb_scale: 1.0,
                     hitlag_bonus: 4,
                     interrupt: true,
-                    aim: Aim::Carry { vel: p.vel, up: 0.5 },
+                    aim: Aim::Carry {
+                        vel: p.vel,
+                        up: 0.5,
+                    },
                 },
                 c,
                 t,

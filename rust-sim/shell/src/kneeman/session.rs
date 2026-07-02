@@ -33,7 +33,6 @@ fn url_escape(s: &str) -> String {
     out
 }
 
-
 impl KneeMan {
     /// Ping the relay's /status to learn the live build, and (if mid-match) re-trade the peer hash.
     /// Called on focus-in so a tab woken after a deploy notices it's running stale code.
@@ -63,7 +62,11 @@ impl KneeMan {
         }
         let color = Color::from_html(color_html.as_str())
             .unwrap_or_else(|| slot_color(1 - self.local_handle.min(1)));
-        self.peer_identity = Some(Identity { name, color, font_px: 32 });
+        self.peer_identity = Some(Identity {
+            name,
+            color,
+            font_px: 32,
+        });
     }
 
     /// Once per frame: heartbeat the live phase/channel while connected (so a stall shows as repeated
@@ -153,10 +156,16 @@ impl KneeMan {
     pub(super) fn toast_phase(&self, from: Phase, to: Phase) {
         use crate::toast::{push, ToastKind};
         let (kind, text) = match (from, to) {
-            (Phase::Signaling, Phase::Running) => (ToastKind::Success, "Connected to your opponent"),
+            (Phase::Signaling, Phase::Running) => {
+                (ToastKind::Success, "Connected to your opponent")
+            }
             (Phase::Reconnecting, Phase::Running) => (ToastKind::Success, "Reconnected"),
-            (Phase::Running, Phase::Reconnecting) => (ToastKind::Warn, "Connection lost, reconnecting…"),
-            (Phase::Reconnecting, Phase::Offline) => (ToastKind::Error, "Reconnect timed out. You are offline."),
+            (Phase::Running, Phase::Reconnecting) => {
+                (ToastKind::Warn, "Connection lost, reconnecting…")
+            }
+            (Phase::Reconnecting, Phase::Offline) => {
+                (ToastKind::Error, "Reconnect timed out. You are offline.")
+            }
             (Phase::Running, Phase::Offline) => (ToastKind::Error, "Disconnected"),
             _ => return,
         };
@@ -306,7 +315,10 @@ impl KneeMan {
         if self.phase != Phase::Offline {
             return;
         }
-        self.room = Some(Room { code: key.to_string(), deadline_ms: None });
+        self.room = Some(Room {
+            code: key.to_string(),
+            deadline_ms: None,
+        });
         self.resume_snapshot = None;
         self.got_resume = false;
         self.got_tune = false;
@@ -382,7 +394,9 @@ impl KneeMan {
             let mut v = Vec::new();
             for _ in 0..ws.get_available_packet_count() {
                 let pkt = ws.get_packet();
-                v.push(GString::from(String::from_utf8_lossy(pkt.as_slice()).as_ref()));
+                v.push(GString::from(
+                    String::from_utf8_lossy(pkt.as_slice()).as_ref(),
+                ));
             }
             v
         };
@@ -425,7 +439,11 @@ impl KneeMan {
             "offer" => {
                 self.sig.offer_in += 1;
                 self.note_peer_build(rtc::dget_str(&d, "hash"));
-                self.note_peer_identity(rtc::dget_str(&d, "pname"), rtc::dget_str(&d, "pcolor"), rtc::dget_int_or(&d, "pchar", -1));
+                self.note_peer_identity(
+                    rtc::dget_str(&d, "pname"),
+                    rtc::dget_str(&d, "pcolor"),
+                    rtc::dget_int_or(&d, "pchar", -1),
+                );
                 let sdp = rtc::dget_str(&d, "sdp");
                 if let Some(mut pc) = self.pc.clone() {
                     pc.set_remote_description("offer", &sdp);
@@ -435,7 +453,11 @@ impl KneeMan {
             "answer" => {
                 self.sig.answer_in += 1;
                 self.note_peer_build(rtc::dget_str(&d, "hash"));
-                self.note_peer_identity(rtc::dget_str(&d, "pname"), rtc::dget_str(&d, "pcolor"), rtc::dget_int_or(&d, "pchar", -1));
+                self.note_peer_identity(
+                    rtc::dget_str(&d, "pname"),
+                    rtc::dget_str(&d, "pcolor"),
+                    rtc::dget_int_or(&d, "pchar", -1),
+                );
                 let sdp = rtc::dget_str(&d, "sdp");
                 if let Some(mut pc) = self.pc.clone() {
                     pc.set_remote_description("answer", &sdp);
@@ -455,7 +477,10 @@ impl KneeMan {
             "room" => {
                 let code = rtc::dget_str(&d, "code");
                 if !code.is_empty() && self.room.is_none() {
-                    self.room = Some(Room { code, deadline_ms: None });
+                    self.room = Some(Room {
+                        code,
+                        deadline_ms: None,
+                    });
                 }
             }
             // Reconnect resume: the host ships the sim state to start the rebuilt session from. The
@@ -491,12 +516,21 @@ impl KneeMan {
         self.ice_typ_seen = 0;
         // Log whether TURN is armed for THIS peer session (creds fetched by now?) so the tail correlates
         // a relay fallback with a successful connect. 0 => STUN-only (boot fetch missed / TURN disabled).
-        crate::analytics::log("peer_setup", &format!(r#","role":"{role:?}","turn":{}"#, rtc::turn_url_count()));
+        crate::analytics::log(
+            "peer_setup",
+            &format!(r#","role":"{role:?}","turn":{}"#, rtc::turn_url_count()),
+        );
 
         let cfg = rtc::ice_config();
         // DEBUG: log the exact JSON Godot will hand to `new RTCPeerConnection(JSON.parse(...))`, so the
         // tail shows whether the TURN entries (with creds) actually reach the browser or get dropped.
-        crate::analytics::log("ice_cfg", &format!(r#","json":{}"#, crate::analytics::jstr(&rtc::to_json(&cfg).to_string())));
+        crate::analytics::log(
+            "ice_cfg",
+            &format!(
+                r#","json":{}"#,
+                crate::analytics::jstr(&rtc::to_json(&cfg).to_string())
+            ),
+        );
         let mut pc = WebRtcPeerConnection::new_gd();
         pc.initialize_ex().configuration(&cfg).done();
 
@@ -531,7 +565,10 @@ impl KneeMan {
                 if let Some(mut ws) = self.ws.clone() {
                     ws.send_text(&rtc::to_json(&d));
                 }
-                self.room = Some(Room { code, deadline_ms: None });
+                self.room = Some(Room {
+                    code,
+                    deadline_ms: None,
+                });
             } else if let Some(snap) = self.resume_snapshot {
                 // Reconnect: ship our snapshot so both peers rebuild the session from the same state.
                 let mut d = VarDictionary::new();
@@ -565,7 +602,9 @@ impl KneeMan {
     pub(super) fn begin_session(&mut self) {
         let Some(role) = self.role else { return };
         let (local_handle, remote) = role.handles();
-        let Some(channel) = self.channel.clone() else { return };
+        let Some(channel) = self.channel.clone() else {
+            return;
+        };
         let socket = RtcSocket { channel, remote };
         match start_p2p::<Smash, _>(local_handle, remote, socket, rtc::INPUT_DELAY) {
             Ok(session) => {
@@ -579,7 +618,11 @@ impl KneeMan {
                 self.local_handle = local_handle;
                 // ggrs handle assignment + build compat, the moment the session is born: this is where
                 // "world init'd but not playing" is decided (mode A never reaches here, mode B does).
-                let room = self.room.as_ref().map(|r| r.code.clone()).unwrap_or_default();
+                let room = self
+                    .room
+                    .as_ref()
+                    .map(|r| r.code.clone())
+                    .unwrap_or_default();
                 let peer_build = self.peer_build.clone().unwrap_or_default();
                 crate::analytics::log(
                     "session_begin",
@@ -597,7 +640,10 @@ impl KneeMan {
                 godot_print!("netplay: channel open, rollback running (handle {local_handle})");
             }
             Err(e) => {
-                crate::analytics::log("session_fail", &format!(r#","err":{}"#, crate::analytics::jstr(&format!("{e:?}"))));
+                crate::analytics::log(
+                    "session_fail",
+                    &format!(r#","err":{}"#, crate::analytics::jstr(&format!("{e:?}"))),
+                );
                 godot_error!("netplay: session start failed: {e:?}");
                 self.reset_offline();
             }

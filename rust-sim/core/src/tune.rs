@@ -149,7 +149,7 @@ pub struct Tune {
     pub dair_threshold: f32, // |aim_y| past this (and steeper than horizontal) picks dair/uair
     pub smash_window: i64, // attack within this many frames of a hard stick flick = smash, not tilt
     pub b_rev_window: i64, // frames into a special where a back-flick still B-reverses it
-    pub autohop_dmg: f32,    // damage multiplier for auto-short-hop aerials (jump+attack macro)
+    pub autohop_dmg: f32,  // damage multiplier for auto-short-hop aerials (jump+attack macro)
     pub di_max_angle: f32, // max degrees the victim's stick can rotate a launch trajectory (survival DI)
     pub coyote_frames: i64, // grace window after walking off an edge to still get a full grounded jump
     pub plat_drop_window: i64, // soft-platform drop tilt-window: frames a Down tap waits before

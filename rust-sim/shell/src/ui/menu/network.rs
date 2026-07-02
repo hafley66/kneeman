@@ -33,12 +33,21 @@ impl Screen for Network {
         let offline = net.phase == "offline";
 
         // Prominent online/offline chip.
-        let chip_label = if offline { "OFFLINE" } else { &format!("ONLINE  ·  {}", net.phase) };
+        let chip_label = if offline {
+            "OFFLINE"
+        } else {
+            &format!("ONLINE  ·  {}", net.phase)
+        };
         ui.horizontal(|ui| {
             egui::Frame::NONE
                 .fill(phase_chip_color(offline))
                 .corner_radius(egui::CornerRadius::same(6))
-                .inner_margin(egui::Margin { left: 10, right: 10, top: 4, bottom: 4 })
+                .inner_margin(egui::Margin {
+                    left: 10,
+                    right: 10,
+                    top: 4,
+                    bottom: 4,
+                })
                 .show(ui, |ui| {
                     ui.label(RichText::new(chip_label).strong().color(Color32::WHITE));
                 });
@@ -47,7 +56,10 @@ impl Screen for Network {
         ui.add_space(4.0);
         if !offline {
             ui.label(format!("role: {}   ·   handle: {}", net.role, net.handle));
-            ui.label(format!("signaling: {}   ·   channel: {}", net.ws, net.channel));
+            ui.label(format!(
+                "signaling: {}   ·   channel: {}",
+                net.ws, net.channel
+            ));
         }
 
         // Version / relay ping status line.
@@ -66,9 +78,13 @@ impl Screen for Network {
             );
         } else {
             ui.label(
-                RichText::new(format!("build {}  ·  relay {}", net.build_hash, crate::rtc::status_url()))
-                    .small()
-                    .weak(),
+                RichText::new(format!(
+                    "build {}  ·  relay {}",
+                    net.build_hash,
+                    crate::rtc::status_url()
+                ))
+                .small()
+                .weak(),
             );
         }
 
@@ -101,7 +117,11 @@ impl Screen for Network {
             }
             if !cx.push_status.is_empty() {
                 let good = cx.push_status.starts_with("pinging");
-                let col = if good { Color32::from_rgb(120, 200, 130) } else { Color32::from_rgb(230, 180, 70) };
+                let col = if good {
+                    Color32::from_rgb(120, 200, 130)
+                } else {
+                    Color32::from_rgb(230, 180, 70)
+                };
                 let prefix = if good { "✅ " } else { "" };
                 ui.label(RichText::new(format!("{prefix}{}", cx.push_status)).color(col));
             }
@@ -128,17 +148,27 @@ impl Screen for Network {
                     ui.label(&row.host);
                     let full = row.active >= row.cap;
                     ui.label(
-                        RichText::new(format!("{}/{}", row.active, row.cap))
-                            .color(if full { Color32::from_rgb(230, 90, 80) } else { Color32::GRAY }),
+                        RichText::new(format!("{}/{}", row.active, row.cap)).color(if full {
+                            Color32::from_rgb(230, 90, 80)
+                        } else {
+                            Color32::GRAY
+                        }),
                     );
                     match row.ttl_remaining_secs(now) {
-                        Some(s) => ui.label(RichText::new(format!("culls {s}s")).color(ttl_color(s))),
-                        None => ui.label(RichText::new("live").color(Color32::from_rgb(120, 200, 130))),
+                        Some(s) => {
+                            ui.label(RichText::new(format!("culls {s}s")).color(ttl_color(s)))
+                        }
+                        None => {
+                            ui.label(RichText::new("live").color(Color32::from_rgb(120, 200, 130)))
+                        }
                     };
                     if row.host == "you" {
                         // Own lobby: render a disabled chip so the column is still filled.
                         ui.add_enabled(false, egui::Button::new("Joined").small());
-                    } else if ui.add_enabled(!full, egui::Button::new("Join").small()).clicked() {
+                    } else if ui
+                        .add_enabled(!full, egui::Button::new("Join").small())
+                        .clicked()
+                    {
                         out.push(Intent::JoinLobby(row.key.clone()));
                     }
                     ui.end_row();

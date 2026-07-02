@@ -55,7 +55,10 @@ pub fn jstr(s: &str) -> String {
 /// `r#","phase":"running","room":"lobby-x""#`, or `""` for none. Values must be pre-escaped.
 pub fn log(kind: &str, extra: &str) {
     let cs = crate::net::now_ms();
-    let line = format!(r#"{{"ev":"{kind}","sid":"{}","cs":{cs}{extra}}}"#, session_id());
+    let line = format!(
+        r#"{{"ev":"{kind}","sid":"{}","cs":{cs}{extra}}}"#,
+        session_id()
+    );
     BUF.with(|b| {
         let mut v = b.borrow_mut();
         if v.len() >= BUF_CAP {

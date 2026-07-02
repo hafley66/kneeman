@@ -41,7 +41,10 @@ pub(crate) fn make_tag(name: &str, color: Color, font_px: i32) -> Gd<Label> {
     l.add_theme_font_size_override("font_size", font_px);
     l.add_theme_color_override("font_color", color);
     l.add_theme_constant_override("outline_size", 6);
-    l.add_theme_color_override("font_outline_color", Color::from_rgba(0.05, 0.06, 0.10, 0.92));
+    l.add_theme_color_override(
+        "font_outline_color",
+        Color::from_rgba(0.05, 0.06, 0.10, 0.92),
+    );
     l.set_z_index(100); // above the sprites
     l
 }
@@ -53,7 +56,10 @@ pub(crate) fn make_edge_tag(color: Color) -> Gd<Label> {
     l.add_theme_font_size_override("font_size", 26);
     l.add_theme_color_override("font_color", color);
     l.add_theme_constant_override("outline_size", 5);
-    l.add_theme_color_override("font_outline_color", Color::from_rgba(0.04, 0.05, 0.09, 0.95));
+    l.add_theme_color_override(
+        "font_outline_color",
+        Color::from_rgba(0.04, 0.05, 0.09, 0.95),
+    );
     let mut bg = godot::classes::StyleBoxFlat::new_gd();
     bg.set_bg_color(Color::from_rgba(0.08, 0.10, 0.16, 0.85));
     bg.set_corner_radius_all(8);
@@ -70,7 +76,10 @@ pub(crate) fn make_hud_label(color: Color) -> Gd<Label> {
     l.add_theme_font_size_override("font_size", 38);
     l.add_theme_color_override("font_color", color);
     l.add_theme_constant_override("outline_size", 8);
-    l.add_theme_color_override("font_outline_color", Color::from_rgba(0.04, 0.05, 0.09, 0.95));
+    l.add_theme_color_override(
+        "font_outline_color",
+        Color::from_rgba(0.04, 0.05, 0.09, 0.95),
+    );
     let mut bg = godot::classes::StyleBoxFlat::new_gd();
     bg.set_bg_color(Color::from_rgba(0.07, 0.09, 0.14, 0.80));
     bg.set_corner_radius_all(8);
@@ -156,10 +165,39 @@ pub(crate) fn clip_for(f: &Fighter) -> &'static str {
 /// one of them is reported once at load, not discovered as a blank frame mid-match. Keep in sync with
 /// `clip_for` (adding a state there with a new clip name means adding it here).
 const ALL_CLIPS: &[&str] = &[
-    "idle", "walk", "run", "skid", "crouch", "jump", "fall", "hang", "climb", "jab", "nair", "fair",
-    "bair", "uair", "dair", "dtilt", "ftilt", "utilt", "fstrong", "ustrong", "dstrong", "dattack",
-    "dashstart", "dashturn", "landinglag", "roll_forward", "tech", "pratfall", "nspecial",
-    "fspecial", "uspecial", "dspecial", "wallbounce",
+    "idle",
+    "walk",
+    "run",
+    "skid",
+    "crouch",
+    "jump",
+    "fall",
+    "hang",
+    "climb",
+    "jab",
+    "nair",
+    "fair",
+    "bair",
+    "uair",
+    "dair",
+    "dtilt",
+    "ftilt",
+    "utilt",
+    "fstrong",
+    "ustrong",
+    "dstrong",
+    "dattack",
+    "dashstart",
+    "dashturn",
+    "landinglag",
+    "roll_forward",
+    "tech",
+    "pratfall",
+    "nspecial",
+    "fspecial",
+    "uspecial",
+    "dspecial",
+    "wallbounce",
 ];
 
 /// Where a missing clip falls back to. `clip_for` names a rich set of poses; a character need only
@@ -203,7 +241,9 @@ pub(crate) fn clip_fallback(name: &str) -> &'static str {
 /// a malformed chain can never spin. This is the generic safety net: `clip_for` may name a clip the
 /// current character has no art for, and this picks the nearest pose it does have.
 pub(crate) fn resolve_clip(a: &Gd<AnimatedSprite2D>, want: &str) -> StringName {
-    let Some(sf) = a.get_sprite_frames() else { return StringName::from(want) };
+    let Some(sf) = a.get_sprite_frames() else {
+        return StringName::from(want);
+    };
     let mut name = want;
     for _ in 0..ALL_CLIPS.len() + 1 {
         if sf.has_animation(&StringName::from(name)) {
@@ -224,8 +264,12 @@ pub(crate) fn resolve_clip(a: &Gd<AnimatedSprite2D>, want: &str) -> StringName {
 /// non-attacks (they keep their looping playback) and for single-frame clips. This is the hook that
 /// makes genuine multi-frame attack animations land on-window; richer per-attack art just drops in.
 pub(crate) fn sync_attack_frame(a: &mut Gd<AnimatedSprite2D>, f: &Fighter, t: &Tune) {
-    let Some(atk) = sim::attack_for(t, f.state) else { return };
-    let Some(sf) = a.get_sprite_frames() else { return };
+    let Some(atk) = sim::attack_for(t, f.state) else {
+        return;
+    };
+    let Some(sf) = a.get_sprite_frames() else {
+        return;
+    };
     let name = a.get_animation();
     let n = sf.get_frame_count(&name);
     if n <= 1 {
@@ -296,23 +340,34 @@ pub(crate) fn build_frames(c: &Character) -> Gd<SpriteFrames> {
         sf.set_animation_loop(name, clip.looped);
         match &c.sheet {
             Sheet::Strip { frame_px } => {
-                if let Some(sheet) = try_tex(&format!("res://assets/{}/{}.png", c.dir, clip.files[0])) {
+                if let Some(sheet) =
+                    try_tex(&format!("res://assets/{}/{}.png", c.dir, clip.files[0]))
+                {
                     // Cell width: explicit, else texture width / frame count. Cell height = full strip
                     // height, so non-square frames (common in Rivals rips) slice correctly.
                     let frames = clip.frames.max(1);
-                    let fw = if *frame_px > 0.0 { *frame_px } else { sheet.get_width() as f32 / frames as f32 };
+                    let fw = if *frame_px > 0.0 {
+                        *frame_px
+                    } else {
+                        sheet.get_width() as f32 / frames as f32
+                    };
                     let fh = sheet.get_height() as f32;
                     for i in 0..frames {
                         let mut at = AtlasTexture::new_gd();
                         at.set_atlas(&sheet);
-                        at.set_region(Rect2::new(Vector2::new(i as f32 * fw, 0.0), Vector2::new(fw, fh)));
+                        at.set_region(Rect2::new(
+                            Vector2::new(i as f32 * fw, 0.0),
+                            Vector2::new(fw, fh),
+                        ));
                         sf.add_frame(name, &at.upcast::<Texture2D>());
                     }
                 }
             }
             Sheet::Poses { prefix } => {
                 for f in &clip.files {
-                    if let Some(tex) = try_tex(&format!("res://assets/{}/{}_{}.png", c.dir, prefix, f)) {
+                    if let Some(tex) =
+                        try_tex(&format!("res://assets/{}/{}_{}.png", c.dir, prefix, f))
+                    {
                         sf.add_frame(name, &tex);
                     }
                 }
@@ -332,7 +387,10 @@ pub(crate) fn build_frames(c: &Character) -> Gd<SpriteFrames> {
 /// at build; never panics — the game still runs on whatever art is present.
 pub(crate) fn validate_character(c: &Character, sf: &Gd<SpriteFrames>) {
     if !sf.has_animation(&StringName::from("idle")) {
-        godot_error!("anim: character '{}' has no 'idle' clip — fallbacks have no terminal", c.dir);
+        godot_error!(
+            "anim: character '{}' has no 'idle' clip — fallbacks have no terminal",
+            c.dir
+        );
     }
     for &want in ALL_CLIPS {
         if sf.has_animation(&StringName::from(want)) {

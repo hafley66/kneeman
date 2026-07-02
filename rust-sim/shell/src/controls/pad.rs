@@ -75,7 +75,10 @@ mod tests {
     fn tap_jump_fires_on_up_flick_then_not_on_hold() {
         let mut mem = PadMemory::default();
         assert!(!mem.frame(&RawPad::default()).jump, "neutral never jumps");
-        let up = RawPad { move_y: -1.0, ..Default::default() };
+        let up = RawPad {
+            move_y: -1.0,
+            ..Default::default()
+        };
         assert!(mem.frame(&up).jump, "flick into hard-up taps jump");
         assert!(!mem.frame(&up).jump, "held up has no fresh edge, no jump");
     }
@@ -83,7 +86,10 @@ mod tests {
     #[test]
     fn button_jump_passes_through() {
         let mut mem = PadMemory::default();
-        let raw = RawPad { jump_pressed: true, ..Default::default() };
+        let raw = RawPad {
+            jump_pressed: true,
+            ..Default::default()
+        };
         assert!(mem.frame(&raw).jump);
     }
 

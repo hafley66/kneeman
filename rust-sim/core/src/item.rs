@@ -137,6 +137,8 @@ pub enum ItemKind {
     Bomb, // the arcing explosive a BobGun fires; detonates on contact or fuse with radial knockback
     Pen,  // drawing tool: hold + attack to lay down an ink path (the tool is in `Item.tool`)
     TetrisGun, // lobs a whole closed tetromino ink body — instantly standable, strikeable terrain
+    InkGun, // drawn-shot gun: c-stick aims the anchor, hold A to draw a shape riding the hand,
+          // release to fire it as an impulsed ink body (plans/body-bus.md step 8)
 }
 
 impl ItemKind {
@@ -162,7 +164,7 @@ impl ItemKind {
 
     /// Held in hand on pickup (gun or pen): follows the hand, drops on grab/death.
     pub fn is_held_tool(self) -> bool {
-        self.is_gun() || self.is_pen()
+        self.is_gun() || self.is_pen() || self == ItemKind::InkGun
     }
 }
 
@@ -243,6 +245,13 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         stroke: 0,
     },
     ItemCard {
+        kind: ItemKind::InkGun,
+        name: "Ink Gun",
+        blurb: "aim with c-stick, hold attack to draw, release to fire the shape",
+        tool: ToolKind::TrailPen, // unused: anchored drawing has its own cursor
+        stroke: 0,
+    },
+    ItemCard {
         kind: ItemKind::TetrisGun,
         name: "Tetris Gun",
         blurb: "lobs a big blocky boy — stand on it, smack it away",
@@ -295,6 +304,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
         (ItemKind::BobGun, t.bomb.spawn_weight),
         (ItemKind::Pen, t.ink_spawn_weight),
         (ItemKind::TetrisGun, t.tetris.spawn_weight),
+        (ItemKind::InkGun, t.ink_spawn_weight), // drawn-shot gun spawns like the pen for now
     ];
     let total: f32 = table.iter().map(|&(_, w)| w.max(0.0)).sum();
     if total <= 0.0 {
@@ -336,7 +346,7 @@ fn fresh_gas(kind: ItemKind, t: &Tune) -> f32 {
     match kind {
         ItemKind::BobGun => t.bomb.ammo as f32,
         ItemKind::TetrisGun => t.tetris.ammo as f32,
-        ItemKind::Pen => t.ink_budget,
+        ItemKind::Pen | ItemKind::InkGun => t.ink_budget,
         _ => t.laser.ammo as f32,
     }
 }
@@ -574,6 +584,8 @@ pub struct ItemLogic {
     pub land: Land,
     /// C-stick aims this held weapon (arrow tell + directional fire); suppresses c-attacks.
     pub aims: bool,
+    /// The attack button draws ink instead of firing (pen-style hold semantics).
+    pub draws: bool,
     /// Ink slam reflects it across the incident normal instead of shoving it (bolts).
     pub ricochet: bool,
     /// Ink slam detonates it on the spot (bombs).
@@ -586,13 +598,24 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
             gravity: true,
             land: Land::Settle,
             aims: true,
+            draws: false,
             ricochet: false,
             boom_on_hit: false,
         },
         ItemKind::Pen => ItemLogic {
             gravity: true,
             land: Land::Settle,
-            aims: false, // the pen draws; the drawn-shot gun (step 8) aims AND draws
+            aims: false,
+            draws: true,
+            ricochet: false,
+            boom_on_hit: false,
+        },
+        // aims AND draws = the anchored drawn-shot mode (update_paths)
+        ItemKind::InkGun => ItemLogic {
+            gravity: true,
+            land: Land::Settle,
+            aims: true,
+            draws: true,
             ricochet: false,
             boom_on_hit: false,
         },
@@ -600,6 +623,7 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
             gravity: true,
             land: Land::Detonate,
             aims: false,
+            draws: false,
             ricochet: false,
             boom_on_hit: true,
         },
@@ -607,6 +631,7 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
             gravity: false,
             land: Land::Ignore,
             aims: false,
+            draws: false,
             ricochet: true,
             boom_on_hit: false,
         },
@@ -614,6 +639,7 @@ pub const fn item_logic(k: ItemKind) -> ItemLogic {
             gravity: false,
             land: Land::Ignore,
             aims: false,
+            draws: false,
             ricochet: false,
             boom_on_hit: false,
         },
@@ -640,7 +666,11 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             continue;
         }
         match it.kind {
-            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen
+            ItemKind::LaserGun
+            | ItemKind::BobGun
+            | ItemKind::TetrisGun
+            | ItemKind::Pen
+            | ItemKind::InkGun
                 if it.thrown =>
             {
                 // armed throw in flight: arc under gravity, damage the first non-thrower it grazes,
@@ -680,7 +710,11 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     n.items[k].owner = -1;
                 }
             }
-            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen
+            ItemKind::LaserGun
+            | ItemKind::BobGun
+            | ItemKind::TetrisGun
+            | ItemKind::Pen
+            | ItemKind::InkGun
                 if it.owner >= 0 =>
             {
                 let o = it.owner as usize;
@@ -695,7 +729,11 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     }
                 }
             }
-            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen => {
+            ItemKind::LaserGun
+            | ItemKind::BobGun
+            | ItemKind::TetrisGun
+            | ItemKind::Pen
+            | ItemKind::InkGun => {
                 // unowned: gravity, settle on whatever floor catches it — platforms and drawn
                 // ink included now, not just the main span. Off every edge there is no floor,
                 // so it keeps falling and despawns at the blast zone.
@@ -714,7 +752,10 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 n.items[k].vel = v;
                 if out_of_bounds(p) {
                     n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
-                } else if rested && it.kind == ItemKind::Pen && it.gas < 1.0 {
+                } else if rested
+                    && matches!(it.kind, ItemKind::Pen | ItemKind::InkGun)
+                    && it.gas < 1.0
+                {
                     // an empty pen's "unload": once it's idle on the ground with no ink left it
                     // despawns (unlike a spent gun, which vanishes the instant it empties). It stays
                     // pickup-able while it falls/settles; guns keep resting here forever.
@@ -882,8 +923,8 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
             continue;
         }
         let falloff = blast_falloff(dist, t.bomb.blast_r); // full at center, ~half at the rim
-        // falloff scales the formula OUTPUT too (kb_scale), not just the damage.
-        // No interrupt: blast hits historically don't cancel the victim's mid-swing move.
+                                                           // falloff scales the formula OUTPUT too (kb_scale), not just the damage.
+                                                           // No interrupt: blast hits historically don't cancel the victim's mid-swing move.
         let hit = strike(
             &mut n.fighters[fi],
             &Swing {

@@ -17,7 +17,8 @@ use godot::prelude::*;
 use smash_core::world::fold::chain;
 use smash_core::world::store::{Slot, WorldStore, SCHEMA};
 use smash_core::world::{
-    asset_id, canon, decanon, event_id, world_id, AssetId, EventId, Node, PlayerId, Seed, WorldEvent, WorldId,
+    asset_id, canon, decanon, event_id, world_id, AssetId, EventId, Node, PlayerId, Seed,
+    WorldEvent, WorldId,
 };
 
 const WORLD_DIR: &str = "user://world";
@@ -52,7 +53,11 @@ pub fn load_or_make_owner() -> PlayerId {
     let rng = godot::classes::Crypto::new_gd().generate_random_bytes(32);
     let mut id = [0u8; 32];
     id.copy_from_slice(&rng.to_vec());
-    cfg.set_value("player", "key", &GString::from(hex32(&id).as_str()).to_variant());
+    cfg.set_value(
+        "player",
+        "key",
+        &GString::from(hex32(&id).as_str()).to_variant(),
+    );
     cfg.save(&GString::from(OWNER_PATH));
     PlayerId(id)
 }
@@ -74,7 +79,9 @@ impl GodotStore {
             da.make_dir_recursive(&GString::from("world"));
             da.make_dir_recursive(&GString::from("asset"));
         }
-        GodotStore { worlds: HashMap::new() }
+        GodotStore {
+            worlds: HashMap::new(),
+        }
     }
 
     fn hex(id: &[u8; 32]) -> String {
@@ -161,7 +168,11 @@ impl WorldStore for GodotStore {
             // re-attach to an on-disk world, else create it (write the seed, empty log).
             let cache = Self::load(id).unwrap_or_else(|| {
                 Self::write_file(&Self::world_path(id, "seed"), &canon(seed));
-                Cache { seed: seed.clone(), nodes: Vec::new(), snap: None }
+                Cache {
+                    seed: seed.clone(),
+                    nodes: Vec::new(),
+                    snap: None,
+                }
             });
             self.worlds.insert(id, cache);
         }
@@ -171,7 +182,9 @@ impl WorldStore for GodotStore {
         self.worlds.get(&id).map(|c| c.seed.clone())
     }
     fn append(&mut self, id: WorldId, ev: &WorldEvent) -> EventId {
-        let Some(c) = self.worlds.get_mut(&id) else { return event_id(None, SCHEMA, &canon(ev)) };
+        let Some(c) = self.worlds.get_mut(&id) else {
+            return event_id(None, SCHEMA, &canon(ev));
+        };
         let parent = c.nodes.last().map(|n| n.id);
         let eid = event_id(parent, SCHEMA, &canon(ev));
         if c.nodes.iter().all(|n| n.id != eid) {
@@ -184,10 +197,15 @@ impl WorldStore for GodotStore {
         eid
     }
     fn head(&self, id: WorldId) -> Option<EventId> {
-        self.worlds.get(&id).and_then(|c| c.nodes.last()).map(|n| n.id)
+        self.worlds
+            .get(&id)
+            .and_then(|c| c.nodes.last())
+            .map(|n| n.id)
     }
     fn since(&self, id: WorldId, from: Option<EventId>) -> Vec<Node> {
-        let Some(c) = self.worlds.get(&id) else { return Vec::new() };
+        let Some(c) = self.worlds.get(&id) else {
+            return Vec::new();
+        };
         match from {
             None => c.nodes.clone(),
             Some(f) => match c.nodes.iter().position(|n| n.id == f) {
@@ -197,7 +215,9 @@ impl WorldStore for GodotStore {
         }
     }
     fn has(&self, id: WorldId, ev: EventId) -> bool {
-        self.worlds.get(&id).is_some_and(|c| c.nodes.iter().any(|n| n.id == ev))
+        self.worlds
+            .get(&id)
+            .is_some_and(|c| c.nodes.iter().any(|n| n.id == ev))
     }
 
     fn put_snapshot(&mut self, id: WorldId, upto: EventId, blob: &[u8]) {
@@ -245,7 +265,8 @@ impl WorldStore for GodotStore {
     }
     fn cache_bytes(&self, id: WorldId) -> u64 {
         let file_len = |path: String| -> u64 {
-            FileAccess::open(&GString::from(path.as_str()), ModeFlags::READ).map_or(0, |f| f.get_length() as u64)
+            FileAccess::open(&GString::from(path.as_str()), ModeFlags::READ)
+                .map_or(0, |f| f.get_length() as u64)
         };
         let log = file_len(Self::world_path(id, "log"));
         let snap = file_len(Self::world_path(id, "snap"));

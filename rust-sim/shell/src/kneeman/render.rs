@@ -7,8 +7,8 @@ use crate::identity::{save_identity, slot_color, slot_name};
 use crate::roster::roster;
 use crate::sim::{self, Fighter, SimState};
 use crate::sprite::{
-    apply_character, clip_for, impact_pop, place_tag,
-    resolve_clip, sprite_tint, sync_attack_frame, wall_tilt,
+    apply_character, clip_for, impact_pop, place_tag, resolve_clip, sprite_tint, sync_attack_frame,
+    wall_tilt,
 };
 
 use super::{gv, KneeMan};
@@ -20,7 +20,9 @@ impl KneeMan {
     /// pair (plus margin) fits the viewport, clamp loosely to the stage, and ease toward the target
     /// so it glides instead of snapping. Mirrors melee/PM "shared camera". Render-only (no sim state).
     pub(super) fn update_camera(&mut self) {
-        let Some(mut cam) = self.cam.clone() else { return };
+        let Some(mut cam) = self.cam.clone() else {
+            return;
+        };
         let s = self.state.get();
         let active = (s.active as usize).max(1);
         // Bounding box over every live fighter; the camera frames the whole pack, not just a pair.
@@ -51,7 +53,11 @@ impl KneeMan {
         let fit = (view.x / span_x).min(view.y / span_y).clamp(zmin, zmax);
         // Keep the focus near the stage so a launched player doesn't drag the view into the void.
         // Portrait pans further toward the edges so following the local player actually works.
-        let (cx0, cx1) = if portrait { (250.0, 950.0) } else { (350.0, 850.0) };
+        let (cx0, cx1) = if portrait {
+            (250.0, 950.0)
+        } else {
+            (350.0, 850.0)
+        };
         let target = Vector2::new(focus.x.clamp(cx0, cx1), focus.y.clamp(250.0, 640.0));
         let zoom = Vector2::splat(fit);
         let k = 0.12; // ease factor per frame
@@ -70,7 +76,9 @@ impl KneeMan {
         let y = view.y - 150.0;
         let span = (view.x - 300.0).max(0.0); // inset both ends so the chips clear the screen edges
         for k in 0..sim::MAX_PLAYERS {
-            let Some(mut l) = self.hud[k].clone() else { continue };
+            let Some(mut l) = self.hud[k].clone() else {
+                continue;
+            };
             if k >= active {
                 l.set_visible(false);
                 continue;
@@ -80,8 +88,15 @@ impl KneeMan {
             let pct = s.fighters[k].damage.round() as i32;
             l.set_text(&format!("{name}\n{pct}%"));
             let danger = (s.fighters[k].damage / 150.0).clamp(0.0, 1.0);
-            l.add_theme_color_override("font_color", Color::from_rgb(1.0, 1.0 - danger, 1.0 - danger));
-            let t = if active <= 1 { 0.0 } else { k as f32 / (active - 1) as f32 };
+            l.add_theme_color_override(
+                "font_color",
+                Color::from_rgb(1.0, 1.0 - danger, 1.0 - danger),
+            );
+            let t = if active <= 1 {
+                0.0
+            } else {
+                k as f32 / (active - 1) as f32
+            };
             l.set_position(Vector2::new(70.0 + t * span, y));
         }
     }
@@ -93,7 +108,10 @@ impl KneeMan {
         if idx == self.local_handle {
             self.identity.get_cloned().name
         } else if idx == 1 - self.local_handle {
-            self.peer_identity.as_ref().map(|id| id.name.clone()).unwrap_or_else(|| slot_name(idx))
+            self.peer_identity
+                .as_ref()
+                .map(|id| id.name.clone())
+                .unwrap_or_else(|| slot_name(idx))
         } else {
             slot_name(idx)
         }
@@ -105,7 +123,10 @@ impl KneeMan {
         if idx == self.local_handle {
             self.identity.get_cloned().color
         } else if idx == 1 - self.local_handle {
-            self.peer_identity.as_ref().map(|id| id.color).unwrap_or_else(|| slot_color(idx))
+            self.peer_identity
+                .as_ref()
+                .map(|id| id.color)
+                .unwrap_or_else(|| slot_color(idx))
         } else {
             slot_color(idx)
         }
@@ -129,7 +150,9 @@ impl KneeMan {
     /// world-space siblings, slot != 0) the feet position. Green tint while intangible — the
     /// universal "you can't be hit" read.
     pub(super) fn render_fighter(&mut self, idx: usize, f: &Fighter) {
-        let Some(mut a) = self.sprites[idx].clone() else { return };
+        let Some(mut a) = self.sprites[idx].clone() else {
+            return;
+        };
         a.set_visible(true);
         if idx != 0 {
             a.set_global_position(gv(f.pos)); // slot 0 tracks the node; siblings position here
@@ -208,7 +231,9 @@ impl KneeMan {
         let s = self.state.get();
         let active = s.active as usize;
         for k in 0..sim::MAX_PLAYERS {
-            let Some(mut tag) = self.tags[k].clone() else { continue };
+            let Some(mut tag) = self.tags[k].clone() else {
+                continue;
+            };
             if k >= active {
                 tag.set_visible(false);
                 continue;
@@ -234,23 +259,42 @@ impl KneeMan {
         let names: Vec<String> = (0..sim::MAX_PLAYERS).map(|k| self.player_name(k)).collect();
         const M: f32 = 56.0; // keep the chip this far inside the screen edge
         for k in 0..sim::MAX_PLAYERS {
-            let Some(tag) = self.edge_tags[k].as_mut() else { continue };
+            let Some(tag) = self.edge_tags[k].as_mut() else {
+                continue;
+            };
             if k >= active {
                 tag.set_visible(false);
                 continue;
             }
             let world = gv(s.fighters[k].pos);
             let screen = (world - cam_c) * zoom + view * 0.5;
-            let off = screen.x < M || screen.x > view.x - M || screen.y < M || screen.y > view.y - M;
+            let off =
+                screen.x < M || screen.x > view.x - M || screen.y < M || screen.y > view.y - M;
             if !off {
                 tag.set_visible(false);
                 continue;
             }
             // dominant off-screen direction picks the arrow; distance is the raw off-stage pixels.
-            let dx = if screen.x < M { M - screen.x } else if screen.x > view.x - M { screen.x - (view.x - M) } else { 0.0 };
-            let dy = if screen.y < M { M - screen.y } else if screen.y > view.y - M { screen.y - (view.y - M) } else { 0.0 };
+            let dx = if screen.x < M {
+                M - screen.x
+            } else if screen.x > view.x - M {
+                screen.x - (view.x - M)
+            } else {
+                0.0
+            };
+            let dy = if screen.y < M {
+                M - screen.y
+            } else if screen.y > view.y - M {
+                screen.y - (view.y - M)
+            } else {
+                0.0
+            };
             let arrow = if dy >= dx {
-                if screen.y < M { "▲" } else { "▼" }
+                if screen.y < M {
+                    "▲"
+                } else {
+                    "▼"
+                }
             } else if screen.x < M {
                 "◀"
             } else {

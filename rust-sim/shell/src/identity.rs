@@ -17,7 +17,11 @@ pub struct Identity {
 
 impl Default for Identity {
     fn default() -> Self {
-        Self { name: "Player".into(), color: Color::from_rgb(0.35, 0.75, 1.0), font_px: 32 }
+        Self {
+            name: "Player".into(),
+            color: Color::from_rgb(0.35, 0.75, 1.0),
+            font_px: 32,
+        }
     }
 }
 
@@ -41,7 +45,11 @@ pub(crate) fn slot_name(idx: usize) -> String {
 pub(crate) fn sanitize_name(s: &str) -> String {
     let t: String = s.chars().take(16).collect();
     let t = t.trim();
-    if t.is_empty() { "Player".into() } else { t.to_string() }
+    if t.is_empty() {
+        "Player".into()
+    } else {
+        t.to_string()
+    }
 }
 
 /// Identity persistence. `user://` is Godot's per-user store: a real file on native, IndexedDB on
@@ -74,7 +82,11 @@ pub(crate) fn load_identity() -> Identity {
 pub(crate) fn save_identity(id: &Identity) {
     let mut cfg = godot::classes::ConfigFile::new_gd();
     let _ = cfg.load(IDENTITY_PATH); // keep any other keys already on disk
-    cfg.set_value("player", "name", &GString::from(sanitize_name(&id.name).as_str()).to_variant());
+    cfg.set_value(
+        "player",
+        "name",
+        &GString::from(sanitize_name(&id.name).as_str()).to_variant(),
+    );
     cfg.set_value("player", "color", &id.color.to_variant());
     cfg.set_value("player", "font_px", &(id.font_px as i64).to_variant());
     cfg.save(IDENTITY_PATH);

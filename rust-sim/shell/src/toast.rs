@@ -61,7 +61,11 @@ pub fn push(cell: &Toasts, kind: ToastKind, text: impl Into<String>) {
     if q.last().is_some_and(|t| t.text == text) {
         return; // same message already showing; leave its timer alone
     }
-    q.push(Toast { text, kind, remaining: kind.ttl() });
+    q.push(Toast {
+        text,
+        kind,
+        remaining: kind.ttl(),
+    });
     let overflow = q.len().saturating_sub(MAX_ON_SCREEN);
     if overflow > 0 {
         q.drain(0..overflow);

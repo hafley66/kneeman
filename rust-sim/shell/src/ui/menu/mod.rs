@@ -50,8 +50,11 @@ pub fn menu<T: Theme>(
         .order(egui::Order::Background)
         .fixed_pos(egui::Pos2::ZERO)
         .show(ctx, |ui| {
-            ui.painter()
-                .rect_filled(ctx.content_rect(), 0.0, egui::Color32::from_black_alpha(150));
+            ui.painter().rect_filled(
+                ctx.content_rect(),
+                0.0,
+                egui::Color32::from_black_alpha(150),
+            );
         });
 
     let state = cells.state.get();
@@ -74,7 +77,11 @@ pub fn menu<T: Theme>(
         ui.horizontal(|ui| {
             top_bar(ui, theme, &cx, out);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-                ui.label(egui::RichText::new(format!("build {}", env!("BUILD_HASH"))).small().weak());
+                ui.label(
+                    egui::RichText::new(format!("build {}", env!("BUILD_HASH")))
+                        .small()
+                        .weak(),
+                );
             });
         });
         ui.separator();
@@ -121,7 +128,10 @@ fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<I
         egui::Frame::NONE
             .fill(fill)
             .corner_radius(egui::CornerRadius::same(6))
-            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(70)))
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_black_alpha(70),
+            ))
             .inner_margin(egui::Margin::symmetric(8, 3))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -133,7 +143,12 @@ fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<I
                 } else {
                     format!("{}  ·  ch:{}  ·  h{}", net.phase, net.channel, net.handle)
                 };
-                ui.label(egui::RichText::new(text).small().strong().color(egui::Color32::WHITE));
+                ui.label(
+                    egui::RichText::new(text)
+                        .small()
+                        .strong()
+                        .color(egui::Color32::WHITE),
+                );
             });
 
         // Quick-match shortcut: Find when offline, Leave once in a match.

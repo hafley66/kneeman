@@ -89,13 +89,19 @@ pub fn classify_touch(event: &Gd<InputEvent>) -> Option<Touch> {
     if let Ok(t) = event.clone().try_cast::<InputEventScreenTouch>() {
         let finger = t.get_index() as i64;
         return Some(if t.is_pressed() {
-            Touch::Down { finger, pos: t.get_position() }
+            Touch::Down {
+                finger,
+                pos: t.get_position(),
+            }
         } else {
             Touch::Up { finger }
         });
     }
     if let Ok(d) = event.clone().try_cast::<InputEventScreenDrag>() {
-        return Some(Touch::Drag { finger: d.get_index() as i64, pos: d.get_position() });
+        return Some(Touch::Drag {
+            finger: d.get_index() as i64,
+            pos: d.get_position(),
+        });
     }
     None
 }
@@ -125,8 +131,16 @@ pub fn gamepad_connected() -> bool {
 /// indices that went down THIS call and updates `prev`. Local-only; keeps `Key` out of the caller.
 pub fn number_key_edges(prev: &mut [bool; 10]) -> Vec<usize> {
     const KEYS: [Key; 10] = [
-        Key::KEY_1, Key::KEY_2, Key::KEY_3, Key::KEY_4, Key::KEY_5,
-        Key::KEY_6, Key::KEY_7, Key::KEY_8, Key::KEY_9, Key::KEY_0,
+        Key::KEY_1,
+        Key::KEY_2,
+        Key::KEY_3,
+        Key::KEY_4,
+        Key::KEY_5,
+        Key::KEY_6,
+        Key::KEY_7,
+        Key::KEY_8,
+        Key::KEY_9,
+        Key::KEY_0,
     ];
     let input = Input::singleton();
     let mut edges = Vec::new();

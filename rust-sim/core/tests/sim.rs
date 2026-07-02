@@ -1134,7 +1134,11 @@ fn held_direction_attack_is_a_tilt_not_a_smash() {
         ],
         &t,
     );
-    assert_eq!(s.fighters[0].state, CharState::Ftilt, "held direction + attack = ftilt");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Ftilt,
+        "held direction + attack = ftilt"
+    );
 }
 
 #[test]
@@ -1154,7 +1158,11 @@ fn held_up_attack_is_utilt() {
         ],
         &t,
     );
-    assert_eq!(s.fighters[0].state, CharState::Utilt, "held up + attack = utilt");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Utilt,
+        "held up + attack = utilt"
+    );
 }
 
 #[test]
@@ -1172,7 +1180,11 @@ fn fresh_flick_attack_is_a_smash() {
         ],
         &t,
     );
-    assert_eq!(s.fighters[0].state, CharState::Fsmash, "flick + attack = fsmash");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Fsmash,
+        "flick + attack = fsmash"
+    );
     assert_eq!(s.fighters[0].facing, -1.0, "fsmash faces the flick");
 }
 
@@ -1190,7 +1202,11 @@ fn fresh_up_flick_attack_is_usmash() {
         ],
         &t,
     );
-    assert_eq!(s.fighters[0].state, CharState::Usmash, "up-flick + attack = usmash");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Usmash,
+        "up-flick + attack = usmash"
+    );
 }
 
 #[test]
@@ -1204,7 +1220,11 @@ fn cstick_on_the_ground_smashes() {
         }
         s = step(&s, &[&idle(), &idle()], &t);
     }
-    assert_eq!(s.fighters[0].state, CharState::Fsmash, "grounded c-stick = fsmash");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Fsmash,
+        "grounded c-stick = fsmash"
+    );
 }
 
 #[test]
@@ -1243,7 +1263,11 @@ fn settled_on_main() -> (SimState, Tune) {
     for _ in 0..120 {
         s = step(&s, &[&idle(), &idle()], &t);
     }
-    assert_eq!(s.fighters[0].state, CharState::Stand, "re-settled on the main floor");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Stand,
+        "re-settled on the main floor"
+    );
     assert_eq!(s.fighters[0].ground_plat, 0, "on the solid main stage");
     (s, t)
 }
@@ -1258,7 +1282,11 @@ fn skid_reverse_turns_around_only_at_zero_velocity() {
     assert!(s.fighters[0].vel.x > 0.0, "running right");
     // slam the stick the other way: must pass through a braking skid, not flip instantly.
     s = step(&s, &[&press(|i| i.dir = -1.0), &idle()], &t);
-    assert_eq!(s.fighters[0].state, CharState::Skid, "reverse enters the brake");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Skid,
+        "reverse enters the brake"
+    );
     let mut skid_frames = 0;
     for _ in 0..60 {
         if s.fighters[0].state != CharState::Skid {
@@ -1271,8 +1299,15 @@ fn skid_reverse_turns_around_only_at_zero_velocity() {
         skid_frames += 1;
         s = step(&s, &[&press(|i| i.dir = -1.0), &idle()], &t);
     }
-    assert!(skid_frames > 3, "the brake takes real frames (got {skid_frames})");
-    assert_eq!(s.fighters[0].state, CharState::Dash, "zero point -> dash out the other way");
+    assert!(
+        skid_frames > 3,
+        "the brake takes real frames (got {skid_frames})"
+    );
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Dash,
+        "zero point -> dash out the other way"
+    );
     assert_eq!(s.fighters[0].facing, -1.0);
     assert!(s.fighters[0].vel.x < 0.0, "fresh burst goes the new way");
 }
@@ -1308,7 +1343,12 @@ fn b_reverse_flips_facing_and_mirrors_momentum() {
     s = step(&s, &[&press(|i| i.dir = -1.0), &idle()], &t);
     let f = &s.fighters[0];
     assert_eq!(f.facing, -1.0, "B-reverse flips facing");
-    assert!(f.vel.x < 0.0, "momentum mirrors (vel.x {} -> {})", vx, f.vel.x);
+    assert!(
+        f.vel.x < 0.0,
+        "momentum mirrors (vel.x {} -> {})",
+        vx,
+        f.vel.x
+    );
 }
 
 #[test]
@@ -1342,8 +1382,15 @@ fn jump_cancel_usmash_keeps_the_slide() {
         ],
         &t,
     );
-    assert_eq!(s.fighters[0].state, CharState::Usmash, "attack+up in squat = JC usmash");
-    assert!(s.fighters[0].vel.x > 0.0, "the usmash slides with run momentum");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Usmash,
+        "attack+up in squat = JC usmash"
+    );
+    assert!(
+        s.fighters[0].vel.x > 0.0,
+        "the usmash slides with run momentum"
+    );
 }
 
 // --- body-bus behavior changes (plans/body-bus.md step 4) -----------------------------------------
@@ -1368,7 +1415,11 @@ fn launched_body_lands_on_a_soft_platform() {
         "launched body should catch the soft platform at y=575, got y={}",
         s.fighters[0].pos.y
     );
-    assert_eq!(s.fighters[0].state, CharState::Stand, "recovered standing on it");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::Stand,
+        "recovered standing on it"
+    );
 }
 
 #[test]
@@ -1446,7 +1497,10 @@ fn a_bomb_detonates_on_a_platform_top() {
             popped = true;
             break;
         }
-        assert!(s.items[0].pos.y < 760.0, "bomb must not pass the platform toward the main floor");
+        assert!(
+            s.items[0].pos.y < 760.0,
+            "bomb must not pass the platform toward the main floor"
+        );
     }
     assert!(popped, "platform contact should detonate the bomb");
 }
@@ -1490,5 +1544,102 @@ fn cstick_aims_a_held_gun_and_suppresses_the_smash_macro() {
     assert!(
         !matches!(s.fighters[0].state, CharState::Usmash),
         "the c-stick was a gun sight, not a smash macro"
+    );
+}
+
+// --- drawn-shot ink gun (plans/body-bus.md step 8) ------------------------------------------------
+
+/// Draws an anchored shape with the ink gun: A-press with neutral c-stick (anchor_dir =
+/// facing), then a c-stick sweep to lay nodes around the anchor. Returns the state
+/// mid-draw (attack still held).
+fn ink_gun_mid_draw() -> (SimState, Tune) {
+    let (mut s, t) = settled();
+    s.items[0] = Item {
+        kind: ItemKind::InkGun,
+        owner: 0,
+        gas: t.ink_budget,
+        gas_max: t.ink_budget,
+        ..Item::EMPTY
+    };
+    s.fighters[0].holding = 0;
+    s = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
+    for k in 0..12 {
+        let sweep = press(|i| {
+            i.attack_held = true;
+            i.cx = -1.0 + k as f32 / 6.0;
+            i.cy = -0.6;
+        });
+        s = step(&s, &[&sweep, &idle()], &t);
+    }
+    (s, t)
+}
+
+#[test]
+fn releasing_an_anchored_draw_fires_it_as_a_traveling_body() {
+    let (mut s, t) = ink_gun_mid_draw();
+    let mid = s
+        .paths
+        .iter()
+        .find(|p| p.drawing && p.owner == 0)
+        .expect("holding A laid an anchored path");
+    assert!(mid.anchor >= 0, "the ink gun's draw is anchored");
+    assert!(
+        mid.len >= 2,
+        "the c-stick sweep planted nodes, got {}",
+        mid.len
+    );
+    assert!(
+        mid.anchor_dir.x > 0.9,
+        "neutral c at press anchors along facing, got {:?}",
+        mid.anchor_dir
+    );
+    // let go of A: the shape solidifies and fires along the anchor direction
+    s = step(&s, &[&idle(), &idle()], &t);
+    let shot = s
+        .paths
+        .iter()
+        .find(|p| p.active() && p.owner == 0)
+        .expect("the shape survives release");
+    assert!(!shot.drawing && shot.anchor < 0, "release ends the draw");
+    assert!(shot.traveling(), "release fires it, vel={:?}", shot.vel);
+    assert!(
+        shot.vel.x > stage::INK_TRUCK_SPEED,
+        "it flies along anchor_dir fast enough to be a hazard, vel={:?}",
+        shot.vel
+    );
+}
+
+#[test]
+fn a_mid_draw_hit_rips_the_shape_loose_at_half_mass() {
+    let (mut s, t) = ink_gun_mid_draw();
+    // clobber the drawer: next frame update_paths sees hitstun and rips the shape free
+    s.fighters[0].state = CharState::Launched;
+    s.fighters[0].hitstun = 20;
+    s = step(&s, &[&press(|i| i.attack_held = true), &idle()], &t);
+    let ripped = s
+        .paths
+        .iter()
+        .find(|p| p.active() && p.owner == 0)
+        .expect("the shape survives the hit");
+    assert!(
+        !ripped.drawing && ripped.anchor < 0,
+        "the hit ends the draw"
+    );
+    // half mass: finalize computes seg-length x density, the rip halves it
+    let n = ripped.len as usize;
+    let full: f32 = (0..n - 1)
+        .map(|i| (ripped.pts[i + 1] - ripped.pts[i]).length())
+        .sum::<f32>()
+        * ripped.props.density;
+    assert!(
+        (ripped.mass - full * 0.5).abs() < 1.0,
+        "mass halved: {} vs full {}",
+        ripped.mass,
+        full
+    );
+    assert!(
+        ripped.vel.x < 0.0,
+        "it flies back at its drawer (anchored to the right), vel={:?}",
+        ripped.vel
     );
 }

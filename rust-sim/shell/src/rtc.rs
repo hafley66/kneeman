@@ -36,7 +36,9 @@ pub fn relay_base() -> String {
 /// WebSocket signaling endpoint (`/rtc`); scheme follows the origin (https->wss, http->ws). The relay
 /// pairs two dialers and forwards their SDP/ICE.
 pub fn signaling_url() -> String {
-    let ws = relay_base().replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+    let ws = relay_base()
+        .replacen("https://", "wss://", 1)
+        .replacen("http://", "ws://", 1);
     format!("{ws}/rtc")
 }
 
@@ -137,9 +139,9 @@ pub fn turn_url() -> String {
 /// `ice_config` folds it into the ICE server list so ICE can relay when a direct path fails.
 #[derive(Clone, Default)]
 pub struct TurnCreds {
-    pub urls: Vec<String>,   // e.g. ["turn:hafley.codes:3478?transport=udp", "...tcp"]
-    pub username: String,    // unix-expiry string
-    pub credential: String,  // base64(HMAC-SHA1(secret, username))
+    pub urls: Vec<String>, // e.g. ["turn:hafley.codes:3478?transport=udp", "...tcp"]
+    pub username: String,  // unix-expiry string
+    pub credential: String, // base64(HMAC-SHA1(secret, username))
 }
 
 thread_local! {
@@ -154,12 +156,23 @@ pub fn store_turn_creds(text: &GString) {
     let urls: Vec<String> = d
         .get("urls")
         .and_then(|v| v.try_to::<VariantArray>().ok())
-        .map(|a| a.iter_shared().filter_map(|v| v.try_to::<GString>().ok()).map(|g| g.to_string()).collect())
+        .map(|a| {
+            a.iter_shared()
+                .filter_map(|v| v.try_to::<GString>().ok())
+                .map(|g| g.to_string())
+                .collect()
+        })
         .unwrap_or_default();
     if username.is_empty() || credential.is_empty() || urls.is_empty() {
         return;
     }
-    TURN_CREDS.with(|c| *c.borrow_mut() = Some(TurnCreds { urls, username, credential }));
+    TURN_CREDS.with(|c| {
+        *c.borrow_mut() = Some(TurnCreds {
+            urls,
+            username,
+            credential,
+        })
+    });
 }
 
 /// Count of cached TURN urls (0 = STUN-only). For the firehose `turn` event.
@@ -227,5 +240,7 @@ pub fn dget_int(d: &Dictionary, key: &str) -> i64 {
 /// Read an int field with a caller-chosen default for absent/mistyped keys (e.g. -1 to mark "a peer
 /// on an older build didn't send this field").
 pub fn dget_int_or(d: &Dictionary, key: &str, default: i64) -> i64 {
-    d.get(key).and_then(|v| v.try_to::<i64>().ok()).unwrap_or(default)
+    d.get(key)
+        .and_then(|v| v.try_to::<i64>().ok())
+        .unwrap_or(default)
 }

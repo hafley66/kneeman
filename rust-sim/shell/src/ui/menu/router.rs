@@ -186,7 +186,10 @@ pub enum Intent {
     /// Spawn a menu-card item: kind + the pen loadout (tool, stroke registry row; guns ignore them).
     SpawnItem(ItemKind, ToolKind, StrokeId),
     ClearItems,
-    SetChar { slot: usize, idx: i64 },
+    SetChar {
+        slot: usize,
+        idx: i64,
+    },
     /// Signal to the shell (`DebugUi::process`) to open the egui debug panel. The pure Router
     /// treats this as a no-op; the shell intercepts and drains it before calling `Router::apply`.
     OpenDebugPanel,

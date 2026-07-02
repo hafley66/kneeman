@@ -129,8 +129,7 @@ pub(crate) fn reduce_next_state(
     // a Strong (smash in the flicked direction). Held deflection doesn't re-trigger.
     // holding an aiming item routes the c-stick to AIM: no Strong/Aerial reads while
     // armed (plans/body-bus.md step 7) — the stick is the gun sight, not a macro.
-    let aims_held =
-        n.holding >= 0 && crate::item::item_logic(items[n.holding as usize].kind).aims;
+    let aims_held = n.holding >= 0 && crate::item::item_logic(items[n.holding as usize].kind).aims;
     let c = Vector2::new(i.cx, i.cy);
     let c_deflected = c.length() >= 0.4;
     if c_deflected && !n.cstick_held && !aims_held {
@@ -154,7 +153,7 @@ pub(crate) fn reduce_next_state(
     };
     let grab = n.live(Lane::Grab) == Action::Grab;
     let mut act = Act::None;
-    let held_pen = holding && items[n.holding as usize].kind.is_pen();
+    let held_draws = holding && crate::item::item_logic(items[n.holding as usize].kind).draws;
     if holding {
         if grab {
             // grab while holding: a directional stick THROWS the item as a live projectile; a
@@ -163,9 +162,9 @@ pub(crate) fn reduce_next_state(
                 Some(dir) => Act::Throw { dir },
                 None => Act::Drop,
             };
-        } else if held_pen && (i.attack || i.attack_held) {
-            act = Act::Draw; // a pen draws instead of firing
-        } else if !held_pen && (i.attack || i.attack_held) {
+        } else if held_draws && (i.attack || i.attack_held) {
+            act = Act::Draw; // a drawing tool draws instead of firing
+        } else if !held_draws && (i.attack || i.attack_held) {
             act = Act::Fire {
                 auto: i.attack_held && !i.attack,
                 // deflected c-stick on an aiming gun = the shot direction; else facing
@@ -257,8 +256,8 @@ fn hitstun_slide(
     n.vel.x = move_toward(n.vel.x, 0.0, DUMMY_FRICTION * DT);
     let mut landed = false;
     let mut impact_vy = 0.0; // descending speed at floor contact, captured before the clamp zeroes it
-    // floor: the crossed-from-above sweep (no drop-through: hitstun has no drop intent).
-    // No floor under us (off the edge, or airborne): arc back down toward the blast zone.
+                             // floor: the crossed-from-above sweep (no drop-through: hitstun has no drop intent).
+                             // No floor under us (off the edge, or airborne): arc back down toward the blast zone.
     let floor = if n.vel.y >= 0.0 {
         sweep_floors(prev.y, n.pos, false, soup.surfs())
     } else {
@@ -1080,7 +1079,6 @@ fn integrate_collide(
         n.autohop_aerial = false;
     }
 }
-
 
 // ---- FSM-local helpers (relocated from lib: used only by reduce_next_state) ----
 

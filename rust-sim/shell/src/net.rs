@@ -20,7 +20,9 @@ pub(crate) fn now_ms() -> u64 {
 /// hash of the host's name. Both peers then share THIS code (host sends it over the relay).
 pub(crate) fn mint_room_code(name: &str) -> String {
     let t = godot::classes::Time::singleton().get_ticks_usec();
-    let salt = name.bytes().fold(0u64, |a, b| a.wrapping_mul(131).wrapping_add(b as u64));
+    let salt = name
+        .bytes()
+        .fold(0u64, |a, b| a.wrapping_mul(131).wrapping_add(b as u64));
     format!("rm{:x}", t ^ salt.rotate_left(17))
 }
 
@@ -82,7 +84,10 @@ fn js_eval(code: &str) -> Variant {
 pub(crate) fn page_origin() -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
-        let s = js_eval("location.origin").try_to::<GString>().map(|g| g.to_string()).unwrap_or_default();
+        let s = js_eval("location.origin")
+            .try_to::<GString>()
+            .map(|g| g.to_string())
+            .unwrap_or_default();
         (!s.is_empty()).then_some(s)
     }
     #[cfg(not(target_arch = "wasm32"))]

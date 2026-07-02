@@ -319,6 +319,10 @@ pub struct InkPath {
     pub shake: i64,   // hitstun frames left from a too-weak strike (cosmetic jitter)
     pub rot: f32,     // orientation (rad) — nonzero ONLY in flight; settle bakes it
     pub omega: f32,   // angular vel (rad/frame): spin from an off-center hit / the lob
+    // ── anchored drawing (the ink gun) ──
+    pub anchor: i8, // fighter idx the mid-draw path rides (-1 = free; pens draw free at pos ZERO)
+    pub anchor_dir: Vector2, // unit dir from the drawer to the anchor point, fixed at A-press;
+                    // release fires the finished shape along it (TODO: slingshot-by-swipe)
 }
 
 impl InkPath {
@@ -339,6 +343,8 @@ impl InkPath {
         shake: 0,
         rot: 0.0,
         omega: 0.0,
+        anchor: -1,
+        anchor_dir: Vector2::ZERO,
     };
 
     pub fn active(&self) -> bool {
@@ -535,6 +541,25 @@ fn ang_diff(a: f32, b: f32) -> f32 {
     d
 }
 
+/// How far the ink gun's drawing cursor swings off its anchor point at full c-stick (px).
+pub const INK_DRAW_RANGE: f32 = 120.0;
+/// Drawing back within this of the start dot snaps an anchored shape into a closed loop (px).
+pub const INK_CLOSE_R: f32 = 12.0;
+/// Muzzle speed of a released drawn shape (px/s; converted to px/frame at fire).
+pub const INK_SHOT_SPEED: f32 = 900.0;
+
+/// Release (or budget-out) of an ANCHORED shape fires it: momentum along the locked
+/// anchor direction plus the drawer's own velocity, so a moving fighter slings it.
+/// Free pen strokes (`anchor < 0`) are untouched. Call after `finalize_path`.
+/// TODO(slingshot): read a release-frame c-stick swipe to bend the shot off `anchor_dir`.
+fn fire_drawn(p: &mut InkPath, f_vel: Vector2) {
+    if p.anchor < 0 {
+        return;
+    }
+    p.vel = (p.anchor_dir * INK_SHOT_SPEED + f_vel) * DT;
+    p.anchor = -1;
+}
+
 /// Post-step ink: lay/extend each drawing fighter's path (tool-specific, budget-capped), finalize a
 /// path the moment its owner stops drawing or runs out of budget (running `classify` once to cache
 /// grabbability), then decay old nodes per-node and free spent slots. Baked stage strokes (owner < 0)
@@ -546,13 +571,38 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
     for idx in 0..np {
         let f = n.fighters[idx];
         let holding = f.holding;
-        let pen = holding >= 0 && n.items[holding as usize].kind.is_pen();
+        let logic = (holding >= 0).then(|| crate::item::item_logic(n.items[holding as usize].kind));
+        let draws = logic.is_some_and(|l| l.draws);
+        // aims AND draws = the ink gun: the mid-draw shape anchors to the hand and fires on release
+        let anchored = logic.is_some_and(|l| l.draws && l.aims);
         let inp = inputs[idx];
-        let want = pen && (inp.attack || inp.attack_held);
+        let want = draws && (inp.attack || inp.attack_held) && f.hitstun == 0;
         let active_slot = n
             .paths
             .iter()
             .position(|p| p.drawing && p.owner == idx as i8);
+        // mid-draw hit: getting launched rips an anchored shape loose — it survives at half
+        // mass and flies back at its drawer. High stakes. (TODO: flip owner to the hitter
+        // once last-hitter attribution exists, so the returned shape scores for them.)
+        if f.hitstun > 0 {
+            if let Some(s) = active_slot {
+                if n.paths[s].anchor >= 0 {
+                    let back = (f.pos - n.paths[s].pos).normalize_or_zero();
+                    let dir = if back == Vector2::ZERO {
+                        -n.paths[s].anchor_dir
+                    } else {
+                        back
+                    };
+                    finalize_path(&mut n.paths[s]);
+                    n.paths[s].mass *= 0.5;
+                    n.paths[s].vel = dir * INK_SHOT_SPEED * DT;
+                    n.paths[s].anchor = -1;
+                } else {
+                    finalize_path(&mut n.paths[s]); // free pen stroke just solidifies
+                }
+            }
+            continue;
+        }
         if want {
             let tool = n.items[holding as usize].tool;
             let slot = match active_slot {
@@ -570,12 +620,46 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                     // per-stroke budget, so gas depletes across strokes and the overhead bar means
                     // "ink left". The pen is spent (vanishes) when gas hits zero, like a gun.
                     fresh.budget = n.items[holding as usize].gas;
+                    if anchored {
+                        // the anchor direction locks at A-press: c-stick if deflected, else facing.
+                        let c = Vector2::new(inp.cx, inp.cy);
+                        fresh.anchor = idx as i8;
+                        fresh.anchor_dir = if c.length() >= 0.4 {
+                            c.normalize_or_zero()
+                        } else {
+                            Vector2::new(f.facing, 0.0)
+                        };
+                        fresh.pos = f.pos + fresh.anchor_dir * t.ink_cursor_reach;
+                    }
                     n.paths[s] = fresh;
                     s
                 }
             };
-            let path = n.paths[slot];
-            if let Some(p) = tool_sample(tool, &f, inp, &path, t) {
+            let plant = if n.paths[slot].anchor >= 0 {
+                // anchored: `pos` rides the hand each frame (pts are offsets, so the whole
+                // half-drawn shape moves with the fighter); the c-stick steers the drawing
+                // cursor around that anchor point.
+                let ap = f.pos + n.paths[slot].anchor_dir * t.ink_cursor_reach;
+                n.paths[slot].pos = ap;
+                let cursor = ap + Vector2::new(inp.cx, inp.cy) * INK_DRAW_RANGE;
+                let path = &n.paths[slot];
+                if path.len >= 3 && (cursor - path.world_pt(0)).length() <= INK_CLOSE_R {
+                    // back at the start dot: snap the loop shut
+                    let start = path.world_pt(0);
+                    path.last().and_then(|prev| {
+                        ((start - prev).length() >= path.props.min_seg).then_some(start)
+                    })
+                } else {
+                    match path.last() {
+                        Some(prev) if (cursor - prev).length() < path.props.min_seg => None,
+                        _ => Some(cursor),
+                    }
+                }
+            } else {
+                tool_sample(tool, &f, inp, &n.paths[slot], t)
+            };
+            if let Some(p) = plant {
+                let path = n.paths[slot];
                 let add = path.last().map_or(0.0, |prev| (p - prev).length());
                 if path.len == 0 || (add > 0.0 && path.budget - add >= 0.0) {
                     n.paths[slot].push(p, tick);
@@ -584,6 +668,7 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                 }
                 if n.paths[slot].budget <= 0.0 {
                     finalize_path(&mut n.paths[slot]); // stroke's gas spent: solidify
+                    fire_drawn(&mut n.paths[slot], f.vel); // an anchored shape fires even on empty
                 }
                 if n.items[holding as usize].gas <= 0.0 {
                     // pen out of ink: don't pop instantly like a spent gun — detach it to the ground
@@ -595,6 +680,7 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
             }
         } else if let Some(s) = active_slot {
             finalize_path(&mut n.paths[s]); // released the button: solidify
+            fire_drawn(&mut n.paths[s], f.vel); // release IS the shot for an anchored shape
         }
     }
 

@@ -54,13 +54,13 @@ pub struct DebugUi {
     camera: Option<Gd<Camera2D>>,
     show: bool,
     tab: Tab,
-    http: Option<Gd<HttpRequest>>,    // fetches the relay's /status JSON
-    server_status: Mutable<String>,   // latest status body (or a fetching/error message)
-    router: Router,                   // XP menu nav state (memory-router); independent of the panel
-    menu_esc: bool,                   // an Esc was pressed; the next process() resolves it (deferred)
+    http: Option<Gd<HttpRequest>>,  // fetches the relay's /status JSON
+    server_status: Mutable<String>, // latest status body (or a fetching/error message)
+    router: Router,                 // XP menu nav state (memory-router); independent of the panel
+    menu_esc: bool,                 // an Esc was pressed; the next process() resolves it (deferred)
     lobbies: Vec<crate::net::LobbyRow>, // relay-fed rows for OTHER hosts (P2 feed); never holds the "you" row
-    my_lobby_key: Option<String>,       // room we dialed via Open/Join; the "you" row is DERIVED from (net.phase, this)
-    push_status: String,                // web-push opt-in label mirrored from JS, shown on the Network page
+    my_lobby_key: Option<String>, // room we dialed via Open/Join; the "you" row is DERIVED from (net.phase, this)
+    push_status: String, // web-push opt-in label mirrored from JS, shown on the Network page
     // Dpad hold-to-repeat state. Tracks which direction is currently held and drives
     // synthetic arrow key repeats from process(dt) at PAD_INITIAL_DELAY_S + PAD_REPEAT_INTERVAL_S cadence.
     pad_held: Option<JoyButton>,
@@ -97,8 +97,8 @@ impl INode for DebugUi {
     fn ready(&mut self) {
         let bridge = gdext_egui::EguiBridge::new_alloc();
         bridge.bind().setup_context(|ctx| dark::Dark.install(ctx)); // stylesheet, once
-        // Pin the egui CanvasLayer above the HUD (damage panel = layer 1) and the touch/MENU strip
-        // (layer 50) so the pause menu + its scrim always sit on top instead of under the % boxes.
+                                                                    // Pin the egui CanvasLayer above the HUD (damage panel = layer 1) and the touch/MENU strip
+                                                                    // (layer 50) so the pause menu + its scrim always sit on top instead of under the % boxes.
         bridge.clone().upcast::<CanvasLayer>().set_layer(100);
         let node = bridge.clone().upcast::<Node>();
         self.base_mut().add_child(&node);
@@ -118,7 +118,10 @@ impl INode for DebugUi {
         // HTTP client for the server-status tab. Web export routes this through the browser fetch.
         let mut http = HttpRequest::new_alloc();
         let cb = self.to_gd();
-        http.connect("request_completed", &Callable::from_object_method(&cb, "on_status"));
+        http.connect(
+            "request_completed",
+            &Callable::from_object_method(&cb, "on_status"),
+        );
         self.base_mut().add_child(&http);
         self.http = Some(http);
     }
@@ -189,9 +192,25 @@ impl INode for DebugUi {
         };
         let ctx = bridge.bind().current_frame().clone();
         // grab the shared BehaviorSubjects (cheap clones of the same cells)
-        let (state_cell, tune_cell, gizmos_cell, net_cell, identity_cell, charsel_cell, toasts_cell) = {
+        let (
+            state_cell,
+            tune_cell,
+            gizmos_cell,
+            net_cell,
+            identity_cell,
+            charsel_cell,
+            toasts_cell,
+        ) = {
             let f = fighter.bind();
-            (f.state_cell(), f.tune_cell(), f.gizmos_cell(), f.net_cell(), f.identity_cell(), f.charsel_cell(), f.toasts_cell())
+            (
+                f.state_cell(),
+                f.tune_cell(),
+                f.gizmos_cell(),
+                f.net_cell(),
+                f.identity_cell(),
+                f.charsel_cell(),
+                f.toasts_cell(),
+            )
         };
 
         // --- XP menu: drawn every frame (independent of the debug panel toggle) ---
@@ -273,7 +292,11 @@ impl INode for DebugUi {
             }
             if find_match {
                 fighter.bind_mut().find_match();
-                crate::toast::push(&toasts_cell, crate::toast::ToastKind::Info, "Searching for a match…");
+                crate::toast::push(
+                    &toasts_cell,
+                    crate::toast::ToastKind::Info,
+                    "Searching for a match…",
+                );
             }
             if leave_match {
                 fighter.bind_mut().leave_match();
@@ -380,21 +403,29 @@ impl DebugUi {
         let btn = pad.get_button_index();
         if pad.is_pressed() && !pad.is_echo() {
             match btn {
-                JoyButton::DPAD_DOWN | JoyButton::DPAD_UP
-                | JoyButton::DPAD_LEFT | JoyButton::DPAD_RIGHT => {
+                JoyButton::DPAD_DOWN
+                | JoyButton::DPAD_UP
+                | JoyButton::DPAD_LEFT
+                | JoyButton::DPAD_RIGHT => {
                     self.pad_held = Some(btn);
                     self.pad_hold_secs = 0.0;
                     self.pad_repeats_fired = 0;
                     Self::emit_nav_arrow(btn);
                 }
                 JoyButton::A => Self::emit_key(Key::ENTER),
-                JoyButton::B => { self.menu_esc = true; }
+                JoyButton::B => {
+                    self.menu_esc = true;
+                }
                 _ => {}
             }
         } else if !pad.is_pressed() {
-            if matches!(btn, JoyButton::DPAD_DOWN | JoyButton::DPAD_UP
-                            | JoyButton::DPAD_LEFT | JoyButton::DPAD_RIGHT)
-                && self.pad_held == Some(btn)
+            if matches!(
+                btn,
+                JoyButton::DPAD_DOWN
+                    | JoyButton::DPAD_UP
+                    | JoyButton::DPAD_LEFT
+                    | JoyButton::DPAD_RIGHT
+            ) && self.pad_held == Some(btn)
             {
                 self.pad_held = None;
                 self.pad_hold_secs = 0.0;
@@ -406,7 +437,9 @@ impl DebugUi {
     /// Advance the hold-repeat timer by `dt` seconds and fire synthetic arrow key events for
     /// any repeat intervals that have elapsed. Called from process() while the menu is open.
     fn tick_pad_repeat(&mut self, dt: f64) {
-        let Some(btn) = self.pad_held else { return; };
+        let Some(btn) = self.pad_held else {
+            return;
+        };
         self.pad_hold_secs += dt;
         let due: u32 = if self.pad_hold_secs < PAD_INITIAL_DELAY_S {
             0
@@ -452,12 +485,20 @@ impl DebugUi {
 
     /// HttpRequest completion: stash the body (or an error) for the tab to render.
     #[func]
-    fn on_status(&mut self, _result: i64, code: i64, _headers: PackedStringArray, body: PackedByteArray) {
+    fn on_status(
+        &mut self,
+        _result: i64,
+        code: i64,
+        _headers: PackedStringArray,
+        body: PackedByteArray,
+    ) {
         if code != 200 {
-            self.server_status.set(format!("request failed (HTTP {code})"));
+            self.server_status
+                .set(format!("request failed (HTTP {code})"));
             return;
         }
-        self.server_status.set(body.get_string_from_utf8().to_string());
+        self.server_status
+            .set(body.get_string_from_utf8().to_string());
     }
 }
 
@@ -507,11 +548,18 @@ fn draw_saves_window(
         .show(ctx, |ui| {
             let over = cache_bytes > crate::world_runtime::CACHE_WARN_BYTES;
             let mb = cache_bytes as f32 / (1024.0 * 1024.0);
-            let col = if over { egui::Color32::from_rgb(0xE0, 0x80, 0x30) } else { dark::MUTED };
+            let col = if over {
+                egui::Color32::from_rgb(0xE0, 0x80, 0x30)
+            } else {
+                dark::MUTED
+            };
             ui.colored_label(col, format!("cache {mb:.1} MB  ·  auto-saves every 60s"));
             ui.separator();
             ui.horizontal(|ui| {
-                egui::TextEdit::singleline(label).char_limit(24).desired_width(150.0).show(ui);
+                egui::TextEdit::singleline(label)
+                    .char_limit(24)
+                    .desired_width(150.0)
+                    .show(ui);
                 if ui.button("Save").clicked() {
                     *out = Some(SaveAction::Save);
                 }
@@ -523,22 +571,27 @@ fn draw_saves_window(
             if slots.is_empty() {
                 ui.colored_label(dark::MUTED, "no saves yet");
             }
-            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                for s in slots {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&s.label).strong());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("✕").clicked() {
-                                *out = Some(SaveAction::Delete(s.label.clone()));
-                            }
-                            if ui.small_button("Load").clicked() {
-                                *out = Some(SaveAction::Load(s.label.clone()));
-                            }
-                            ui.colored_label(dark::MUTED, format!("#{}", s.seq.0));
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for s in slots {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&s.label).strong());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("✕").clicked() {
+                                        *out = Some(SaveAction::Delete(s.label.clone()));
+                                    }
+                                    if ui.small_button("Load").clicked() {
+                                        *out = Some(SaveAction::Load(s.label.clone()));
+                                    }
+                                    ui.colored_label(dark::MUTED, format!("#{}", s.seq.0));
+                                },
+                            );
                         });
-                    });
-                }
-            });
+                    }
+                });
         });
 }
 
@@ -835,8 +888,13 @@ fn pretty_status(body: &str) -> Vec<(String, String)> {
         Some(i) => (&trimmed[..i], &trimmed[i..]),
         None => (trimmed, ""),
     };
-    for field in head.trim_matches(|c| c == '{' || c == ',' || c == '}').split(',') {
-        let Some((k, v)) = field.split_once(':') else { continue };
+    for field in head
+        .trim_matches(|c| c == '{' || c == ',' || c == '}')
+        .split(',')
+    {
+        let Some((k, v)) = field.split_once(':') else {
+            continue;
+        };
         let k = k.trim().trim_matches('"');
         let v = v.trim().trim_matches('"');
         if !k.is_empty() {
@@ -850,7 +908,10 @@ fn pretty_status(body: &str) -> Vec<(String, String)> {
         for (idx, chunk) in clients.split('{').skip(1).enumerate() {
             let name = json_field(chunk, "name").unwrap_or_else(|| "?".to_string());
             let color = json_field(chunk, "color").unwrap_or_default();
-            rows.push((format!("  [{idx}]"), format!("{name} {color}").trim().to_string()));
+            rows.push((
+                format!("  [{idx}]"),
+                format!("{name} {color}").trim().to_string(),
+            ));
         }
     }
     rows
@@ -962,16 +1023,28 @@ fn gamepad_card(ui: &mut egui::Ui) {
     ui.add_space(6.0);
 
     ui.horizontal(|ui| {
-        stick_box(ui, "L stick (move/DI)",
-            input.get_joy_axis(dev, JoyAxis::LEFT_X), input.get_joy_axis(dev, JoyAxis::LEFT_Y));
-        stick_box(ui, "R stick",
-            input.get_joy_axis(dev, JoyAxis::RIGHT_X), input.get_joy_axis(dev, JoyAxis::RIGHT_Y));
+        stick_box(
+            ui,
+            "L stick (move/DI)",
+            input.get_joy_axis(dev, JoyAxis::LEFT_X),
+            input.get_joy_axis(dev, JoyAxis::LEFT_Y),
+        );
+        stick_box(
+            ui,
+            "R stick",
+            input.get_joy_axis(dev, JoyAxis::RIGHT_X),
+            input.get_joy_axis(dev, JoyAxis::RIGHT_Y),
+        );
     });
     ui.add_space(6.0);
 
     dark::card(ui, |ui| {
-        let lt = input.get_joy_axis(dev, JoyAxis::TRIGGER_LEFT).clamp(0.0, 1.0);
-        let rt = input.get_joy_axis(dev, JoyAxis::TRIGGER_RIGHT).clamp(0.0, 1.0);
+        let lt = input
+            .get_joy_axis(dev, JoyAxis::TRIGGER_LEFT)
+            .clamp(0.0, 1.0);
+        let rt = input
+            .get_joy_axis(dev, JoyAxis::TRIGGER_RIGHT)
+            .clamp(0.0, 1.0);
         ui.add(egui::ProgressBar::new(lt).desired_height(8.0).text("L2"));
         ui.add(egui::ProgressBar::new(rt).desired_height(8.0).text("R2"));
     });
@@ -996,8 +1069,13 @@ fn gamepad_card(ui: &mut egui::Ui) {
         for (b, label) in pips {
             let on = input.is_joy_button_pressed(dev, b);
             ui.horizontal(|ui| {
-                let (resp, painter) = ui.allocate_painter(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                painter.circle_filled(resp.rect.center(), 5.0, if on { dark::ACCENT } else { dark::LINE });
+                let (resp, painter) =
+                    ui.allocate_painter(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                painter.circle_filled(
+                    resp.rect.center(),
+                    5.0,
+                    if on { dark::ACCENT } else { dark::LINE },
+                );
                 ui.colored_label(if on { dark::ACCENT } else { dark::MUTED }, label);
             });
         }
@@ -1013,9 +1091,18 @@ fn stick_box(ui: &mut egui::Ui, label: &str, x: f32, y: f32) {
         let r = 28.0_f32;
         let grid = egui::Stroke::new(1.0_f32, dark::LINE);
         painter.circle_stroke(ctr, r, grid);
-        painter.line_segment([egui::pos2(ctr.x - r, ctr.y), egui::pos2(ctr.x + r, ctr.y)], grid);
-        painter.line_segment([egui::pos2(ctr.x, ctr.y - r), egui::pos2(ctr.x, ctr.y + r)], grid);
-        let p = egui::pos2(ctr.x + x.clamp(-1.0, 1.0) * r, ctr.y + y.clamp(-1.0, 1.0) * r);
+        painter.line_segment(
+            [egui::pos2(ctr.x - r, ctr.y), egui::pos2(ctr.x + r, ctr.y)],
+            grid,
+        );
+        painter.line_segment(
+            [egui::pos2(ctr.x, ctr.y - r), egui::pos2(ctr.x, ctr.y + r)],
+            grid,
+        );
+        let p = egui::pos2(
+            ctr.x + x.clamp(-1.0, 1.0) * r,
+            ctr.y + y.clamp(-1.0, 1.0) * r,
+        );
         painter.circle_filled(p, 4.0, dark::ACCENT);
         ui.colored_label(dark::MUTED, format!("{x:+.2}, {y:+.2}"));
     });
@@ -1045,14 +1132,19 @@ fn buffer_card(ui: &mut egui::Ui, f: &Fighter, t: &Tune) {
         );
 
         // aim compass: line points to the buffered aim (the diagonal that will be used)
-        let (resp, painter) =
-            ui.allocate_painter(egui::vec2(72.0, 72.0), egui::Sense::hover());
+        let (resp, painter) = ui.allocate_painter(egui::vec2(72.0, 72.0), egui::Sense::hover());
         let ctr = resp.rect.center();
         let r = 28.0_f32;
         let grid = egui::Stroke::new(1.0_f32, dark::LINE);
         painter.circle_stroke(ctr, r, grid);
-        painter.line_segment([egui::pos2(ctr.x - r, ctr.y), egui::pos2(ctr.x + r, ctr.y)], grid);
-        painter.line_segment([egui::pos2(ctr.x, ctr.y - r), egui::pos2(ctr.x, ctr.y + r)], grid);
+        painter.line_segment(
+            [egui::pos2(ctr.x - r, ctr.y), egui::pos2(ctr.x + r, ctr.y)],
+            grid,
+        );
+        painter.line_segment(
+            [egui::pos2(ctr.x, ctr.y - r), egui::pos2(ctr.x, ctr.y + r)],
+            grid,
+        );
         let a = slot.aim;
         if a.length() > 0.01 {
             let n = a.normalize_or_zero();
@@ -1093,10 +1185,20 @@ fn hitbox_sliders(ui: &mut egui::Ui, hb: &mut Hitbox) -> bool {
     c
 }
 
-fn slider(ui: &mut egui::Ui, val: &mut f32, range: std::ops::RangeInclusive<f32>, label: &str) -> bool {
+fn slider(
+    ui: &mut egui::Ui,
+    val: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    label: &str,
+) -> bool {
     ui.add(egui::Slider::new(val, range).text(label)).changed()
 }
 
-fn islider(ui: &mut egui::Ui, val: &mut i64, range: std::ops::RangeInclusive<i64>, label: &str) -> bool {
+fn islider(
+    ui: &mut egui::Ui,
+    val: &mut i64,
+    range: std::ops::RangeInclusive<i64>,
+    label: &str,
+) -> bool {
     ui.add(egui::Slider::new(val, range).text(label)).changed()
 }

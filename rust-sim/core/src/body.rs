@@ -223,7 +223,12 @@ pub struct FloorHit {
 /// update_items). Among Floor surfs spanning `pos.x` whose height the body crossed this
 /// frame (prev at-or-above with 1px slop, now at-or-below), the HIGHEST wins — the
 /// first surface a falling body meets. `drop_soft` skips non-solid rows (held down).
-pub fn sweep_floors(prev_y: f32, pos: Vector2, drop_soft: bool, surfs: &[Surf]) -> Option<FloorHit> {
+pub fn sweep_floors(
+    prev_y: f32,
+    pos: Vector2,
+    drop_soft: bool,
+    surfs: &[Surf],
+) -> Option<FloorHit> {
     let mut best: Option<FloorHit> = None;
     for s in surfs {
         if s.kind != SurfKind::Floor || (drop_soft && !s.solid) {
@@ -371,7 +376,14 @@ mod tests {
     fn head_on_equal_mass_elastic_swaps_velocities() {
         let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), 2.0, 5.0);
         let mut b = bits(Vector2::new(10.0, 0.0), Vector2::new(0.0, 0.0), 2.0, 5.0);
-        collide(&mut a, &mut b, Vector2::new(5.0, 0.0), Vector2::new(1.0, 0.0), 1.0, 0.0);
+        collide(
+            &mut a,
+            &mut b,
+            Vector2::new(5.0, 0.0),
+            Vector2::new(1.0, 0.0),
+            1.0,
+            0.0,
+        );
         assert!((a.vel.x - 0.0).abs() < 1e-4 && (b.vel.x - 10.0).abs() < 1e-4);
         assert_eq!((a.omega, b.omega), (0.0, 0.0)); // through both centers: no torque
     }
@@ -382,10 +394,23 @@ mod tests {
         let mut b = bits(Vector2::new(10.0, 4.0), Vector2::ZERO, 5.0, 30.0);
         let before = a.vel * 3.0 + b.vel * 5.0;
         // contact above b's center: the normal impulse torques it
-        collide(&mut a, &mut b, Vector2::new(9.0, 0.0), Vector2::new(1.0, 0.0), 0.6, 0.4);
+        collide(
+            &mut a,
+            &mut b,
+            Vector2::new(9.0, 0.0),
+            Vector2::new(1.0, 0.0),
+            0.6,
+            0.4,
+        );
         let after = a.vel * 3.0 + b.vel * 5.0;
-        assert!((before - after).length() < 1e-3, "linear momentum conserved");
-        assert!(b.omega.abs() > 1e-4, "off-center contact spins the receiver");
+        assert!(
+            (before - after).length() < 1e-3,
+            "linear momentum conserved"
+        );
+        assert!(
+            b.omega.abs() > 1e-4,
+            "off-center contact spins the receiver"
+        );
     }
 
     #[test]
@@ -398,7 +423,14 @@ mod tests {
             inv_mass: 0.0,
             inv_inertia: 0.0,
         };
-        collide(&mut a, &mut wall, Vector2::new(4.0, 0.0), Vector2::new(1.0, 0.0), 0.5, 0.0);
+        collide(
+            &mut a,
+            &mut wall,
+            Vector2::new(4.0, 0.0),
+            Vector2::new(1.0, 0.0),
+            0.5,
+            0.0,
+        );
         assert!((a.vel.x + 3.0).abs() < 1e-4, "bounces back at e * speed");
         assert_eq!(wall.vel, Vector2::ZERO, "immovable stays put");
     }
@@ -407,14 +439,24 @@ mod tests {
     fn separating_bodies_are_untouched() {
         let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(-5.0, 0.0), 2.0, 5.0);
         let mut b = bits(Vector2::new(10.0, 0.0), Vector2::new(5.0, 0.0), 2.0, 5.0);
-        collide(&mut a, &mut b, Vector2::new(5.0, 0.0), Vector2::new(1.0, 0.0), 1.0, 0.5);
+        collide(
+            &mut a,
+            &mut b,
+            Vector2::new(5.0, 0.0),
+            Vector2::new(1.0, 0.0),
+            1.0,
+            0.5,
+        );
         assert_eq!(a.vel, Vector2::new(-5.0, 0.0));
         assert_eq!(b.vel, Vector2::new(5.0, 0.0));
     }
 
     #[test]
     fn sweep_floors_picks_highest_crossed() {
-        let surfs = [floor(0.0, 100.0, 50.0, 100.0, true), floor(0.0, 80.0, 50.0, 80.0, false)];
+        let surfs = [
+            floor(0.0, 100.0, 50.0, 100.0, true),
+            floor(0.0, 80.0, 50.0, 80.0, false),
+        ];
         // fell from y=70 to y=110: crossed both; the higher (y=80) catches first.
         let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &surfs).unwrap();
         assert_eq!(hit.y, 80.0);

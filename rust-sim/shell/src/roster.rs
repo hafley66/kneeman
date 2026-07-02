@@ -92,7 +92,9 @@ pub(crate) fn zombie() -> Character {
         dir: "kenney/zombie".to_string(),
         scale: 1.27, // 110px art -> ~140px tall, matching the ECB body
         offset_y: -55.0,
-        sheet: Sheet::Poses { prefix: "zombie".to_string() },
+        sheet: Sheet::Poses {
+            prefix: "zombie".to_string(),
+        },
         clips: vec![
             clip("idle", &["idle"], 1, 1.0, false),
             clip("walk", &["walk1", "walk2"], 2, 8.0, true),
@@ -105,7 +107,7 @@ pub(crate) fn zombie() -> Character {
             clip("climb", &["climb1", "climb2"], 2, 8.0, true),
             clip("jab", &["action1"], 1, 1.0, false),
             clip("nair", &["kick"], 1, 1.0, false),
-            clip("dtilt", &["duck"], 1, 1.0, false),     // pothole reuses the duck pose
+            clip("dtilt", &["duck"], 1, 1.0, false), // pothole reuses the duck pose
             clip("wallbounce", &["hurt"], 1, 1.0, false), // wall hit reuses the hurt pose
         ],
     }
@@ -130,7 +132,10 @@ pub(crate) fn load_roster_json() -> Vec<Character> {
     let Ok(root) = parsed.try_to::<Dictionary>() else {
         return Vec::new();
     };
-    let Some(list) = root.get("characters").and_then(|v| v.try_to::<VariantArray>().ok()) else {
+    let Some(list) = root
+        .get("characters")
+        .and_then(|v| v.try_to::<VariantArray>().ok())
+    else {
         return Vec::new();
     };
     list.iter_shared()
@@ -146,8 +151,12 @@ pub(crate) fn parse_character(d: Dictionary) -> Option<Character> {
     let scale = jnum(&d, "scale").unwrap_or(1.0) as f32;
     let offset_y = jnum(&d, "offset_y").unwrap_or(0.0) as f32;
     let sheet = match jstr(&d, "sheet").as_deref() {
-        Some("poses") => Sheet::Poses { prefix: jstr(&d, "prefix").unwrap_or_default() },
-        _ => Sheet::Strip { frame_px: jnum(&d, "frame_px").unwrap_or(0.0) as f32 },
+        Some("poses") => Sheet::Poses {
+            prefix: jstr(&d, "prefix").unwrap_or_default(),
+        },
+        _ => Sheet::Strip {
+            frame_px: jnum(&d, "frame_px").unwrap_or(0.0) as f32,
+        },
     };
     let clips = d
         .get("clips")
@@ -162,7 +171,13 @@ pub(crate) fn parse_character(d: Dictionary) -> Option<Character> {
     if clips.is_empty() {
         return None;
     }
-    Some(Character { dir, scale, offset_y, sheet, clips })
+    Some(Character {
+        dir,
+        scale,
+        offset_y,
+        sheet,
+        clips,
+    })
 }
 
 pub(crate) fn parse_clip(d: Dictionary) -> Option<Clip> {
@@ -170,20 +185,29 @@ pub(crate) fn parse_clip(d: Dictionary) -> Option<Clip> {
     let files = d
         .get("files")
         .and_then(|v| v.try_to::<VariantArray>().ok())
-        .map(|arr| arr.iter_shared().filter_map(|f| f.try_to::<GString>().ok().map(|g| g.to_string())).collect())
+        .map(|arr| {
+            arr.iter_shared()
+                .filter_map(|f| f.try_to::<GString>().ok().map(|g| g.to_string()))
+                .collect()
+        })
         .unwrap_or_else(|| vec![name.clone()]);
     Some(Clip {
         name,
         files,
         frames: jnum(&d, "frames").unwrap_or(1.0) as i32,
         fps: jnum(&d, "fps").unwrap_or(12.0),
-        looped: d.get("loop").and_then(|v| v.try_to::<bool>().ok()).unwrap_or(false),
+        looped: d
+            .get("loop")
+            .and_then(|v| v.try_to::<bool>().ok())
+            .unwrap_or(false),
     })
 }
 
 /// Read a string field from a Json-parsed Dictionary.
 pub(crate) fn jstr(d: &Dictionary, key: &str) -> Option<String> {
-    d.get(key).and_then(|v| v.try_to::<GString>().ok()).map(|g| g.to_string())
+    d.get(key)
+        .and_then(|v| v.try_to::<GString>().ok())
+        .map(|g| g.to_string())
 }
 
 /// Read a number field (Json numbers come back as f64).

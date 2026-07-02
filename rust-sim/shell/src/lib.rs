@@ -1,17 +1,17 @@
 use godot::prelude::*;
 
-mod ui; // egui debug panel + XP menu nav system + themes (builds on wasm via patched gdext-egui)
-mod controls; // sole device->InputFrame boundary (GameAction universe)
-mod kneeman; // impure shell: input -> step -> publish -> render
-mod roster; // character roster: built-ins + assets/roster.json loader (pure data, lifted from kneeman)
-mod sprite; // sprite/label render helpers: tint, tags, AnimatedSprite2D clip + SpriteFrames machinery
-mod identity; // local player identity: name/color + per-slot defaults + user://identity.cfg persistence
-mod net; // stateless netplay support: snapshot codec, room codes, transport-state names, NetDebug DTO
-mod grid; // training-room grid backdrop
-mod rtc; // Godot WebRTC netplay transport (ggrs over a browser data channel)
 mod analytics; // netcode event firehose: buffer -> POST /ev (rotating log on the relay)
-mod toast; // global snackbar: Mutable<Vec<Toast>> cell, emitted on phase changes, drawn over everything
+mod controls; // sole device->InputFrame boundary (GameAction universe)
 mod godot_store; // WorldStore over user:// (disk native / IndexedDB web); the client's durable backend
+mod grid; // training-room grid backdrop
+mod identity; // local player identity: name/color + per-slot defaults + user://identity.cfg persistence
+mod kneeman; // impure shell: input -> step -> publish -> render
+mod net; // stateless netplay support: snapshot codec, room codes, transport-state names, NetDebug DTO
+mod roster; // character roster: built-ins + assets/roster.json loader (pure data, lifted from kneeman)
+mod rtc; // Godot WebRTC netplay transport (ggrs over a browser data channel)
+mod sprite; // sprite/label render helpers: tint, tags, AnimatedSprite2D clip + SpriteFrames machinery
+mod toast; // global snackbar: Mutable<Vec<Toast>> cell, emitted on phase changes, drawn over everything
+mod ui; // egui debug panel + XP menu nav system + themes (builds on wasm via patched gdext-egui)
 mod world_runtime; // durable-world shell adapter: load/save home world + gif background over any WorldStore
 
 // Pure sim now lives in its own crate (core/). Re-export under `sim` so the shell modules

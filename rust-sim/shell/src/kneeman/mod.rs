@@ -1,22 +1,17 @@
 use futures_signals::signal::Mutable;
 use godot::classes::{
     AnimatedSprite2D, Button, Camera2D, CanvasLayer, ColorRect, Gradient, GradientTexture2D,
-    HttpRequest, INode2D, InputEvent, Label,
-    Node2D, Panel, Polygon2D, TextureRect, ThemeDb, WebRtcDataChannel,
-    WebRtcPeerConnection, WebSocketPeer,
+    HttpRequest, INode2D, InputEvent, Label, Node2D, Panel, Polygon2D, TextureRect, ThemeDb,
+    WebRtcDataChannel, WebRtcPeerConnection, WebSocketPeer,
 };
 use godot::prelude::*;
 
 use crate::identity::{load_identity, slot_color, slot_name, Identity};
-use crate::net::{
-    now_ms, NetDebug,
-};
+use crate::net::{now_ms, NetDebug};
 use crate::roster::roster;
 use crate::rtc::{self, Role};
 use crate::sim::{self, CharState, SimState, Tune};
-use crate::sprite::{
-    apply_character, make_edge_tag, make_hud_label, make_tag,
-};
+use crate::sprite::{apply_character, make_edge_tag, make_hud_label, make_tag};
 use smash_net::{NetInput, Netplay};
 
 /// Netplay lifecycle. Offline = local single-player (default). Signaling = dialing the relay +
@@ -44,7 +39,6 @@ struct Room {
     deadline_ms: Option<u64>,
 }
 
-
 /// Signaling-frame tallies kept on the node; folded into `NetDebug` each frame.
 #[derive(Default, Clone, Copy)]
 struct SigCounts {
@@ -56,21 +50,21 @@ struct SigCounts {
     ice_in: u32,
 }
 
-
-
 /// Boundary: the pure sim speaks glam::Vec2; Godot wants its own Vector2. Convert on the way out.
 #[inline]
 pub(crate) fn gv(v: sim::Vector2) -> Vector2 {
     Vector2::new(v.x, v.y)
 }
 
-
 mod persist;
 mod render;
 mod session;
 mod touch;
 
-use touch::{quad_at, QUADS, TOUCH_BTNS, TOUCH_DIAMOND, TOUCH_FINGER, TOUCH_ORIGIN, TOUCH_STICK, TOUCH_STICK_RAD, TOUCH_STICK_ZONE_X};
+use touch::{
+    quad_at, QUADS, TOUCH_BTNS, TOUCH_DIAMOND, TOUCH_FINGER, TOUCH_ORIGIN, TOUCH_STICK,
+    TOUCH_STICK_RAD, TOUCH_STICK_ZONE_X,
+};
 
 /// Owns the BehaviorSubjects (state + tune). Each tick: sample input -> pure step ->
 /// publish into the state cell -> render (position + sprite clip). That is the only
@@ -81,39 +75,39 @@ pub struct KneeMan {
     base: Base<Node2D>,
     state: Mutable<SimState>, // source of truth, observed everywhere
     tune: Mutable<Tune>,      // live config, written by egui
-    gizmos: Mutable<bool>,    // debug overlay toggle: draw ECB/hurtbox/hitbox boxes (panel checkbox)
+    gizmos: Mutable<bool>, // debug overlay toggle: draw ECB/hurtbox/hitbox boxes (panel checkbox)
     // Per-fighter render slots, indexed 0..active. `sprites[0]` is the node's own "Anim" child
     // (positioned via the node); `sprites[1..]` are world-space siblings positioned each frame.
     sprites: [Option<Gd<AnimatedSprite2D>>; sim::MAX_PLAYERS], // driven by CharState per fighter
-    dummy: Option<Gd<ColorRect>>,       // legacy P2 block (hidden once the P2 sprite exists)
+    dummy: Option<Gd<ColorRect>>, // legacy P2 block (hidden once the P2 sprite exists)
     tags: [Option<Gd<Label>>; sim::MAX_PLAYERS], // world-space nametags hovering over each head
     edge_tags: [Option<Gd<Label>>; sim::MAX_PLAYERS], // screen-space "off-stage" chips: name+arrow+dist
     prev_pos: [sim::Vector2; sim::MAX_PLAYERS], // last frame's feet pos, for KO teleport detection (bangs)
     trails: [Vec<sim::Vector2>; sim::MAX_PLAYERS], // recent feet positions per fighter, for the fast-move smear
-    bangs: Vec<(Vector2, f32)>,         // active blast flashes: world pos + age (0..1), drawn in draw()
-    puffs: Vec<(Vector2, f32)>,         // dirt cloud puffs: world pos + age (0..1); hard-brake / landing skid
-    flashes: Vec<(Vector2, f32)>,       // special-attack flashes: world pos + age (0..1); B-move startup
+    bangs: Vec<(Vector2, f32)>, // active blast flashes: world pos + age (0..1), drawn in draw()
+    puffs: Vec<(Vector2, f32)>, // dirt cloud puffs: world pos + age (0..1); hard-brake / landing skid
+    flashes: Vec<(Vector2, f32)>, // special-attack flashes: world pos + age (0..1); B-move startup
     prev_state: [CharState; sim::MAX_PLAYERS], // prior-frame CharState, for transition edge detection
     prev_vel: [sim::Vector2; sim::MAX_PLAYERS], // prior-frame velocity, for landing-skid speed check
     last_aim: sim::Vector2, // local c-stick this frame, drives the local aim-arrow tell (cosmetic)
-    spawn_prev: [bool; 10],             // last-frame press state of number keys 1..0, for rising-edge test-spawns
-    status: Option<Gd<Button>>,         // screen-space netplay status chip; tap it to find a match
+    spawn_prev: [bool; 10], // last-frame press state of number keys 1..0, for rising-edge test-spawns
+    status: Option<Gd<Button>>, // screen-space netplay status chip; tap it to find a match
     hud: [Option<Gd<Label>>; sim::MAX_PLAYERS], // bottom damage panel: each fighter's name + %
-    cam: Option<Gd<Camera2D>>,          // sibling Camera2D, tracked to fit both fighters each frame
-    stick_base: Option<Gd<Panel>>,      // touch stick ring (follows the active finger origin)
-    stick_knob: Option<Gd<Panel>>,      // touch stick knob (offset by the current tilt)
-    quad_polys: Vec<Gd<Polygon2D>>,     // 4 diamond wedge fills (indexed by Dir: Top,Left,Right,Bottom)
-    quad_labels: Vec<Gd<Label>>,        // wedge letter labels (same order)
-    shorthop_panel: Option<Gd<Panel>>,  // rectangle under the bottom tip
+    cam: Option<Gd<Camera2D>>, // sibling Camera2D, tracked to fit both fighters each frame
+    stick_base: Option<Gd<Panel>>, // touch stick ring (follows the active finger origin)
+    stick_knob: Option<Gd<Panel>>, // touch stick knob (offset by the current tilt)
+    quad_polys: Vec<Gd<Polygon2D>>, // 4 diamond wedge fills (indexed by Dir: Top,Left,Right,Bottom)
+    quad_labels: Vec<Gd<Label>>, // wedge letter labels (same order)
+    shorthop_panel: Option<Gd<Panel>>, // rectangle under the bottom tip
     shorthop_label: Option<Gd<Label>>,
-    menu_btn: Option<Gd<Button>>,       // bottom-center MENU tab: opens the XP pause menu
+    menu_btn: Option<Gd<Button>>, // bottom-center MENU tab: opens the XP pause menu
     debug_ui: Option<Gd<crate::ui::debug::DebugUi>>, // sibling egui panel, toggled by the MENU button
-    netdbg: Mutable<NetDebug>,          // transport snapshot, read by the debug panel
-    sig: SigCounts,                     // handshake-frame tallies feeding netdbg
-    identity: Mutable<Identity>,        // local player name+color, edited by the panel, persisted
-    saved_identity: Identity,           // last value written to localStorage (change detection)
-    charsel: Mutable<[i64; 2]>,         // P1/P2 roster pick, written by the menu, applied live
-    toasts: crate::toast::Toasts,       // global snackbar queue, emitted on phase changes, drawn by DebugUi
+    netdbg: Mutable<NetDebug>,                       // transport snapshot, read by the debug panel
+    sig: SigCounts,                                  // handshake-frame tallies feeding netdbg
+    identity: Mutable<Identity>, // local player name+color, edited by the panel, persisted
+    saved_identity: Identity,    // last value written to localStorage (change detection)
+    charsel: Mutable<[i64; 2]>,  // P1/P2 roster pick, written by the menu, applied live
+    toasts: crate::toast::Toasts, // global snackbar queue, emitted on phase changes, drawn by DebugUi
     world: Option<crate::world_runtime::WorldRuntime<crate::godot_store::GodotStore>>, // durable home world (user://)
     ink_base: std::collections::BTreeMap<Vec<u8>, sim::world::EventId>, // persisted-ink diff base: stroke content key -> placing event
     characters: [usize; sim::MAX_PLAYERS], // per-fighter index into ROSTER; charsel drives slots 0..2
@@ -122,32 +116,32 @@ pub struct KneeMan {
     // --- netplay (Godot WebRTC). All None/Offline until the player taps the status chip to join. ---
     phase: Phase,
     role: Option<Role>,
-    local_handle: usize,                       // ggrs handle for this peer (host 0 / guest 1)
-    ws: Option<Gd<WebSocketPeer>>,             // signaling socket to the relay
-    pc: Option<Gd<WebRtcPeerConnection>>,      // the P2P connection
-    channel: Option<Gd<WebRtcDataChannel>>,    // negotiated data channel ggrs rides
+    local_handle: usize,           // ggrs handle for this peer (host 0 / guest 1)
+    ws: Option<Gd<WebSocketPeer>>, // signaling socket to the relay
+    pc: Option<Gd<WebRtcPeerConnection>>, // the P2P connection
+    channel: Option<Gd<WebRtcDataChannel>>, // negotiated data channel ggrs rides
     net: Option<Box<dyn Netplay<State = SimState, Input = NetInput>>>, // model-agnostic session seam (rollback today)
-    room: Option<Room>,                        // match's room identity; survives a drop so we can rejoin
-    resume_snapshot: Option<SimState>,         // sim state captured at a drop, to resume the rebuilt session from
-    got_resume: bool,                          // guest: received the host's resume snapshot this reconnect
-    got_tune: bool,                            // guest: adopted the host's authoritative ruleset (Tune) this match
+    room: Option<Room>, // match's room identity; survives a drop so we can rejoin
+    resume_snapshot: Option<SimState>, // sim state captured at a drop, to resume the rebuilt session from
+    got_resume: bool,                  // guest: received the host's resume snapshot this reconnect
+    got_tune: bool, // guest: adopted the host's authoritative ruleset (Tune) this match
 
     // --- version compatibility (build-hash ping; see rtc::BUILD_HASH) ---
-    http: Option<Gd<HttpRequest>>,             // refetches the relay /status on refocus to spot a stale build
-    peer_build: Option<String>,                // opponent's build hash from the SDP handshake (None until traded)
-    stale_build: bool,                         // our wasm is older than the live server build -> reload
-    peer_identity: Option<Identity>,           // remote player's chosen name+color from the SDP handshake
-    peer_char: Option<usize>,                  // remote player's roster pick from the handshake (display-only, per-peer)
+    http: Option<Gd<HttpRequest>>, // refetches the relay /status on refocus to spot a stale build
+    peer_build: Option<String>, // opponent's build hash from the SDP handshake (None until traded)
+    stale_build: bool,          // our wasm is older than the live server build -> reload
+    peer_identity: Option<Identity>, // remote player's chosen name+color from the SDP handshake
+    peer_char: Option<usize>, // remote player's roster pick from the handshake (display-only, per-peer)
 
     // --- netcode event firehose (see `analytics`); its own HttpRequest so it never collides with the
     // /status fetch above. `last_net` edge-detects transport changes so we log deltas, not every frame.
     analytics_http: Option<Gd<HttpRequest>>,
-    ev_tick: u32,                              // frame counter: flush the buffer + heartbeat on a cadence
-    last_net: NetDebug,                        // previous transport snapshot, for change detection
+    ev_tick: u32,       // frame counter: flush the buffer + heartbeat on a cadence
+    last_net: NetDebug, // previous transport snapshot, for change detection
 
     // --- TURN: prefetch coturn REST creds at boot so ice_config() can add a relay fallback (rtc.rs) ---
-    turn_http: Option<Gd<HttpRequest>>,        // GET /turn once at boot; result cached via rtc::store_turn_creds
-    ice_typ_seen: u8,                          // bitmask of ICE candidate types logged this session (host/srflx/relay/prflx)
+    turn_http: Option<Gd<HttpRequest>>, // GET /turn once at boot; result cached via rtc::store_turn_creds
+    ice_typ_seen: u8, // bitmask of ICE candidate types logged this session (host/srflx/relay/prflx)
 }
 
 #[godot_api]
@@ -228,11 +222,15 @@ impl INode2D for KneeMan {
         // Boot the durable home world (user:// via GodotStore). Owner key is persisted + stable, so the
         // same home re-attaches every launch. This is load/save; nothing renders it yet.
         let owner = crate::godot_store::load_or_make_owner();
-        let rt = crate::world_runtime::WorldRuntime::boot(crate::godot_store::GodotStore::open(), owner);
+        let rt =
+            crate::world_runtime::WorldRuntime::boot(crate::godot_store::GodotStore::open(), owner);
         let w = rt.world();
         godot_print!(
             "world: home {}… loaded, {} platforms, {} strokes, bg={}",
-            &crate::godot_store::hex32(&owner.0)[..8], w.platforms.len(), w.strokes.len(), w.bg.is_some()
+            &crate::godot_store::hex32(&owner.0)[..8],
+            w.platforms.len(),
+            w.strokes.len(),
+            w.bg.is_some()
         );
         // Rehydrate persisted permanent ink into live sim paths (a joiner sees the chaos immediately).
         // Seed the diff base with the same content keys `persist_ink` computes, so boot doesn't
@@ -249,7 +247,8 @@ impl INode2D for KneeMan {
                     break; // more persisted strokes than slots: the rest stay in the log only
                 }
                 s.paths[slot] = sim::rehydrate_stroke(&st.pts, st.stroke, 0, &t);
-                self.ink_base.insert(sim::world::canon(&(st.stroke, st.pts.clone())), *id);
+                self.ink_base
+                    .insert(sim::world::canon(&(st.stroke, st.pts.clone())), *id);
             }
             self.state.set(s);
         }
@@ -273,7 +272,11 @@ impl INode2D for KneeMan {
         for k in 0..sim::MAX_PLAYERS {
             let c = &roster[self.characters[k].min(roster.len() - 1)];
             let color = if k == 0 { id.color } else { slot_color(k) };
-            let name = if k == 0 { id.name.clone() } else { slot_name(k) };
+            let name = if k == 0 {
+                id.name.clone()
+            } else {
+                slot_name(k)
+            };
             let tag = make_tag(&name, color, id.font_px);
 
             let sprite = if k == 0 {
@@ -308,7 +311,11 @@ impl INode2D for KneeMan {
         // Bottom damage panel: each fighter's name + %, wearing the slot color. Positioned/filled
         // every frame in `update_hud` (handles window resize + active count).
         for k in 0..sim::MAX_PLAYERS {
-            let color = if k == 0 { self.identity.get_cloned().color } else { slot_color(k) };
+            let color = if k == 0 {
+                self.identity.get_cloned().color
+            } else {
+                slot_color(k)
+            };
             let l = make_hud_label(color);
             layer.add_child(&l);
             self.hud[k] = Some(l);
@@ -319,13 +326,18 @@ impl INode2D for KneeMan {
         // Sibling Camera2D (authored in game.tscn). We drive it each frame to keep both fighters
         // framed; without this it sits at its static authored transform and fighters leave the view.
         self.cam = self.base().try_get_node_as::<Camera2D>("../Camera2D");
-        self.debug_ui = self.base().try_get_node_as::<crate::ui::debug::DebugUi>("../DebugUi");
+        self.debug_ui = self
+            .base()
+            .try_get_node_as::<crate::ui::debug::DebugUi>("../DebugUi");
 
         // Version-check HTTP client: refetches the relay /status on refocus to spot a stale cached
         // web build (web routes this through the browser fetch). Ping once now to catch a stale load.
         let mut http = HttpRequest::new_alloc();
         let vcb = self.to_gd();
-        http.connect("request_completed", &Callable::from_object_method(&vcb, "on_status_fetched"));
+        http.connect(
+            "request_completed",
+            &Callable::from_object_method(&vcb, "on_status_fetched"),
+        );
         self.base_mut().add_child(&http);
         self.http = Some(http);
         self.ping_version();
@@ -343,7 +355,10 @@ impl INode2D for KneeMan {
         // because we need the response body. 404 (TURN unconfigured) leaves us STUN-only, no harm.
         let mut turn_http = HttpRequest::new_alloc();
         let tcb = self.to_gd();
-        turn_http.connect("request_completed", &Callable::from_object_method(&tcb, "on_turn_fetched"));
+        turn_http.connect(
+            "request_completed",
+            &Callable::from_object_method(&tcb, "on_turn_fetched"),
+        );
         self.base_mut().add_child(&turn_http);
         turn_http.set_name("TurnHttp");
         let _ = turn_http.request(&GString::from(rtc::turn_url().as_str()));
@@ -377,7 +392,11 @@ impl INode2D for KneeMan {
         let mut edge_layer = CanvasLayer::new_alloc();
         edge_layer.set_layer(40);
         for k in 0..sim::MAX_PLAYERS {
-            let color = if k == 0 { self.identity.get_cloned().color } else { slot_color(k) };
+            let color = if k == 0 {
+                self.identity.get_cloned().color
+            } else {
+                slot_color(k)
+            };
             let chip = make_edge_tag(color);
             edge_layer.add_child(&chip);
             self.edge_tags[k] = Some(chip);
@@ -394,7 +413,11 @@ impl INode2D for KneeMan {
         // a lobby opened from the Network page (menu still up) has to finish connecting, and a running
         // match can't stall ggrs. The old early-return here skipped pump_signaling while paused, so a
         // lobby dialed with the menu open parked at the relay forever and neither side ever joined.
-        let menu_open = self.debug_ui.as_ref().map(|d| d.bind().is_menu_open()).unwrap_or(false);
+        let menu_open = self
+            .debug_ui
+            .as_ref()
+            .map(|d| d.bind().is_menu_open())
+            .unwrap_or(false);
         if menu_open {
             self.update_touch(); // still runs while paused so the touch UI hides behind the menu
         }
@@ -542,13 +565,18 @@ impl INode2D for KneeMan {
 
             // Braking puff: fast ground state (Dash/Run) collapses into a stop (Skid/Stand/Turn).
             let was_fast_ground = matches!(self.prev_state[k], CharState::Dash | CharState::Run);
-            let just_braked = matches!(f.state, CharState::Skid | CharState::Stand | CharState::Turn)
-                && f.state != self.prev_state[k];
+            let just_braked = matches!(
+                f.state,
+                CharState::Skid | CharState::Stand | CharState::Turn
+            ) && f.state != self.prev_state[k];
             // Landing skid: airborne -> Landing with carry speed above threshold.
             let was_air = matches!(
                 self.prev_state[k],
-                CharState::Air | CharState::Nair | CharState::Dair
-                    | CharState::AirDodge | CharState::Helpless
+                CharState::Air
+                    | CharState::Nair
+                    | CharState::Dair
+                    | CharState::AirDodge
+                    | CharState::Helpless
             );
             let landed_fast = f.state == CharState::Landing
                 && self.prev_state[k] != CharState::Landing
@@ -560,11 +588,17 @@ impl INode2D for KneeMan {
             // Special flash: entering any B-move from a non-special state.
             let now_special = matches!(
                 f.state,
-                CharState::SpecialN | CharState::SpecialS | CharState::SpecialU | CharState::SpecialD
+                CharState::SpecialN
+                    | CharState::SpecialS
+                    | CharState::SpecialU
+                    | CharState::SpecialD
             );
             let was_special = matches!(
                 self.prev_state[k],
-                CharState::SpecialN | CharState::SpecialS | CharState::SpecialU | CharState::SpecialD
+                CharState::SpecialN
+                    | CharState::SpecialS
+                    | CharState::SpecialU
+                    | CharState::SpecialD
             );
             if now_special && !was_special {
                 // Body center: feet pos lifted by the body half-height (46 px up = -y in Godot).
@@ -585,11 +619,17 @@ impl INode2D for KneeMan {
             let r = 30.0 + a * 230.0;
             let alpha = (1.0 - a).powf(1.4);
             let col = Color::from_rgba(1.0, 0.55 + 0.35 * (1.0 - a), 0.12, alpha);
-            self.base_mut().draw_arc_ex(c, r, 0.0, std::f32::consts::TAU, 28, col).width(6.0 * (1.0 - a) + 1.0).done();
+            self.base_mut()
+                .draw_arc_ex(c, r, 0.0, std::f32::consts::TAU, 28, col)
+                .width(6.0 * (1.0 - a) + 1.0)
+                .done();
             for spoke in 0..8 {
                 let ang = spoke as f32 / 8.0 * std::f32::consts::TAU + a * 0.6;
                 let dir = Vector2::new(ang.cos(), ang.sin());
-                self.base_mut().draw_line_ex(c + dir * (r * 0.5), c + dir * (r + 40.0 * (1.0 - a)), col).width(5.0 * (1.0 - a) + 1.0).done();
+                self.base_mut()
+                    .draw_line_ex(c + dir * (r * 0.5), c + dir * (r + 40.0 * (1.0 - a)), col)
+                    .width(5.0 * (1.0 - a) + 1.0)
+                    .done();
             }
             self.bangs[i].1 = a + 0.045;
         }
@@ -606,7 +646,8 @@ impl INode2D for KneeMan {
                 let r = (7.0 + a * 24.0) * scale;
                 let rise = a * 14.0; // puff drifts up over its lifetime
                 let col = Color::from_rgba(0.75, 0.63, 0.38, alpha * 0.62);
-                self.base_mut().draw_circle(c + Vector2::new(dx * (1.0 + a * 0.4), -rise), r, col);
+                self.base_mut()
+                    .draw_circle(c + Vector2::new(dx * (1.0 + a * 0.4), -rise), r, col);
             }
             self.puffs[i].1 = a + 0.07;
         }
@@ -620,7 +661,10 @@ impl INode2D for KneeMan {
             let alpha = (1.0 - a).powf(1.2);
             let r = 18.0 + a * 52.0;
             let ring_col = Color::from_rgba(0.95, 0.88, 0.42, alpha * 0.82);
-            self.base_mut().draw_arc_ex(c, r, 0.0, std::f32::consts::TAU, 24, ring_col).width(5.0 * (1.0 - a) + 1.5).done();
+            self.base_mut()
+                .draw_arc_ex(c, r, 0.0, std::f32::consts::TAU, 24, ring_col)
+                .width(5.0 * (1.0 - a) + 1.5)
+                .done();
             // Inner glow disc fades faster than the ring.
             let glow_col = Color::from_rgba(1.0, 0.95, 0.60, alpha * alpha * 0.45);
             self.base_mut().draw_circle(c, r * 0.55, glow_col);
@@ -656,43 +700,44 @@ impl INode2D for KneeMan {
                 let c = gv(*gp) - origin - Vector2::new(0.0, body); // lift to body center
                 let alpha = (0.30 * intensity) * f * f; // fade hard toward the tail
                 let col = Color::from_rgba(0.75, 0.88, 1.0, alpha);
-                self.base_mut().draw_circle(c, body * (0.55 + 0.35 * f), col);
+                self.base_mut()
+                    .draw_circle(c, body * (0.55 + 0.35 * f), col);
             }
         }
 
         // ECB / hurtbox / hitbox boxes: opt-in debug overlay, gated by the panel's "show hitboxes"
         // checkbox (the `gizmos` cell). Off by default; the items/ink/juice below always draw.
         if self.gizmos.get() {
-        let ecb = Color::from_rgba(0.20, 0.85, 0.95, 0.85);
-        let hurt_col = Color::from_rgba(0.95, 0.85, 0.20, 0.30);
-        let hit_col = Color::from_rgba(0.95, 0.25, 0.25, 0.45);
-        for f in &s.fighters[..active] {
-            // ECB diamond: the actual collision shape — bottom vert = feet, side verts = walls.
-            // On a ledge hang the sim pins pos.x to the wall line itself, so a symmetric diamond
-            // straddles the wall (half buried in the stage). Shift it outward (away from facing,
-            // i.e. the open side the body hangs on) by ECB_HALF_W so the inner vert meets the lip.
-            let draw_pos = if matches!(f.state, CharState::LedgeHold | CharState::LedgeClimb) {
-                f.pos - sim::Vector2::new(f.facing * sim::ECB_HALF_W, 0.0)
-            } else {
-                f.pos
-            };
-            let v = sim::ecb_verts(draw_pos);
-            for k in 0..4 {
-                let a = gv(v[k]) - origin;
-                let b = gv(v[(k + 1) % 4]) - origin;
-                self.base_mut().draw_line_ex(a, b, ecb).width(2.0).done();
+            let ecb = Color::from_rgba(0.20, 0.85, 0.95, 0.85);
+            let hurt_col = Color::from_rgba(0.95, 0.85, 0.20, 0.30);
+            let hit_col = Color::from_rgba(0.95, 0.25, 0.25, 0.45);
+            for f in &s.fighters[..active] {
+                // ECB diamond: the actual collision shape — bottom vert = feet, side verts = walls.
+                // On a ledge hang the sim pins pos.x to the wall line itself, so a symmetric diamond
+                // straddles the wall (half buried in the stage). Shift it outward (away from facing,
+                // i.e. the open side the body hangs on) by ECB_HALF_W so the inner vert meets the lip.
+                let draw_pos = if matches!(f.state, CharState::LedgeHold | CharState::LedgeClimb) {
+                    f.pos - sim::Vector2::new(f.facing * sim::ECB_HALF_W, 0.0)
+                } else {
+                    f.pos
+                };
+                let v = sim::ecb_verts(draw_pos);
+                for k in 0..4 {
+                    let a = gv(v[k]) - origin;
+                    let b = gv(v[(k + 1) % 4]) - origin;
+                    self.base_mut().draw_line_ex(a, b, ecb).width(2.0).done();
+                }
+                // hurtbox: the circle an attack lands on.
+                let (bc, br) = sim::hurtbox(f);
+                let hurt = gv(bc) - origin;
+                self.base_mut().draw_circle(hurt, br, hurt_col);
+                // active hitboxes: every box live this frame (a multi-box move shows all its windows).
+                for hb in sim::live_hitboxes(f, &t).into_iter().flatten() {
+                    let (hc, hr) = hb;
+                    let c = gv(hc) - origin;
+                    self.base_mut().draw_circle(c, hr, hit_col);
+                }
             }
-            // hurtbox: the circle an attack lands on.
-            let (bc, br) = sim::hurtbox(f);
-            let hurt = gv(bc) - origin;
-            self.base_mut().draw_circle(hurt, br, hurt_col);
-            // active hitboxes: every box live this frame (a multi-box move shows all its windows).
-            for hb in sim::live_hitboxes(f, &t).into_iter().flatten() {
-                let (hc, hr) = hb;
-                let c = gv(hc) - origin;
-                self.base_mut().draw_circle(c, hr, hit_col);
-            }
-        }
         } // end gizmos overlay
 
         // DAIR + B-move telegraph: always draw the live hitboxes for Dair and the four specials
@@ -749,9 +794,17 @@ impl INode2D for KneeMan {
                 }
                 sim::ItemKind::Bomb => {
                     // dark body with a red fuse-glow ring, so the lobbed Bob-omb reads in the air.
-                    self.base_mut().draw_circle(c, 14.0, Color::from_rgb(0.08, 0.08, 0.10));
                     self.base_mut()
-                        .draw_arc_ex(c, 18.0, 0.0, std::f32::consts::TAU, 20, Color::from_rgb(1.0, 0.4, 0.15))
+                        .draw_circle(c, 14.0, Color::from_rgb(0.08, 0.08, 0.10));
+                    self.base_mut()
+                        .draw_arc_ex(
+                            c,
+                            18.0,
+                            0.0,
+                            std::f32::consts::TAU,
+                            20,
+                            Color::from_rgb(1.0, 0.4, 0.15),
+                        )
                         .width(3.0)
                         .done();
                 }
@@ -768,10 +821,26 @@ impl INode2D for KneeMan {
                     let cell = 11.0;
                     for (dx, dy) in [(0.0, 0.0), (cell, 0.0), (0.0, cell), (cell, cell)] {
                         self.base_mut().draw_rect(
-                            Rect2::new(c + Vector2::new(dx - cell, dy - cell), Vector2::new(cell - 1.0, cell - 1.0)),
+                            Rect2::new(
+                                c + Vector2::new(dx - cell, dy - cell),
+                                Vector2::new(cell - 1.0, cell - 1.0),
+                            ),
                             Color::from_rgb(0.95, 0.45, 0.95),
                         );
                     }
+                }
+                sim::ItemKind::InkGun => {
+                    // drawn-shot gun: a gun-shaped body in the ink hue so it reads as both.
+                    let size = Vector2::new(38.0, 16.0);
+                    self.base_mut().draw_rect(
+                        Rect2::new(c - size * 0.5, size),
+                        Color::from_rgb(0.20, 0.55, 1.0),
+                    );
+                    self.base_mut().draw_circle(
+                        c + Vector2::new(12.0, 0.0),
+                        5.0,
+                        Color::from_rgb(0.9, 0.97, 1.0),
+                    );
                 }
                 sim::ItemKind::None => {}
             }
@@ -815,6 +884,25 @@ impl INode2D for KneeMan {
                 self.base_mut().draw_line_ex(a, b, col).width(width).done();
             }
 
+            // Start-dot: an anchored (ink gun) draw highlights its first node — the close-loop
+            // target. Drawing back inside the ring snaps the shape shut (INK_CLOSE_R in the sim).
+            if p.drawing && p.anchor >= 0 && n > 0 {
+                let dot = gv(p.world_pt(0)) - origin + jit;
+                self.base_mut()
+                    .draw_circle(dot, 5.0, Color::from_rgb(1.0, 0.85, 0.2));
+                self.base_mut()
+                    .draw_arc_ex(
+                        dot,
+                        sim::INK_CLOSE_R,
+                        0.0,
+                        std::f32::consts::TAU,
+                        16,
+                        Color::from_rgba(1.0, 0.85, 0.2, 0.6),
+                    )
+                    .width(2.0)
+                    .done();
+            }
+
             // Countdown tag: a FINISHED drawn stroke (owner >= 0, not still being laid) shows how many
             // seconds until it exits, as a small superscript box above its highest node. Baked stage
             // strokes (owner < 0) are permanent and get no tag. Drawn in this ink pass = background z.
@@ -828,7 +916,9 @@ impl INode2D for KneeMan {
                     let secs = remaining as f32 / 60.0;
                     let text = format!("{secs:.1}s");
                     let fs = 14;
-                    let pos = gv(top) - origin - Vector2::new((text.len() as f32) * fs as f32 * 0.3, 14.0);
+                    let pos = gv(top)
+                        - origin
+                        - Vector2::new((text.len() as f32) * fs as f32 * 0.3, 14.0);
                     let box_w = text.len() as f32 * fs as f32 * 0.62 + 8.0;
                     let box_tl = pos + Vector2::new(-4.0, -(fs as f32));
                     self.base_mut().draw_rect(
@@ -863,7 +953,10 @@ impl INode2D for KneeMan {
             let h = 7.0_f32;
             let head = gv(f.pos) - origin - Vector2::new(w * 0.5, 118.0);
             self.base_mut().draw_rect(
-                Rect2::new(head - Vector2::new(1.0, 1.0), Vector2::new(w + 2.0, h + 2.0)),
+                Rect2::new(
+                    head - Vector2::new(1.0, 1.0),
+                    Vector2::new(w + 2.0, h + 2.0),
+                ),
                 Color::from_rgba(0.0, 0.0, 0.0, 0.55), // dark backing so it reads on any stage
             );
             // fill tints green (full) -> amber -> red (nearly spent) as it drains.
@@ -901,12 +994,18 @@ impl INode2D for KneeMan {
             let from = gv(mid + dir * 46.0) - origin;
             let tip = gv(mid + dir * 96.0) - origin;
             let col = Color::from_rgba(1.0, 1.0, 1.0, 0.85);
-            self.base_mut().draw_line_ex(from, tip, col).width(3.0).done();
+            self.base_mut()
+                .draw_line_ex(from, tip, col)
+                .width(3.0)
+                .done();
             // two head strokes, swept back from the tip
             let side = sim::Vector2::new(-dir.y, dir.x);
             for s in [1.0f32, -1.0] {
                 let wing = gv(mid + dir * 78.0 + side * (10.0 * s)) - origin;
-                self.base_mut().draw_line_ex(tip, wing, col).width(3.0).done();
+                self.base_mut()
+                    .draw_line_ex(tip, wing, col)
+                    .width(3.0)
+                    .done();
             }
         }
     }
@@ -963,11 +1062,24 @@ impl KneeMan {
         // Firehose the candidate TYPE (host/srflx/relay/prflx) once each, so the tail shows whether the
         // browser actually gathered a *relay* candidate -- i.e. whether the TURN server is being used.
         let cand = name.to_string();
-        let typ = cand.split(" typ ").nth(1).and_then(|s| s.split(' ').next()).unwrap_or("?");
-        let bit = match typ { "host" => 1u8, "srflx" => 2, "relay" => 4, "prflx" => 8, _ => 0 };
+        let typ = cand
+            .split(" typ ")
+            .nth(1)
+            .and_then(|s| s.split(' ').next())
+            .unwrap_or("?");
+        let bit = match typ {
+            "host" => 1u8,
+            "srflx" => 2,
+            "relay" => 4,
+            "prflx" => 8,
+            _ => 0,
+        };
         if bit != 0 && self.ice_typ_seen & bit == 0 {
             self.ice_typ_seen |= bit;
-            crate::analytics::log("cand", &format!(r#","typ":"{typ}","h":{}"#, self.local_handle));
+            crate::analytics::log(
+                "cand",
+                &format!(r#","typ":"{typ}","h":{}"#, self.local_handle),
+            );
         }
         let mut d = VarDictionary::new();
         d.set("kind", "ice");
@@ -1022,7 +1134,6 @@ impl KneeMan {
         crate::analytics::log("turn", &format!(r#","ok":true,"urls":{n}"#));
     }
 }
-
 
 impl KneeMan {
     /// Hand out the shared cells (clones point at the same BehaviorSubject).

@@ -50,7 +50,13 @@ impl super::Theme for Xp {
 ///
 /// `area_id` is a stable string key for the egui Area; it must NOT include the route title so
 /// that widget IDs remain stable across route changes (otherwise focus resets on every nav).
-fn frame_window(ctx: &egui::Context, area_id: &'static str, title: &str, order: Order, add: impl FnOnce(&mut egui::Ui)) {
+fn frame_window(
+    ctx: &egui::Context,
+    area_id: &'static str,
+    title: &str,
+    order: Order,
+    add: impl FnOnce(&mut egui::Ui),
+) {
     egui::Area::new(egui::Id::new(area_id))
         .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .order(order)

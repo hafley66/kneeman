@@ -2,11 +2,8 @@
 //! geometry, thread-local input state (read by `input` and `sample_input`), and the
 //! build/update passes over the Control nodes.
 
-use godot::classes::{
-    Button, CanvasLayer, Label, Panel, Polygon2D, StyleBoxFlat,
-};
+use godot::classes::{Button, CanvasLayer, Label, Panel, Polygon2D, StyleBoxFlat};
 use godot::prelude::*;
-
 
 use super::KneeMan;
 
@@ -30,10 +27,26 @@ pub(super) struct Quad {
 /// grab/guard/Z/drop/dodge wedge; left attack, right special, bottom jump. Colors: purple guard,
 /// green attack, red special, grey jump.
 pub(super) const QUADS: [Quad; 4] = [
-    Quad { actions: &["grab", "shield"], letter: "Z\nGUARD", color: (0.62, 0.42, 0.86) }, // Top
-    Quad { actions: &["attack"], letter: "A", color: (0.36, 0.82, 0.45) },                // Left
-    Quad { actions: &["special"], letter: "B", color: (0.90, 0.30, 0.30) },               // Right
-    Quad { actions: &["jump"], letter: "JUMP", color: (0.86, 0.88, 0.93) },               // Bottom
+    Quad {
+        actions: &["grab", "shield"],
+        letter: "Z\nGUARD",
+        color: (0.62, 0.42, 0.86),
+    }, // Top
+    Quad {
+        actions: &["attack"],
+        letter: "A",
+        color: (0.36, 0.82, 0.45),
+    }, // Left
+    Quad {
+        actions: &["special"],
+        letter: "B",
+        color: (0.90, 0.30, 0.30),
+    }, // Right
+    Quad {
+        actions: &["jump"],
+        letter: "JUMP",
+        color: (0.86, 0.88, 0.93),
+    }, // Bottom
 ];
 pub(super) const DIR_TOP: usize = 0;
 pub(super) const DIR_LEFT: usize = 1;
@@ -61,7 +74,11 @@ pub(super) fn quad_at(p: Vector2, center: Vector2, radius: f32) -> Option<usize>
         return None;
     }
     Some(if d.y.abs() >= d.x.abs() {
-        if d.y < 0.0 { DIR_TOP } else { DIR_BOTTOM }
+        if d.y < 0.0 {
+            DIR_TOP
+        } else {
+            DIR_BOTTOM
+        }
     } else if d.x < 0.0 {
         DIR_LEFT
     } else {
@@ -74,10 +91,30 @@ pub(super) fn quad_at(p: Vector2, center: Vector2, radius: f32) -> Option<usize>
 pub(super) fn quad_poly(dir: usize, r: f32) -> [Vector2; 4] {
     let h = r * 0.5;
     match dir {
-        DIR_TOP => [Vector2::ZERO, Vector2::new(h, -h), Vector2::new(0.0, -r), Vector2::new(-h, -h)],
-        DIR_BOTTOM => [Vector2::ZERO, Vector2::new(h, h), Vector2::new(0.0, r), Vector2::new(-h, h)],
-        DIR_LEFT => [Vector2::ZERO, Vector2::new(-h, -h), Vector2::new(-r, 0.0), Vector2::new(-h, h)],
-        _ => [Vector2::ZERO, Vector2::new(h, -h), Vector2::new(r, 0.0), Vector2::new(h, h)],
+        DIR_TOP => [
+            Vector2::ZERO,
+            Vector2::new(h, -h),
+            Vector2::new(0.0, -r),
+            Vector2::new(-h, -h),
+        ],
+        DIR_BOTTOM => [
+            Vector2::ZERO,
+            Vector2::new(h, h),
+            Vector2::new(0.0, r),
+            Vector2::new(-h, h),
+        ],
+        DIR_LEFT => [
+            Vector2::ZERO,
+            Vector2::new(-h, -h),
+            Vector2::new(-r, 0.0),
+            Vector2::new(-h, h),
+        ],
+        _ => [
+            Vector2::ZERO,
+            Vector2::new(h, -h),
+            Vector2::new(r, 0.0),
+            Vector2::new(h, h),
+        ],
     }
 }
 
@@ -100,7 +137,9 @@ pub(super) fn touch_layout(view: Vector2) -> TouchLayout {
     // right diamond never collide into a centered clump (the portrait/narrow "smushed in the middle"
     // bug). The two clusters then hug their own screen edge with an equal margin = space-around.
     // Width budget: stick spans ~3.7u from the left, diamond ~5.7u from the right; >=9.6u keeps a gap.
-    let u = (view.x.min(view.y) * 0.105).min(view.x / 9.6).clamp(44.0, 150.0);
+    let u = (view.x.min(view.y) * 0.105)
+        .min(view.x / 9.6)
+        .clamp(44.0, 150.0);
     let radius = u * 2.6;
     let hud_clear = 150.0; // bottom strip reserved for the % HUD / menu button + shorthop
     let sh_h = u * 0.9; // shorthop rect height
@@ -123,7 +162,6 @@ pub(super) fn touch_layout(view: Vector2) -> TouchLayout {
         stick_zone_x: view.x * 0.46,
     }
 }
-
 
 /// A round Panel (corner radius huge so it stays circular/stadium at any later resize), used for the
 /// stick + face buttons. Visuals are repositioned/resized every frame in `update_touch`.
@@ -163,7 +201,6 @@ thread_local! {
     pub(super) static TOUCH_STICK_ZONE_X: std::cell::Cell<f32> = const { std::cell::Cell::new(736.0) };
 }
 
-
 impl KneeMan {
     /// Build the on-screen touch gamepad: the floating analog stick (left) and the GameCube face
     /// cluster (right). Visuals only, built once; `update_touch` lays them out against the live
@@ -183,8 +220,16 @@ impl KneeMan {
         self.menu_btn = Some(menu);
 
         // Floating stick: a faint ring + grey GameCube-ish knob, parked bottom-left until grabbed.
-        let base = circle_panel(120.0, Color::from_rgba(0.1, 0.12, 0.18, 0.32), Color::from_rgba(0.8, 0.85, 1.0, 0.45));
-        let knob = circle_panel(80.0, Color::from_rgba(0.62, 0.66, 0.74, 0.7), Color::from_rgba(0.9, 0.93, 1.0, 0.85));
+        let base = circle_panel(
+            120.0,
+            Color::from_rgba(0.1, 0.12, 0.18, 0.32),
+            Color::from_rgba(0.8, 0.85, 1.0, 0.45),
+        );
+        let knob = circle_panel(
+            80.0,
+            Color::from_rgba(0.62, 0.66, 0.74, 0.7),
+            Color::from_rgba(0.9, 0.93, 1.0, 0.85),
+        );
         layer.add_child(&base);
         layer.add_child(&knob);
         self.stick_base = Some(base);
@@ -325,7 +370,11 @@ impl KneeMan {
             place_circle(base, origin, lay.stick_radius * 2.0);
         }
         if let Some(knob) = self.stick_knob.as_mut() {
-            place_circle(knob, origin + Vector2::new(sx, sy) * lay.stick_radius, lay.stick_radius * 0.9);
+            place_circle(
+                knob,
+                origin + Vector2::new(sx, sy) * lay.stick_radius,
+                lay.stick_radius * 0.9,
+            );
         }
         // MENU tab pinned to the very bottom-center, in the HUD strip between the two clusters.
         if let Some(menu) = self.menu_btn.as_mut() {

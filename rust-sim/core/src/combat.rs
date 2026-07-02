@@ -121,7 +121,12 @@ pub fn blast_falloff(dist: f32, radius: f32) -> f32 {
 /// computes damage -> knockback units -> launch vector -> hitstun/tumble/hitlag and
 /// hands the receiver its `Launch`. Victim-side DI is NOT applied here: aim input is
 /// fighter-only and the caller angles the trajectory after (`resolve_combat`).
-pub fn strike<S: PunchableFace>(s: &mut S, sw: &Swing, contact: Vector2, t: &Tune) -> Option<Launch> {
+pub fn strike<S: PunchableFace>(
+    s: &mut S,
+    sw: &Swing,
+    contact: Vector2,
+    t: &Tune,
+) -> Option<Launch> {
     if s.guard() != Guard::Open {
         return None;
     }

@@ -253,6 +253,9 @@ pub fn checksum(s: &SimState) -> u128 {
         fold(p.shake as u64);
         fold(p.rot.to_bits() as u64);
         fold(p.omega.to_bits() as u64);
+        fold(p.anchor as u64);
+        fold(p.anchor_dir.x.to_bits() as u64);
+        fold(p.anchor_dir.y.to_bits() as u64);
         for i in 0..p.len as usize {
             fold(p.pts[i].x.to_bits() as u64);
             fold(p.pts[i].y.to_bits() as u64);

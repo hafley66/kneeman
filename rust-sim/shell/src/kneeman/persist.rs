@@ -1,7 +1,6 @@
 //! Durable world persistence: settled-ink diffing into the event log (A4), autosave
 //! cadence, and the save-slot API surfaced by the pause menu.
 
-
 use crate::net::now_ms;
 use crate::sim::{self};
 
@@ -20,10 +19,14 @@ impl KneeMan {
         if self.phase != Phase::Offline || self.ev_tick % 30 != 0 {
             return;
         }
-        let Some(rt) = self.world.as_mut() else { return };
+        let Some(rt) = self.world.as_mut() else {
+            return;
+        };
         let me = rt.owner();
         let s = self.state.get();
-        let quant = |v: sim::Vector2| sim::Vector2::new((v.x * 8.0).round() / 8.0, (v.y * 8.0).round() / 8.0);
+        let quant = |v: sim::Vector2| {
+            sim::Vector2::new((v.x * 8.0).round() / 8.0, (v.y * 8.0).round() / 8.0)
+        };
         let mut cur: std::collections::BTreeMap<Vec<u8>, (sim::StrokeId, Vec<sim::Vector2>)> =
             std::collections::BTreeMap::new();
         for p in s.paths.iter() {
@@ -34,14 +37,19 @@ impl KneeMan {
             // and its later decay shows up as a disappearance in this same diff -> Revert. So the
             // log always mirrors what's actually standing, and a joiner sees live pencil ink too.
             let world: Vec<sim::Vector2> = (0..p.len as usize).map(|i| p.world_pt(i)).collect();
-            let pts: Vec<sim::Vector2> =
-                sim::simplify_polyline(&world, 2.0).into_iter().map(quant).collect();
+            let pts: Vec<sim::Vector2> = sim::simplify_polyline(&world, 2.0)
+                .into_iter()
+                .map(quant)
+                .collect();
             // sim strokes don't know their registry row; recover it by matching props (row order
             // stable, tiny table). No match (props panel-edited mid-flight): a permanent stroke
             // falls back to the tetris row (a row-0 fallback would rehydrate it as expiring
             // pencil, a silent delete on next boot); an expiring one falls back to row 0.
-            let fallback =
-                if p.props.stroke_life < 0 { sim::StrokeRegistry::TETRIS_ROW as usize } else { 0 };
+            let fallback = if p.props.stroke_life < 0 {
+                sim::StrokeRegistry::TETRIS_ROW as usize
+            } else {
+                0
+            };
             let stroke = self
                 .tune
                 .get()
@@ -65,7 +73,12 @@ impl KneeMan {
         }
         // removals: persisted strokes that no longer exist at that shape/place (struck away, or
         // mid-flight right now — a traveling stroke reverts here and re-adds when it settles)
-        let stale: Vec<Vec<u8>> = self.ink_base.keys().filter(|k| !cur.contains_key(*k)).cloned().collect();
+        let stale: Vec<Vec<u8>> = self
+            .ink_base
+            .keys()
+            .filter(|k| !cur.contains_key(*k))
+            .cloned()
+            .collect();
         for k in stale {
             if let Some(placed) = self.ink_base.remove(&k) {
                 rt.append(&sim::world::WorldEvent::Revert { target: placed });
@@ -106,7 +119,11 @@ impl KneeMan {
     pub fn world_save(&mut self, label: &str) {
         if let Some(w) = self.world.as_mut() {
             w.save_slot(label, now_ms());
-            crate::toast::push(&self.toasts, crate::toast::ToastKind::Success, &format!("Saved “{label}”"));
+            crate::toast::push(
+                &self.toasts,
+                crate::toast::ToastKind::Success,
+                &format!("Saved “{label}”"),
+            );
         }
     }
 
@@ -114,7 +131,11 @@ impl KneeMan {
     pub fn world_load(&mut self, label: &str) {
         if let Some(w) = self.world.as_mut() {
             w.load_slot(label);
-            crate::toast::push(&self.toasts, crate::toast::ToastKind::Info, &format!("Loaded “{label}”"));
+            crate::toast::push(
+                &self.toasts,
+                crate::toast::ToastKind::Info,
+                &format!("Loaded “{label}”"),
+            );
         }
     }
 
@@ -140,7 +161,11 @@ impl KneeMan {
                 }
             }
             self.state.set(s);
-            crate::toast::push(&self.toasts, crate::toast::ToastKind::Info, "Home reset to defaults");
+            crate::toast::push(
+                &self.toasts,
+                crate::toast::ToastKind::Info,
+                "Home reset to defaults",
+            );
         }
     }
 }
