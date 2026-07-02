@@ -91,6 +91,12 @@ pub(crate) fn reduce_next_state(
     }
     if i.grab {
         n.record(Lane::Grab, Action::Grab, aim, t);
+        if n.holding >= 0 {
+            // held-item throw gate: Grab's window is 0 (fighter grabs don't buffer), but a
+            // throw press stays live for the plat-drop window so a direction flicked just
+            // after the button still reads as a directional throw (see the intents block).
+            n.buf[Lane::Grab as usize].timer = t.plat_drop_window.max(1) + 1;
+        }
     }
     if i.special {
         n.record(Lane::Special, Action::Special, aim, t);
@@ -164,12 +170,25 @@ pub(crate) fn reduce_next_state(
     }
     if holding {
         if grab {
-            // grab while holding: a directional stick THROWS the item as a live projectile; a
-            // neutral grab is the old gentle toss (Drop).
+            // throw gate (the plat-drop-window pattern): a grab press WITH a direction throws
+            // now; a neutral grab keeps the buffered window open, so a stick or c-stick flick
+            // landing within it still converts to a directional throw — the up-throw tap
+            // doesn't need frame-perfect stick+button alignment. Only a window that expires
+            // still-neutral is the gentle toss (Drop).
+            let expiring = n.buf[Lane::Grab as usize].timer == 1;
             act = match item_throw_dir(i, n.facing) {
                 Some(dir) => Act::Throw { dir },
-                None => Act::Drop,
+                // (aiming guns hold the c-stick as their SIGHT — that must not convert
+                // a neutral drop into a throw)
+                None if c_deflected && !aims_held => Act::Throw {
+                    dir: throw_dir_from(c, n.facing),
+                },
+                None if expiring => Act::Drop,
+                None => Act::None, // window still open: wait for a flick
             };
+            if matches!(act, Act::Throw { .. }) {
+                n.clear_lane(Lane::Grab); // spent: don't re-fire or leak into a pickup
+            }
         } else if c_edge && !aims_held {
             // c-flick with a non-aiming item: the smash throw. No turnaround, no dash — the
             // main stick stays free for movement.

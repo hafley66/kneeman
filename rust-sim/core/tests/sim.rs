@@ -721,7 +721,10 @@ fn grab_drops_a_held_gun() {
         stroke: 0,
         thrown: false,
     };
-    let after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
+    let mut after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
+    for _ in 0..t.plat_drop_window + 1 {
+        after = step(&after, &[&idle(), &idle()], &t); // ride out the throw-gate window
+    }
     assert_eq!(
         after.fighters[0].holding, -1,
         "grab should drop the held item"
@@ -951,17 +954,43 @@ fn a_neutral_grab_while_holding_soft_tosses_instead_of_throwing() {
         gas_max: 16.0,
         ..Item::EMPTY
     };
-    // neutral grab (no stick): the gentle drop, NOT an armed throw.
-    let after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
+    // neutral grab (no stick): the throw gate holds the window open, then the gentle
+    // drop comes out — NOT an armed throw.
+    let mut after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
+    for _ in 0..t.plat_drop_window + 1 {
+        after = step(&after, &[&idle(), &idle()], &t);
+    }
     assert!(
         after.fighters[0].holding < 0,
-        "neutral grab drops the held item"
+        "neutral grab drops the held item once the flick window expires"
     );
     assert!(
         !after.items[0].thrown,
         "a neutral grab is the soft toss, not an armed throw"
     );
     assert!(after.items[0].owner < 0, "soft-tossed item is unowned");
+}
+
+#[test]
+fn a_flick_just_after_the_grab_press_still_up_throws() {
+    // the throw gate: grab tapped neutral, direction arrives 2 frames later — same
+    // buffered conversion as a dsmash on a soft platform. No frame-perfect alignment.
+    let (mut s, t) = settled();
+    s.fighters[0].holding = 0;
+    s.items[0] = Item {
+        kind: ItemKind::Pen,
+        owner: 0,
+        gas: 100.0,
+        gas_max: 100.0,
+        ..Item::EMPTY
+    };
+    s = step(&s, &[&press(|i| i.grab = true), &idle()], &t); // neutral tap
+    assert_eq!(s.fighters[0].holding, 0, "the gate holds: no instant drop");
+    s = step(&s, &[&idle(), &idle()], &t); // one neutral frame inside the window
+    s = step(&s, &[&press(|i| i.aim_y = -1.0), &idle()], &t); // the late up flick
+    let it = s.items[0];
+    assert!(it.thrown, "the late flick converts to a real throw");
+    assert!(it.vel.y < 0.0, "and it goes UP, vel={:?}", it.vel);
 }
 
 #[test]
