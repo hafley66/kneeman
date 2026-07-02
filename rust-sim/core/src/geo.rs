@@ -224,6 +224,30 @@ fn default_normal(a0: Vector2, a1: Vector2) -> Vector2 {
     }
 }
 
+/// The one down vector today. Tune owns this when gravity becomes a live gameplay
+/// variable (plans/body-bus.md); nothing else may hardcode an axis for slope decisions.
+pub const DOWN: Vector2 = Vector2::new(0.0, 1.0);
+
+/// Slope magnitude of direction `d` about the gravity vector `down` (radians; 0 = level,
+/// π/2 = plumb). Floor/wall/ceiling calls are made against THIS, never against raw x/y.
+#[inline]
+pub fn slope_about(d: Vector2, down: Vector2) -> f32 {
+    let right = Vector2::new(-down.y, down.x);
+    d.dot(down).atan2(d.dot(right).abs()).abs()
+}
+
+/// True if point `c` lies within `r` of segment `a`→`b` (point-capsule overlap).
+#[inline]
+pub fn seg_circle_hit(a: Vector2, b: Vector2, c: Vector2, r: f32) -> bool {
+    (c - closest_on_seg(c, a, b)).length() <= r
+}
+
+/// Two circles overlap (touching counts). The broadphase one-liner, in one place.
+#[inline]
+pub fn circles_touch(c1: Vector2, r1: f32, c2: Vector2, r2: f32) -> bool {
+    (c1 - c2).length() <= r1 + r2
+}
+
 /// Closest point on segment [a,b] to p (clamped projection).
 pub fn closest_on_seg(p: Vector2, a: Vector2, b: Vector2) -> Vector2 {
     let ab = b - a;
@@ -387,6 +411,27 @@ pub fn reflect(v: Vector2, n: Vector2, e: f32) -> Vector2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slope_about_matches_axis_formula_under_standard_gravity() {
+        for d in [
+            Vector2::new(1.0, 0.0),
+            Vector2::new(1.0, 1.0),
+            Vector2::new(-3.0, 0.5),
+            Vector2::new(0.0, -2.0),
+        ] {
+            let old = d.y.atan2(d.x.abs()).abs();
+            assert!((slope_about(d, DOWN) - old).abs() < 1e-6, "d = {d:?}");
+        }
+    }
+
+    #[test]
+    fn slope_about_rotates_with_gravity() {
+        // sideways gravity: a vertical segment is now "level", a horizontal one is plumb.
+        let side = Vector2::new(1.0, 0.0);
+        assert!(slope_about(Vector2::new(0.0, 5.0), side) < 1e-6);
+        assert!((slope_about(Vector2::new(5.0, 0.0), side) - core::f32::consts::FRAC_PI_2) < 1e-6);
+    }
 
     fn ball(p: Vector2, r: f32) -> (Iso, Shape) {
         (Iso::at(p), Shape::Ball { r })

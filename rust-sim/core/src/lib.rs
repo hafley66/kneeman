@@ -606,7 +606,7 @@ fn ink_hits_fighters(n: &mut SimState, np: usize, t: &Tune) {
             }
             let (c, r) = hurtbox(f);
             let (bc, br) = p.bound_circle();
-            if (c - bc).length() > br + r {
+            if !geo::circles_touch(c, r, bc, br) {
                 continue;
             }
             let nseg = p.len as usize;
@@ -693,7 +693,7 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
             continue;
         }
         let (hc, hr) = hitbox_center(a, hb);
-        if (hc - bc).length() > hr + br {
+        if !geo::circles_touch(hc, hr, bc, br) {
             continue; // no overlap
         }
         if hb.id < best_id {

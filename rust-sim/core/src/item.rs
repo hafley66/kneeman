@@ -2,11 +2,11 @@
 //! held-tool follow, and projectile resolution (bolt hits, bomb blast). `Item` is the single home
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
-use crate::combat::{strike, Aim, Swing};
+use crate::combat::{blast_falloff, strike, Aim, Swing};
 use crate::{
-    airborne, hurtbox, out_of_bounds, resolve_hit_ink, strike_ink, tetromino_path, Fighter, Hitbox,
-    SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y,
-    MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
+    airborne, geo, hurtbox, out_of_bounds, resolve_hit_ink, strike_ink, tetromino_path, Fighter,
+    Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT,
+    GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -372,12 +372,6 @@ pub fn clear_items(n: &mut SimState) {
     }
 }
 
-/// True if point `c` lies within `r` of the segment `a`→`b` (capsule overlap test).
-#[inline]
-fn seg_circle_hit(a: Vector2, b: Vector2, c: Vector2, r: f32) -> bool {
-    (c - crate::geo::closest_on_seg(c, a, b)).length() <= r
-}
-
 /// Nearest unowned ground pickup (gun OR pen) reachable by a grounded, actionable fighter via a
 /// forward capsule (PM/Ultimate feel: generous cone ahead of the body, not just a tight circle at
 /// the feet). None in the air / during hitstun so attack stays an aerial.
@@ -392,7 +386,7 @@ pub(crate) fn nearest_pickup(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -
         it.active()
             && it.owner < 0
             && it.kind.is_held_tool()
-            && seg_circle_hit(bc, end, it.pos, t.pickup_r + ITEM_R)
+            && geo::seg_circle_hit(bc, end, it.pos, t.pickup_r + ITEM_R)
     })
 }
 
@@ -570,7 +564,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                         continue; // your own throw passes through you
                     }
                     let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if (p - bc).length() <= br + t.throw_item.hit.r {
+                    if geo::circles_touch(p, t.throw_item.hit.r, bc, br) {
                         apply_item_throw_hit(&mut n.fighters[fi], it.facing, t);
                         hit_someone = true;
                     }
@@ -646,7 +640,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                         continue; // your own bolts pass through you
                     }
                     let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if (p - bc).length() <= br + BOLT_R {
+                    if geo::circles_touch(p, BOLT_R, bc, br) {
                         apply_bolt_hit(&mut n.fighters[fi], &it, t);
                         spent = true;
                     }
@@ -690,7 +684,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                         continue; // doesn't detonate on its own thrower's body in flight
                     }
                     let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if (p - bc).length() <= br + t.bomb.hit.r {
+                    if geo::circles_touch(p, t.bomb.hit.r, bc, br) {
                         boom = true;
                     }
                 }
@@ -718,7 +712,7 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
         if dist > t.bomb.blast_r {
             continue;
         }
-        let falloff = 1.0 - 0.5 * (dist / t.bomb.blast_r); // full at center, ~half at the rim
+        let falloff = blast_falloff(dist, t.bomb.blast_r); // full at center, ~half at the rim
         // falloff scales the formula OUTPUT too (kb_scale), not just the damage.
         // No interrupt: blast hits historically don't cancel the victim's mid-swing move.
         let hit = strike(
@@ -750,7 +744,7 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
         if dist > t.bomb.blast_r {
             continue;
         }
-        let falloff = 1.0 - 0.5 * (dist / t.bomb.blast_r);
+        let falloff = blast_falloff(dist, t.bomb.blast_r);
         let facing = if d.x >= 0.0 { 1.0 } else { -1.0 };
         // contact = the rim point facing the blast, so an off-center blast also torques the body
         let contact = c - d.normalize_or_zero() * br;

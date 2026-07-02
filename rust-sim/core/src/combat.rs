@@ -111,6 +111,12 @@ pub trait PunchableFace {
     fn absorb(&mut self, l: Launch, contact: Vector2, t: &Tune);
 }
 
+/// Blast falloff: full strength at the center, half at the rim.
+#[inline]
+pub fn blast_falloff(dist: f32, radius: f32) -> f32 {
+    1.0 - 0.5 * (dist / radius)
+}
+
 /// The one launch ritual. Whiffs (returns `None`) unless `guard()` is `Open`; otherwise
 /// computes damage -> knockback units -> launch vector -> hitstun/tumble/hitlag and
 /// hands the receiver its `Launch`. Victim-side DI is NOT applied here: aim input is

@@ -429,7 +429,7 @@ pub fn classify(p: &mut InkPath) {
     // no grabbable lips (the ledge pass below is a no-op since nothing classifies as Floor).
     for s in 0..n - 1 {
         let d = p.pts[s + 1] - p.pts[s];
-        let slope = d.y.atan2(d.x.abs()).abs();
+        let slope = geo::slope_about(d, geo::DOWN);
         p.class[s] = if d.length() < p.props.min_seg {
             SegClass::None
         } else if p.props.force_wall {
@@ -972,7 +972,7 @@ pub(crate) fn strike_ink(
             continue;
         }
         let (c, br) = ink.bound_circle();
-        if (p - c).length() > br + r {
+        if !geo::circles_touch(p, r, c, br) {
             continue;
         }
         let n = ink.len as usize;
