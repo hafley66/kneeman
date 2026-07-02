@@ -271,6 +271,7 @@ fn hitstun_slide(
             }
             n.pos.y = h.y;
             n.vel.y = 0.0;
+            n.vel += h.vel; // rider inherit (all surfs are static today)
             touch_refresh(&mut n, t); // grounded contact, any surface
         }
         None => {
@@ -946,6 +947,7 @@ fn integrate_collide(
                 } else {
                     n.pos.y = hit.y;
                     n.vel.y = 0.0;
+                    n.vel += hit.vel; // rider inherit (all surfs are static today)
                     n.fast_falling = false;
                     touch_refresh(n, t);
                     n.coyote = 0; // landed: the grace window is spent
@@ -965,6 +967,7 @@ fn integrate_collide(
                 if let Some(hit) = sweep_floors(prev_y, n.pos, i.down, soup.surfs()) {
                     n.pos.y = hit.y;
                     n.vel.y = 0.0;
+                    n.vel += hit.vel; // rider inherit (all surfs are static today)
                     touch_refresh(n, t);
                     set_ground(n, hit.owner);
                     n.state = CharState::Landing;

@@ -91,6 +91,8 @@ pub struct KneeMan {
     prev_vel: [sim::Vector2; sim::MAX_PLAYERS], // prior-frame velocity, for landing-skid speed check
     last_aim: sim::Vector2, // local c-stick this frame, drives the local aim-arrow tell (cosmetic)
     spawn_prev: [bool; 10], // last-frame press state of number keys 1..0, for rising-edge test-spawns
+    pressure_frames: u32,   // consecutive frames with paths/items occupancy over the hot line
+    pressure_warned: bool,  // one warn toast per hot episode; re-arms when occupancy drops
     status: Option<Gd<Button>>, // screen-space netplay status chip; tap it to find a match
     hud: [Option<Gd<Label>>; sim::MAX_PLAYERS], // bottom damage panel: each fighter's name + %
     cam: Option<Gd<Camera2D>>, // sibling Camera2D, tracked to fit both fighters each frame
@@ -165,6 +167,8 @@ impl INode2D for KneeMan {
             prev_vel: [sim::Vector2::new(0.0, 0.0); sim::MAX_PLAYERS],
             last_aim: sim::Vector2::new(0.0, 0.0),
             spawn_prev: [false; 10],
+            pressure_frames: 0,
+            pressure_warned: false,
             status: None,
             hud: Default::default(),
             cam: None,
@@ -457,6 +461,7 @@ impl INode2D for KneeMan {
         }
         self.update_status();
         self.update_hud();
+        self.check_pressure();
         self.publish_netdbg();
         self.sync_identity();
         self.sync_charsel();

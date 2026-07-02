@@ -40,6 +40,10 @@ pub struct Surf {
     /// false = drop-through with held down (soft platform, soft ink). Floors only;
     /// walls block regardless (a steep run of a soft stroke still walls you).
     pub solid: bool,
+    /// Surface velocity (px/s): a rider standing on it inherits this at landing (the
+    /// Randall hook). Every emitter writes ZERO today — dormant until a moving
+    /// platform exists.
+    pub vel: Vector2,
     pub kind: SurfKind,
     pub owner: SurfOwner,
 }
@@ -49,6 +53,7 @@ impl Surf {
         a: Vector2::ZERO,
         b: Vector2::ZERO,
         solid: false,
+        vel: Vector2::ZERO,
         kind: SurfKind::Floor,
         owner: SurfOwner::Platform(0),
     };
@@ -66,6 +71,7 @@ impl Randall for Platform {
             a: Vector2::new(self.left, self.y),
             b: Vector2::new(self.right, self.y),
             solid: self.solid,
+            vel: Vector2::ZERO,
             kind: SurfKind::Floor,
             owner,
         });
@@ -88,6 +94,7 @@ impl Randall for InkPath {
                         a,
                         b,
                         solid: self.props.solid,
+                        vel: Vector2::ZERO,
                         kind: SurfKind::Floor,
                         owner,
                     });
@@ -98,6 +105,7 @@ impl Randall for InkPath {
                         a,
                         b,
                         solid: true,
+                        vel: Vector2::ZERO,
                         kind: SurfKind::Wall,
                         owner,
                     });
@@ -135,6 +143,7 @@ impl Soup {
                 a: Vector2::new(x, GROUND_Y),
                 b: Vector2::new(x, STAGE_BOTTOM),
                 solid: true,
+                vel: Vector2::ZERO,
                 kind: SurfKind::Wall,
                 owner: SurfOwner::Platform(0),
             });
@@ -215,6 +224,8 @@ pub fn collide(a: &mut BodyBits, b: &mut BodyBits, p: Vector2, n: Vector2, e: f3
 
 pub struct FloorHit {
     pub y: f32,
+    /// The surface's own velocity — a landing body adds this (rider inherit).
+    pub vel: Vector2,
     pub owner: SurfOwner,
 }
 
@@ -244,7 +255,11 @@ pub fn sweep_floors(
             s.a.y + (s.b.y - s.a.y) * (pos.x - s.a.x) / span
         };
         if prev_y <= y + 1.0 && pos.y >= y && best.as_ref().map_or(true, |b| y < b.y) {
-            best = Some(FloorHit { y, owner: s.owner });
+            best = Some(FloorHit {
+                y,
+                vel: s.vel,
+                owner: s.owner,
+            });
         }
     }
     best
@@ -348,6 +363,7 @@ mod tests {
             a: Vector2::new(ax, ay),
             b: Vector2::new(bx, by),
             solid,
+            vel: Vector2::ZERO,
             kind: SurfKind::Floor,
             owner: SurfOwner::Platform(0),
         }
@@ -357,6 +373,7 @@ mod tests {
             a: Vector2::new(x, top),
             b: Vector2::new(x, bot),
             solid: true,
+            vel: Vector2::ZERO,
             kind: SurfKind::Wall,
             owner: SurfOwner::Platform(0),
         }

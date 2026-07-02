@@ -235,6 +235,43 @@ impl KneeMan {
         self.netdbg.set(nd);
     }
 
+    /// Cap-pressure warn (plans/body-bus.md step 10): the sim's fixed arrays (paths, items)
+    /// are deliberately NOT hard limits on play — when one runs sustained-hot, warn the
+    /// player/dev instead of silently dropping strokes. Toasts once per hot episode
+    /// (re-arms after occupancy falls back under the line); raising a cap is a routine
+    /// schema bump, and this is the tell that it's due.
+    pub(super) fn check_pressure(&mut self) {
+        const HOT: f32 = 0.8; // occupancy fraction that counts as pressure
+        const SUSTAIN: u32 = 180; // 3s at 60fps before the warn fires
+        let s = self.state.get();
+        let paths = s.paths.iter().filter(|p| p.active()).count() as f32 / sim::MAX_DRAWN as f32;
+        let items = s.items.iter().filter(|i| i.active()).count() as f32 / sim::MAX_ITEMS as f32;
+        if paths > HOT || items > HOT {
+            self.pressure_frames = self.pressure_frames.saturating_add(1);
+            if self.pressure_frames == SUSTAIN && !self.pressure_warned {
+                self.pressure_warned = true;
+                crate::toast::push(
+                    &self.toasts,
+                    crate::toast::ToastKind::Warn,
+                    format!(
+                        "Object pressure: ink {}/{} · items {}/{} — new strokes may drop",
+                        (paths * sim::MAX_DRAWN as f32).round() as usize,
+                        sim::MAX_DRAWN,
+                        (items * sim::MAX_ITEMS as f32).round() as usize,
+                        sim::MAX_ITEMS,
+                    ),
+                );
+                crate::analytics::log(
+                    "pressure",
+                    &format!(r#","paths":{paths:.2},"items":{items:.2}"#),
+                );
+            }
+        } else {
+            self.pressure_frames = 0;
+            self.pressure_warned = false;
+        }
+    }
+
     // --- frame loop (local + netplay) -----------------------------------------------------------
 
     /// Sample the local player's controls into the engine-agnostic `InputFrame`. Delegates to the
