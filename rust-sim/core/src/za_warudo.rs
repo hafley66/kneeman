@@ -28,7 +28,6 @@ pub(crate) fn reduce_next_state(
 ) -> Act {
     let mut n = *f;
     let prev = n.state;
-    let mut force_reset = false; // re-enter same state (dash-dance) -> reset the frame timer
     let sgn = sign(i.dir);
     let mag = i.dir.abs();
     let aim = Vector2::new(i.dir, i.aim_y);
@@ -60,124 +59,7 @@ pub(crate) fn reduce_next_state(
     // launched: skip the state machine, run the knockback slide (the old training-dummy physics).
     // Friction bleeds horizontal, gravity arcs it down, feet settle on the floor, hitstun ticks.
     if n.hitstun > 0 {
-        // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
-        if n.tech_buf > 0 {
-            n.tech_buf -= 1;
-        }
-        if i.shield_pressed {
-            n.tech_buf = t.tech_window as u8;
-        }
-        let was_air = f.pos.y < GROUND_Y - 0.5; // above the floor at the start of this frame
-        n.pos += n.vel * DT;
-        n.vel.x = move_toward(n.vel.x, 0.0, DUMMY_FRICTION * DT);
-        let mut landed = false;
-        let mut impact_vy = 0.0; // descending speed at floor contact, captured before the clamp zeroes it
-        let over_stage = n.pos.x >= FLOOR_LEFT && n.pos.x <= FLOOR_RIGHT;
-        if n.pos.y < GROUND_Y || !over_stage {
-            // arc back down; keep falling past the edge when off the stage (no invisible floor —
-            // a launched body knocked off the side drops into the blast zone like everything else).
-            n.vel.y += t.gravity * DT;
-        } else {
-            if was_air {
-                landed = true; // crossed into the floor this frame
-                impact_vy = n.vel.y; // remember the spike speed for the floor-bounce check below
-            }
-            n.pos.y = GROUND_Y;
-            n.vel.y = 0.0;
-        }
-
-        // launched into a stage wall: tech it (same 20f window as the floor, PM/Ultimate-style) or
-        // bounce off with `wall_bounce` restitution. Only while the body is below the top lip (a real
-        // wall hit, not skimming the stage top). Bounce arms a short tilt window the shell reads.
-        let cy = n.pos.y - ECB_HALF_H;
-        if n.tumble && cy > GROUND_Y && cy < STAGE_BOTTOM {
-            let hit_left =
-                n.pos.x < FLOOR_LEFT && n.pos.x + ECB_HALF_W > FLOOR_LEFT && n.vel.x > 0.0;
-            let hit_right =
-                n.pos.x > FLOOR_RIGHT && n.pos.x - ECB_HALF_W < FLOOR_RIGHT && n.vel.x < 0.0;
-            if hit_left || hit_right {
-                let (px, normal) = if hit_left {
-                    (FLOOR_LEFT - ECB_HALF_W, Vector2::new(-1.0, 0.0))
-                } else {
-                    (FLOOR_RIGHT + ECB_HALF_W, Vector2::new(1.0, 0.0))
-                };
-                n.pos.x = px;
-                if n.tech_buf > 0 {
-                    // wall tech: kill the launch, stick the landing, intangible recovery in place.
-                    n.tech_buf = 0;
-                    n.hitstun = 0;
-                    n.tumble = false;
-                    n.wall_hit = 0;
-                    n.vel = Vector2::ZERO;
-                    n.intangible = true;
-                    n.frame = 0;
-                    n.state = CharState::TechInPlace;
-                    *f = n;
-                    return Act::None;
-                }
-                // missed the tech: bounce off, and flag the tilt window for the shell.
-                n.vel = geo::reflect(n.vel, normal, t.wall_bounce);
-                n.wall_hit = WALL_TILT_FRAMES;
-            }
-        }
-        if n.wall_hit > 0 {
-            n.wall_hit -= 1;
-        }
-        n.hitstun -= 1;
-
-        // spiked into the floor mid-launch: a fast downward tumble (dair stomp) rebounds instead of
-        // landing, mirroring the airborne funny-bounce (see the platform/ink branches below) so an
-        // in-match dair stomp bounces the victim off the floor rather than dead-stopping to knockdown.
-        if landed && n.tumble && impact_vy > t.tumble_speed {
-            n.pos.y = GROUND_Y;
-            n.vel.y = -impact_vy * t.floor_bounce; // still launched + tumbling; hitstun keeps ticking
-            landed = false; // consumed the landing as a bounce; skip the tech/knockdown resolution
-        }
-
-        // hard launch hitting the floor: tech it (intangible recovery) or eat a knockdown.
-        if landed && n.tumble {
-            n.hitstun = 0;
-            n.tumble = false;
-            n.ground_plat = 0;
-            n.ground_ink = -1;
-            n.frame = 0;
-            if n.tech_buf > 0 {
-                n.tech_buf = 0;
-                n.intangible = true; // tech i-frames start immediately (this branch early-returns)
-                if sgn != 0.0 && mag >= DASH_THRESH {
-                    n.facing = sgn;
-                    n.vel.x = sgn * t.techroll_speed;
-                    n.state = CharState::TechRoll; // teched with a roll
-                } else {
-                    n.vel.x = 0.0;
-                    n.state = CharState::TechInPlace; // teched in place
-                }
-            } else {
-                n.vel.x = 0.0;
-                n.state = CharState::Knockdown; // missed the tech -> floored
-            }
-            *f = n;
-            return Act::None;
-        }
-
-        if n.hitstun == 0 {
-            // light launch / drifted out: recover normally (airborne -> Air, floor -> Stand).
-            n.tumble = false;
-            n.wall_hit = 0;
-            if n.pos.y < GROUND_Y {
-                n.state = CharState::Air;
-                n.ground_plat = -1;
-            } else {
-                n.state = CharState::Stand;
-                n.ground_plat = 0;
-                n.ground_ink = -1;
-            }
-        }
-        if out_of_bounds(n.pos) {
-            *f = respawn(n.pos.x, n.facing, t);
-            return Act::None;
-        }
-        *f = n;
+        hitstun_slide(f, n, i, t, sgn, mag);
         return Act::None;
     }
 
@@ -275,11 +157,178 @@ pub(crate) fn reduce_next_state(
         }
     }
 
+    let force_reset = transition(&mut n, i, t, sgn, mag, atk, grab_now);
+
+    // ── integrate + collide ─────────────────────────────────────────────────
+    integrate_collide(&mut n, f.pos, paths, i, t, sgn);
+
+    // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not here)
+    if out_of_bounds(n.pos) {
+        *f = respawn(n.pos.x, n.facing, t);
+        return Act::None;
+    }
+
+    // frame counter resets on transition (or a forced re-enter), else advances
+    n.frame = if n.state != prev || force_reset {
+        0
+    } else {
+        n.frame + 1
+    };
+
+    // i-frames drive the debug color
+    n.intangible = match n.state {
+        CharState::SpotDodge | CharState::Roll | CharState::AirDodge => true,
+        CharState::TechInPlace | CharState::TechRoll => true, // teching is fully intangible
+        CharState::Getup => n.frame < t.tech_intang,          // getup i-frames taper off
+        CharState::LedgeHold => n.frame < t.ledge_intang,
+        _ => false,
+    };
+    *f = n;
+    act
+}
+/// Launched knockback slide (the old training-dummy physics): friction bleeds horizontal,
+/// gravity arcs it down, walls tech/bounce, the floor techs/bounces/knocks down, hitstun ticks.
+/// Owns the writeback: every exit assigns `*f`. Split out of `reduce_next_state`.
+fn hitstun_slide(f: &mut Fighter, mut n: Fighter, i: &InputFrame, t: &Tune, sgn: f32, mag: f32) {
+    // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
+    if n.tech_buf > 0 {
+        n.tech_buf -= 1;
+    }
+    if i.shield_pressed {
+        n.tech_buf = t.tech_window as u8;
+    }
+    let was_air = f.pos.y < GROUND_Y - 0.5; // above the floor at the start of this frame
+    n.pos += n.vel * DT;
+    n.vel.x = move_toward(n.vel.x, 0.0, DUMMY_FRICTION * DT);
+    let mut landed = false;
+    let mut impact_vy = 0.0; // descending speed at floor contact, captured before the clamp zeroes it
+    let over_stage = n.pos.x >= FLOOR_LEFT && n.pos.x <= FLOOR_RIGHT;
+    if n.pos.y < GROUND_Y || !over_stage {
+        // arc back down; keep falling past the edge when off the stage (no invisible floor —
+        // a launched body knocked off the side drops into the blast zone like everything else).
+        n.vel.y += t.gravity * DT;
+    } else {
+        if was_air {
+            landed = true; // crossed into the floor this frame
+            impact_vy = n.vel.y; // remember the spike speed for the floor-bounce check below
+        }
+        n.pos.y = GROUND_Y;
+        n.vel.y = 0.0;
+    }
+
+    // launched into a stage wall: tech it (same 20f window as the floor, PM/Ultimate-style) or
+    // bounce off with `wall_bounce` restitution. Only while the body is below the top lip (a real
+    // wall hit, not skimming the stage top). Bounce arms a short tilt window the shell reads.
+    let cy = n.pos.y - ECB_HALF_H;
+    if n.tumble && cy > GROUND_Y && cy < STAGE_BOTTOM {
+        let hit_left =
+            n.pos.x < FLOOR_LEFT && n.pos.x + ECB_HALF_W > FLOOR_LEFT && n.vel.x > 0.0;
+        let hit_right =
+            n.pos.x > FLOOR_RIGHT && n.pos.x - ECB_HALF_W < FLOOR_RIGHT && n.vel.x < 0.0;
+        if hit_left || hit_right {
+            let (px, normal) = if hit_left {
+                (FLOOR_LEFT - ECB_HALF_W, Vector2::new(-1.0, 0.0))
+            } else {
+                (FLOOR_RIGHT + ECB_HALF_W, Vector2::new(1.0, 0.0))
+            };
+            n.pos.x = px;
+            if n.tech_buf > 0 {
+                // wall tech: kill the launch, stick the landing, intangible recovery in place.
+                n.tech_buf = 0;
+                n.hitstun = 0;
+                n.tumble = false;
+                n.wall_hit = 0;
+                n.vel = Vector2::ZERO;
+                n.intangible = true;
+                n.frame = 0;
+                n.state = CharState::TechInPlace;
+                *f = n;
+                return;
+            }
+            // missed the tech: bounce off, and flag the tilt window for the shell.
+            n.vel = geo::reflect(n.vel, normal, t.wall_bounce);
+            n.wall_hit = WALL_TILT_FRAMES;
+        }
+    }
+    if n.wall_hit > 0 {
+        n.wall_hit -= 1;
+    }
+    n.hitstun -= 1;
+
+    // spiked into the floor mid-launch: a fast downward tumble (dair stomp) rebounds instead of
+    // landing, mirroring the airborne funny-bounce (see the platform/ink branches below) so an
+    // in-match dair stomp bounces the victim off the floor rather than dead-stopping to knockdown.
+    if landed && n.tumble && impact_vy > t.tumble_speed {
+        n.pos.y = GROUND_Y;
+        n.vel.y = -impact_vy * t.floor_bounce; // still launched + tumbling; hitstun keeps ticking
+        landed = false; // consumed the landing as a bounce; skip the tech/knockdown resolution
+    }
+
+    // hard launch hitting the floor: tech it (intangible recovery) or eat a knockdown.
+    if landed && n.tumble {
+        n.hitstun = 0;
+        n.tumble = false;
+        n.ground_plat = 0;
+        n.ground_ink = -1;
+        n.frame = 0;
+        if n.tech_buf > 0 {
+            n.tech_buf = 0;
+            n.intangible = true; // tech i-frames start immediately (this branch early-returns)
+            if sgn != 0.0 && mag >= DASH_THRESH {
+                n.facing = sgn;
+                n.vel.x = sgn * t.techroll_speed;
+                n.state = CharState::TechRoll; // teched with a roll
+            } else {
+                n.vel.x = 0.0;
+                n.state = CharState::TechInPlace; // teched in place
+            }
+        } else {
+            n.vel.x = 0.0;
+            n.state = CharState::Knockdown; // missed the tech -> floored
+        }
+        *f = n;
+        return;
+    }
+
+    if n.hitstun == 0 {
+        // light launch / drifted out: recover normally (airborne -> Air, floor -> Stand).
+        n.tumble = false;
+        n.wall_hit = 0;
+        if n.pos.y < GROUND_Y {
+            n.state = CharState::Air;
+            n.ground_plat = -1;
+        } else {
+            n.state = CharState::Stand;
+            n.ground_plat = 0;
+            n.ground_ink = -1;
+        }
+    }
+    if out_of_bounds(n.pos) {
+        *f = respawn(n.pos.x, n.facing, t);
+        return;
+    }
+    *f = n;
+}
+
+/// The `CharState` transition table: one arm per state, mutating `n` toward its next frame.
+/// Pure FSM only — integration/collision happen after, in `integrate_collide`. Returns
+/// `force_reset` (re-enter same state, e.g. dash-dance, so the frame timer restarts).
+#[allow(clippy::too_many_arguments)]
+fn transition(
+    n: &mut Fighter,
+    i: &InputFrame,
+    t: &Tune,
+    sgn: f32,
+    mag: f32,
+    atk: bool,
+    grab_now: bool,
+) -> bool {
+    let mut force_reset = false;
     // match on a Copy of the state so arm guards (e.g. try_special) can mutate `n`.
     let cur_state = n.state;
     match cur_state {
         CharState::Stand => {
-            if !try_ground_action(&mut n, i, atk, grab_now, t) {
+            if !try_ground_action(n, i, atk, grab_now, t) {
                 if i.down {
                     if sgn != 0.0 {
                         n.facing = sgn;
@@ -298,7 +347,7 @@ pub(crate) fn reduce_next_state(
             }
         }
         CharState::Walk => {
-            if !try_ground_action(&mut n, i, atk, grab_now, t) {
+            if !try_ground_action(n, i, atk, grab_now, t) {
                 if mag < WALK_THRESH {
                     n.state = CharState::Stand;
                 } else if sgn != n.facing {
@@ -309,7 +358,7 @@ pub(crate) fn reduce_next_state(
             }
         }
         CharState::Dash => {
-            if !try_ground_action(&mut n, i, atk, grab_now, t) {
+            if !try_ground_action(n, i, atk, grab_now, t) {
                 if sgn != 0.0 && sgn != n.facing && mag >= DASH_THRESH {
                     // dash-dance: flip facing + restart the window, but DON'T teleport velocity.
                     // Old momentum bleeds across 0 in the accel branch below, so a fast wrong-way
@@ -334,7 +383,7 @@ pub(crate) fn reduce_next_state(
             }
         }
         CharState::Run => {
-            if !try_ground_action(&mut n, i, atk, grab_now, t) {
+            if !try_ground_action(n, i, atk, grab_now, t) {
                 if mag < WALK_THRESH || sgn != n.facing {
                     n.state = CharState::Skid; // release or reverse -> run brake
                 } else {
@@ -344,7 +393,7 @@ pub(crate) fn reduce_next_state(
         }
         CharState::Turn => {
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
-            if !try_ground_action(&mut n, i, atk, grab_now, t) && n.frame >= t.pivot_frames {
+            if !try_ground_action(n, i, atk, grab_now, t) && n.frame >= t.pivot_frames {
                 n.facing = -n.facing;
                 if sgn != 0.0 && mag >= DASH_THRESH {
                     // standing pivot already bled momentum to ~0 over pivot_frames, so this is a
@@ -359,7 +408,7 @@ pub(crate) fn reduce_next_state(
             }
         }
         CharState::Skid => {
-            if !try_ground_action(&mut n, i, atk, grab_now, t) {
+            if !try_ground_action(n, i, atk, grab_now, t) {
                 if sgn != 0.0 && sgn != n.facing && mag >= DASH_THRESH {
                     // pivot out of the skid: flip into Dash and let it bleed the leftover braking
                     // momentum through 0 at dash_turn_accel (no teleport). The state change resets
@@ -379,13 +428,13 @@ pub(crate) fn reduce_next_state(
             // hold down to stay crouched; jump/shield available; release down -> stand.
             // bleed any residual run momentum to a stop while squatting.
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
-            if !try_ground_action(&mut n, i, atk, grab_now, t) && !i.down {
+            if !try_ground_action(n, i, atk, grab_now, t) && !i.down {
                 n.state = CharState::Stand;
             }
         }
         CharState::Landing => {
             n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
-            if let Some(full) = take_jump(&mut n) {
+            if let Some(full) = take_jump(n) {
                 n.state = CharState::JumpSquat;
                 n.full_hop = full;
             } else if n.frame >= t.landing_lag {
@@ -394,7 +443,7 @@ pub(crate) fn reduce_next_state(
         }
         CharState::Shield => {
             // jump out of shield, drop shield, roll, or spot dodge
-            if let Some(full) = take_jump(&mut n) {
+            if let Some(full) = take_jump(n) {
                 n.state = CharState::JumpSquat;
                 n.full_hop = full;
             } else if !i.shield_held {
@@ -452,7 +501,7 @@ pub(crate) fn reduce_next_state(
                 if wavedash {
                     let aim = dodge_aim(&n, i);
                     n.clear_lane(Lane::Movement);
-                    do_airdodge(&mut n, aim, t); // wavedash: airdodge straight out of jumpsquat
+                    do_airdodge(n, aim, t); // wavedash: airdodge straight out of jumpsquat
                 } else {
                     // jump+attack combo = auto short-hop aerial (Ultimate): force a short hop and
                     // tag the aerial for reduced damage. Set before vel.y so the hop comes out short.
@@ -473,7 +522,7 @@ pub(crate) fn reduce_next_state(
                 }
             }
         }
-        CharState::Air if try_special(&mut n) => {
+        CharState::Air if try_special(n) => {
             // entered a special from the air; the SpecialX arm runs from frame 0 next tick
         }
         CharState::Air => {
@@ -493,7 +542,7 @@ pub(crate) fn reduce_next_state(
             } else if want_dodge && n.air_dodges > 0 {
                 let a = dodge_aim(&n, i);
                 n.clear_lane(Lane::Movement);
-                do_airdodge(&mut n, a, t); // directional burst; into the ground = wavedash
+                do_airdodge(n, a, t); // directional burst; into the ground = wavedash
             } else {
                 // double jump: cancels fall (crisp upward pop even while falling fast) and
                 // REDIRECTS horizontal from the stick — hold back to reverse momentum.
@@ -528,7 +577,7 @@ pub(crate) fn reduce_next_state(
                     }
                     // neutral stick: keep current horizontal momentum
                 }
-                air_drift(&mut n, i, t, sgn);
+                air_drift(n, i, t, sgn);
                 // fast fall (instant snap) + gravity. Gate on a STEEP-down stick: aim_y past the
                 // threshold AND more vertical than horizontal, so down-forward drifting doesn't
                 // accidentally fast fall (digital down alone still triggers: dir=0).
@@ -560,7 +609,7 @@ pub(crate) fn reduce_next_state(
             }
         }
         CharState::LedgeHold => {
-            if take_jump(&mut n).is_some() {
+            if take_jump(n).is_some() {
                 n.vel.y = t.ledgejump_v;
                 n.vel.x = n.facing * t.jump_h_init; // hop toward the stage
                 n.state = CharState::Air;
@@ -689,7 +738,7 @@ pub(crate) fn reduce_next_state(
         }
         CharState::Nair => {
             // aerial: drift + gravity still apply; ends back to Air (or lands via integrate).
-            air_drift(&mut n, i, t, sgn);
+            air_drift(n, i, t, sgn);
             n.vel.y += t.gravity * DT;
             if n.vel.y > t.max_fall {
                 n.vel.y = t.max_fall;
@@ -702,7 +751,7 @@ pub(crate) fn reduce_next_state(
         }
         CharState::Dair => {
             // down aerial: reduced air control (it's a commitment), gravity still pulls, ends to Air.
-            air_drift(&mut n, i, t, sgn);
+            air_drift(n, i, t, sgn);
             n.vel.y += t.gravity * DT;
             if n.vel.y > t.max_fall {
                 n.vel.y = t.max_fall;
@@ -713,13 +762,13 @@ pub(crate) fn reduce_next_state(
                 n.autohop_aerial = false;
             }
         }
-        CharState::SpecialN => run_special(&mut n, 0, i, t),
-        CharState::SpecialS => run_special(&mut n, 1, i, t),
-        CharState::SpecialU => run_special(&mut n, 2, i, t),
-        CharState::SpecialD => run_special(&mut n, 3, i, t),
+        CharState::SpecialN => run_special(n, 0, i, t),
+        CharState::SpecialS => run_special(n, 1, i, t),
+        CharState::SpecialU => run_special(n, 2, i, t),
+        CharState::SpecialD => run_special(n, 3, i, t),
         CharState::Helpless => {
             // special-fall: drift only, gravity pulls, no actions until you land (integrate -> Landing)
-            air_drift(&mut n, i, t, sgn);
+            air_drift(n, i, t, sgn);
             n.vel.y += t.gravity * DT;
             if n.vel.y > t.max_fall {
                 n.vel.y = t.max_fall;
@@ -739,9 +788,21 @@ pub(crate) fn reduce_next_state(
             }
         }
     }
+    force_reset
+}
 
-    // ── integrate + collide ─────────────────────────────────────────────────
-    let prev_y = f.pos.y; // feet-y before this frame's motion (for platform crossing tests)
+/// Integrate velocity and resolve collision: ledge snap, platform + ink landings, walls,
+/// grounded edge-stick, drawn-ink wall blocks. `prev_pos` is the feet position before this
+/// frame's motion (platform-crossing tests + wall sweep origin). Split out of `reduce_next_state`.
+fn integrate_collide(
+    n: &mut Fighter,
+    prev_pos: Vector2,
+    paths: &[InkPath; MAX_DRAWN],
+    i: &InputFrame,
+    t: &Tune,
+    sgn: f32,
+) {
+    let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
     if airborne(n.state) {
         n.pos += n.vel * DT;
 
@@ -751,9 +812,9 @@ pub(crate) fn reduce_next_state(
             let near_right = n.pos.x >= FLOOR_RIGHT && n.pos.x <= FLOOR_RIGHT + LEDGE_REACH_X;
             let near_left = n.pos.x <= FLOOR_LEFT && n.pos.x >= FLOOR_LEFT - LEDGE_REACH_X;
             if in_y && near_right && sgn <= 0.5 {
-                grab_ledge(&mut n, t, FLOOR_RIGHT, -1.0);
+                grab_ledge(n, t, FLOOR_RIGHT, -1.0);
             } else if in_y && near_left && sgn >= -0.5 {
-                grab_ledge(&mut n, t, FLOOR_LEFT, 1.0);
+                grab_ledge(n, t, FLOOR_LEFT, 1.0);
             }
         }
 
@@ -915,7 +976,7 @@ pub(crate) fn reduce_next_state(
         n.pos.x += n.vel.x * DT;
         // soft ink drops through via the same tilt-window buffer as a soft platform.
         match (
-            drop_through(&mut n, i, t, !p.props.solid),
+            drop_through(n, i, t, !p.props.solid),
             ink_floor_y_at(&p, n.pos.x),
         ) {
             (false, Some(y)) => {
@@ -947,7 +1008,7 @@ pub(crate) fn reduce_next_state(
         // grounded: pinned to its platform, no vertical motion
         let p = PLATFORMS[n.ground_plat.clamp(0, PLATFORMS.len() as i32 - 1) as usize];
         n.pos.x += n.vel.x * DT;
-        if drop_through(&mut n, i, t, !p.solid) {
+        if drop_through(n, i, t, !p.solid) {
             n.state = CharState::Air;
             n.ground_plat = -1;
             n.coyote = t.coyote_frames as u8;
@@ -989,7 +1050,7 @@ pub(crate) fn reduce_next_state(
     // wall_bounce restitution, everyone else dead-stops (reflect e=0). Skipped while hanging a ledge.
     if !is_ledge(n.state) {
         for p in paths.iter() {
-            if let Some((px, nx)) = ink_wall_block(p, f.pos.x, n.pos, ECB_HALF_W, ECB_HALF_H) {
+            if let Some((px, nx)) = ink_wall_block(p, prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H) {
                 n.pos.x = px;
                 if n.vel.x * nx < 0.0 {
                     // moving into the wall: reflect (outward normal (nx,0)); e=0 dead-stops that axis
@@ -1005,31 +1066,8 @@ pub(crate) fn reduce_next_state(
     if !airborne(n.state) {
         n.autohop_aerial = false;
     }
-
-    // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not here)
-    if out_of_bounds(n.pos) {
-        *f = respawn(n.pos.x, n.facing, t);
-        return Act::None;
-    }
-
-    // frame counter resets on transition (or a forced re-enter), else advances
-    n.frame = if n.state != prev || force_reset {
-        0
-    } else {
-        n.frame + 1
-    };
-
-    // i-frames drive the debug color
-    n.intangible = match n.state {
-        CharState::SpotDodge | CharState::Roll | CharState::AirDodge => true,
-        CharState::TechInPlace | CharState::TechRoll => true, // teching is fully intangible
-        CharState::Getup => n.frame < t.tech_intang,          // getup i-frames taper off
-        CharState::LedgeHold => n.frame < t.ledge_intang,
-        _ => false,
-    };
-    *f = n;
-    act
 }
+
 
 // ---- FSM-local helpers (relocated from lib: used only by reduce_next_state) ----
 
