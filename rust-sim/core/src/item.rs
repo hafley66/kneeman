@@ -2,6 +2,7 @@
 //! held-tool follow, and projectile resolution (bolt hits, bomb blast). `Item` is the single home
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
+use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, resolve_hit_ink, strike_ink, tetromino_path, Fighter,
@@ -537,10 +538,55 @@ pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
     }
 }
 
+/// What a free item's floor contact does. Armed throws disarm on landing regardless of
+/// kind — that's throw-state policy, not kind policy.
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub enum Land {
+    Settle,   // rest on the surface, become a ground pickup
+    Detonate, // bombs
+    Ignore,   // bolts: terrain never stops them (ricochet is a later body-bus step)
+}
+
+/// Per-kind physics/contact rows: Melee's ItemLogicTable, flattened to data
+/// (plans/body-bus.md). `punchable` / `ricochet` / `aims` / `draws` join in later steps;
+/// a new item should be an ItemCard row + a row here + a sprite, not a new match arm.
+#[derive(Copy, Clone)]
+pub struct ItemLogic {
+    pub gravity: bool,
+    pub land: Land,
+}
+
+pub const fn item_logic(k: ItemKind) -> ItemLogic {
+    match k {
+        ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen => ItemLogic {
+            gravity: true,
+            land: Land::Settle,
+        },
+        ItemKind::Bomb => ItemLogic {
+            gravity: true,
+            land: Land::Detonate,
+        },
+        ItemKind::LaserBolt | ItemKind::None => ItemLogic {
+            gravity: false,
+            land: Land::Ignore,
+        },
+    }
+}
+
+/// The one crossed-from-above check for every item arc (thrown, unowned, bomb): sweep
+/// the shared soup while descending. `Land::Ignore` rows never land.
+fn item_landing(it: &Item, pos: Vector2, vel: Vector2, soup: &Soup) -> Option<FloorHit> {
+    if item_logic(it.kind).land == Land::Ignore || vel.y < 0.0 {
+        return None;
+    }
+    sweep_floors(it.pos.y, pos, false, soup.surfs())
+}
+
 /// Post-step item physics: ground guns fall + rest, held guns follow their owner (dropping if the
 /// owner died/respawned), bolts fly + hit + expire.
 pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
     let np = (n.active as usize).min(MAX_PLAYERS);
+    let soup = Soup::collect(&n.paths); // items sweep the same soup as fighters (body-bus)
     for k in 0..MAX_ITEMS {
         let it = n.items[k];
         if !it.active() {
@@ -557,7 +603,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 let p = it.pos + v * DT;
                 n.items[k].pos = p;
                 n.items[k].vel = v;
-                let over_stage = p.x >= FLOOR_LEFT && p.x <= FLOOR_RIGHT;
+                let landing = item_landing(&it, p, v, &soup);
                 let mut hit_someone = false;
                 for fi in 0..np {
                     if fi as i8 == it.owner {
@@ -578,9 +624,10 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
                 } else if hit_someone {
                     n.items[k] = Item::EMPTY; // spent on impact
-                } else if over_stage && p.y >= GROUND_Y {
-                    // landed harmlessly: disarm back into a normal unowned ground item
-                    n.items[k].pos = Vector2::new(p.x, GROUND_Y);
+                } else if let Some(h) = landing {
+                    // landed harmlessly (platform, ink, or the main floor — one sweep):
+                    // disarm back into a normal unowned ground item
+                    n.items[k].pos = Vector2::new(p.x, h.y);
                     n.items[k].vel = Vector2::ZERO;
                     n.items[k].thrown = false;
                     n.items[k].owner = -1;
@@ -602,19 +649,19 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 }
             }
             ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun | ItemKind::Pen => {
-                // unowned: gravity, settle on the floor — but ONLY over the stage span. Off the edge
-                // (past a wall) there is no floor, so it keeps falling and despawns at the blast zone.
+                // unowned: gravity, settle on whatever floor catches it — platforms and drawn
+                // ink included now, not just the main span. Off every edge there is no floor,
+                // so it keeps falling and despawns at the blast zone.
                 let mut p = it.pos;
                 let mut v = it.vel;
                 p += v * DT;
-                let over_stage = p.x >= FLOOR_LEFT && p.x <= FLOOR_RIGHT;
                 let mut rested = false;
-                if over_stage && p.y >= GROUND_Y {
-                    p.y = GROUND_Y;
+                if let Some(h) = item_landing(&it, p, v, &soup) {
+                    p.y = h.y;
                     v = Vector2::ZERO;
                     rested = true;
                 } else {
-                    v.y += t.gravity * DT; // off the span (or above the floor): keep falling
+                    v.y += t.gravity * DT; // no floor under us: keep falling
                 }
                 n.items[k].pos = p;
                 n.items[k].vel = v;
@@ -675,10 +722,8 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 n.items[k].pos = p;
                 n.items[k].vel = v;
                 n.items[k].timer -= 1;
-                // Off the stage span there is no floor to touch, so ground-contact only detonates
-                // when the bomb is actually over the platform.
-                let over_stage = p.x >= FLOOR_LEFT && p.x <= FLOOR_RIGHT;
-                let mut boom = n.items[k].timer <= 0 || (over_stage && p.y >= GROUND_Y);
+                // fuse out, or touched any floor — platforms and drawn ink detonate it too now.
+                let mut boom = n.items[k].timer <= 0 || item_landing(&it, p, v, &soup).is_some();
                 for fi in 0..np {
                     if fi as i8 == it.owner {
                         continue; // doesn't detonate on its own thrower's body in flight

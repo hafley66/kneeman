@@ -1394,3 +1394,59 @@ fn wall_touch_refreshes_air_resources() {
     }
     assert!(refreshed, "wall contact should refresh air jumps + dodges");
 }
+
+#[test]
+fn a_dropped_item_settles_on_a_soft_platform() {
+    // Pre-body-bus, free items only knew the main floor span: anything over a platform
+    // fell straight through to GROUND_Y. PLATFORMS[1]: left 280, right 540, y 575.
+    let (mut s, t) = settled();
+    s.items[0] = Item {
+        kind: ItemKind::LaserGun,
+        pos: Vector2::new(400.0, 500.0), // above the left soft platform
+        vel: Vector2::ZERO,
+        owner: -1,
+        gas: 3.0,
+        gas_max: 3.0,
+        timer: 0,
+        facing: 1.0,
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+        thrown: false,
+    };
+    for _ in 0..90 {
+        s = step(&s, &[&idle(), &idle()], &t);
+    }
+    assert!(
+        (s.items[0].pos.y - 575.0).abs() < 2.0,
+        "gun should rest on the platform at y=575, got y={}",
+        s.items[0].pos.y
+    );
+}
+
+#[test]
+fn a_bomb_detonates_on_a_platform_top() {
+    let (mut s, t) = settled();
+    s.items[0] = Item {
+        kind: ItemKind::Bomb,
+        pos: Vector2::new(700.0, 500.0), // above the right soft platform (660..920 @ 575)
+        vel: Vector2::new(0.0, 100.0),
+        owner: 0,
+        gas: 0.0,
+        gas_max: 1.0,
+        timer: 600, // fuse far off: only floor contact can pop it in this window
+        facing: 1.0,
+        tool: ToolKind::TrailPen,
+        stroke: 0,
+        thrown: false,
+    };
+    let mut popped = false;
+    for _ in 0..90 {
+        s = step(&s, &[&idle(), &idle()], &t);
+        if !s.items[0].active() {
+            popped = true;
+            break;
+        }
+        assert!(s.items[0].pos.y < 760.0, "bomb must not pass the platform toward the main floor");
+    }
+    assert!(popped, "platform contact should detonate the bomb");
+}
