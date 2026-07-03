@@ -20,33 +20,49 @@
 # commented until R5 actually moves the code.
 #
 # R5 ACTIVATION: once the move lands, uncomment everything from `rel
-# combat_sym` down to the second `diag` rule. No other edit should be needed
-# -- the regexes already name the five real symbols and the two real target
-# files. Re-run `dl --check --root .` once uncommented; it should be clean
-# immediately if the move was complete, and red if anything got left behind
-# in lib.rs (or a stray copy shows up somewhere else).
+# combat_sym` down to the second `diag` rule.
 #
-# rel combat_sym(name: text).
-# combat_sym("resolve_combat").
-# combat_sym("resolve_clank").
-# combat_sym("rebound").
+# ACTIVATION NOTE (2026-07-02, when the move actually landed): the template's
+# original bare-word regexes (`\b(?<sym>Fighter|respawn)\b`,
+# `\b(?<sym>resolve_combat|resolve_clank|rebound)\b`) turned out to be the
+# WRONG shape for this symbol class and had to change. Unlike the device-
+# symbol tokens in lint-input-device.dl (rare, only ever appear at a use
+# site), `Fighter` is the crate's central public type -- it's a type
+# annotation in dozens of fn signatures across core/src (physics.rs,
+# za_warudo.rs, moves/*.rs, item.rs, combat.rs, ...) and `respawn`/
+# `resolve_combat` show up in doc-comment prose elsewhere too. A bare-word
+# match flags every one of those as "outside" the home file, which is not
+# the intent -- the intent (per the header above) is a DEFINITION fence:
+# catch a stray/duplicate `struct Fighter` or `fn respawn`/`fn
+# resolve_combat`/`fn resolve_clank`/`fn rebound` left behind in lib.rs (or
+# anywhere but its one true home), not fence out ordinary callers/type
+# annotations. So the regexes below anchor on the definition keyword
+# (`struct `/`fn `) rather than the bare identifier -- same two target files,
+# same five symbols, just matching where each is DEFINED.
 #
-# rel fighter_sym(name: text).
-# fighter_sym("Fighter").
-# fighter_sym("respawn").
-#
-# rel combat_ref(path: file, line: int, sym: text).
-# combat_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
-#     match(p, rev, /\b(?<sym>resolve_combat|resolve_clank|rebound)\b/, line).
-#
-# rel fighter_ref(path: file, line: int, sym: text).
-# fighter_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
-#     match(p, rev, /\b(?<sym>Fighter|respawn)\b/, line).
-#
-# diag(path: p, line: line, severity: "error", code: "combat-outside-combat-rs",
-#      msg: "`${sym}` outside combat.rs -- R5 confines resolve_combat/resolve_clank/rebound to combat.rs") <-
-#   combat_ref(p, line, sym), p != "rust-sim/core/src/combat.rs".
-#
-# diag(path: p, line: line, severity: "error", code: "fighter-outside-fighter-rs",
-#      msg: "`${sym}` outside fighter.rs -- R5 confines Fighter/respawn to fighter.rs") <-
-#   fighter_ref(p, line, sym), p != "rust-sim/core/src/fighter.rs".
+rel combat_sym(name: text).
+combat_sym("resolve_combat").
+combat_sym("resolve_clank").
+combat_sym("rebound").
+
+rel fighter_sym(name: text).
+fighter_sym("Fighter").
+fighter_sym("respawn").
+
+rel combat_ref(path: file, line: int, sym: text).
+combat_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
+    match(p, rev, /\bfn\s+(?<sym>resolve_combat|resolve_clank|rebound)\b/, line).
+
+rel fighter_ref(path: file, line: int, sym: text).
+fighter_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
+    match(p, rev, /\bstruct\s+(?<sym>Fighter)\b/, line).
+fighter_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
+    match(p, rev, /\bfn\s+(?<sym>respawn)\b/, line).
+
+diag(path: p, line: line, severity: "error", code: "combat-outside-combat-rs",
+     msg: "`${sym}` defined outside combat.rs -- R5 confines resolve_combat/resolve_clank/rebound's definitions to combat.rs") <-
+  combat_ref(p, line, sym), p != "rust-sim/core/src/combat.rs".
+
+diag(path: p, line: line, severity: "error", code: "fighter-outside-fighter-rs",
+     msg: "`${sym}` defined outside fighter.rs -- R5 confines Fighter/respawn's definitions to fighter.rs") <-
+  fighter_ref(p, line, sym), p != "rust-sim/core/src/fighter.rs".

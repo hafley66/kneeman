@@ -35,10 +35,10 @@ budget_default(900).
 # Ratchet list: (path, cap = line count on 2026-07-02 + ~50 lines of headroom
 # so a bugfix or an in-flight task's comments don't red-line a commit; the
 # ratchet is directional, not frozen. Re-pin a cap DOWNWARD (current count
-# + headroom) whenever an R5 slice shrinks its file. Six files sit above the
-# 900-line default today.
+# + headroom) whenever an R5 slice shrinks its file. Five files sit above the
+# 900-line default today (lib.rs dropped off this list on 2026-07-02: R5's
+# lib.rs decomposition landed, 1116 -> 309 lines).
 rel budget_allow(path: file, cap: int).
-budget_allow("rust-sim/core/src/lib.rs", 1170).
 budget_allow("rust-sim/core/src/za_warudo.rs", 1670).
 budget_allow("rust-sim/core/src/item.rs", 1120).
 budget_allow("rust-sim/core/src/stage/mod.rs", 1480).

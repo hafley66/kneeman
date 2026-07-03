@@ -6,10 +6,11 @@
 //! Trait rule: every impl is a ZST view over a struct already in SimState; every method
 //! body is a field read or a table read. Monomorphized, no dyn, rollback untouched.
 
-use crate::geo::{Iso, Shape};
-use crate::moves::{hurtbox, knockback_units, Hitbox};
-use crate::physics::{sign, HITLAG_PER_DMG};
-use crate::{CharState, Fighter, Tune, Vector2};
+use crate::geo::{self, Iso, Shape};
+use crate::moves::{attack_for, charge_mult, hitbox_center, hurtbox, knockback_units, Hitbox};
+use crate::physics::{apply_di, sign, HITLAG_PER_DMG};
+use crate::state::is_aerial_attack;
+use crate::{stage, CharState, Fighter, SimState, Tune, Vector2};
 
 /// Why a hit didn't land — or that it landed on a raised shield. `Invuln`/`Intangible`
 /// whiff entirely; `Shield` routes the connect down the block path in `strike` (shield
@@ -210,6 +211,199 @@ impl PunchableFace for Fighter {
             // attack_for(Launched) is None, so remaining hit windows never fire.
             self.state = CharState::Launched;
             self.frame = 0;
+        }
+    }
+}
+
+// ── per-frame cross-fighter combat: hit resolution, clank, ink-as-hazard (R5: split out of
+// lib.rs's `step`) ────────────────────────────────────────────────────────────────────────
+
+/// Cross-fighter combat: `a`'s live hitboxes vs `b`'s hurtbox (circle/circle). `vb` is `b`'s slot
+/// index (keys the per-box re-hit grid). Among `a`'s boxes live this frame, off cooldown for `b`,
+/// and overlapping, the LOWEST id wins (sweetspot beats sourspot). On connect: damage + community/PM
+/// knockback + hitstun to `b`, impact freeze (hitlag) to BOTH, and the hit forces `b` into
+/// `Launched` (cancels any move `b` was mid-swing — the interrupt). `b` re-hittable per box per
+/// `refresh`, so a 3-box jab combo / multi-hit stomp each land their own pops.
+pub(crate) fn resolve_combat(
+    a: &mut Fighter,
+    vb: usize,
+    b: &mut Fighter,
+    b_aim: Vector2,
+    ta: &Tune,
+    tb: &Tune,
+) {
+    if b.invuln > 0 || b.intangible {
+        return; // spawn i-frames / active dodge: no hit lands
+    }
+    let Some(atk) = attack_for(ta, a.state) else {
+        return;
+    };
+    let (bc, br) = hurtbox(b);
+    // id-priority pick: lowest-id live box that is off this victim's cooldown AND overlaps.
+    let mut chosen: Option<usize> = None;
+    let mut best_id = u8::MAX;
+    for (bi, hb) in atk.live_boxes().iter().enumerate() {
+        if !hb.live_at(a.frame) || a.hit_cd[bi][vb] > 0 {
+            continue;
+        }
+        let (hc, hr) = hitbox_center(a, hb);
+        if !geo::circles_touch(hc, hr, bc, br) {
+            continue; // no overlap
+        }
+        if hb.id < best_id {
+            best_id = hb.id;
+            chosen = Some(bi);
+        }
+    }
+    let Some(bi) = chosen else { return };
+    let hb = atk.boxes[bi];
+    // re-arm: a box can't re-hit this victim until `refresh` frames pass; with refresh 0 it locks for
+    // the rest of its own window (one hit per box per swing). A later box (different index) still hits.
+    let cd = if hb.refresh > 0 {
+        hb.refresh
+    } else {
+        (hb.start + hb.len) - a.frame
+    };
+    a.hit_cd[bi][vb] = cd.max(1) as i16;
+
+    let base = if is_aerial_attack(a.state) && a.autohop_aerial {
+        hb.damage * ta.autohop_dmg // auto short-hop aerial: reduced damage (Ultimate)
+    } else {
+        hb.damage
+    };
+    let dmg = base * charge_mult(a, ta); // banked smash charge pays out here (kb follows dmg)
+                                         // community / Project-M knockback via the shared ritual; interrupt launches the victim,
+                                         // cancelling whatever move it was mid-swing (attack_for(Launched) is None).
+    let Some(l) = strike(
+        b,
+        &Swing {
+            hb: &hb,
+            dmg,
+            kb_scale: 1.0,
+            hitlag_bonus: 4,
+            interrupt: true,
+            aim: Aim::Angle {
+                deg: hb.angle,
+                facing: a.facing,
+            },
+        },
+        bc,
+        tb, // victim's config: weight + shield-block stats come off b's character
+    ) else {
+        return;
+    };
+    if !l.blocked {
+        b.vel = apply_di(b.vel, b_aim, tb.di_max_angle); // victim angles the trajectory (survival DI)
+    }
+    a.hitlag = l.hitlag; // both fighters pop on impact (blocked hits included)
+}
+
+/// Hitbox-vs-hitbox clank check for one fighter pair, run before hits resolve. The first live
+/// non-transcendent box overlap decides it; damages compare charge-scaled (a charged smash
+/// out-prioritizes what its raw damage would tie with).
+pub(crate) fn resolve_clank(n: &mut SimState, a: usize, b: usize, ta: &Tune, tb: &Tune) {
+    let (fa, fb) = (n.fighters[a], n.fighters[b]);
+    if fa.hitlag > 0 || fb.hitlag > 0 {
+        return;
+    }
+    let (Some(da), Some(db)) = (attack_for(ta, fa.state), attack_for(tb, fb.state)) else {
+        return;
+    };
+    let mut met: Option<(f32, f32)> = None; // (a's box damage, b's box damage)
+    'boxes: for ha in da.live_boxes() {
+        if !ha.live_at(fa.frame) || ha.transcendent {
+            continue;
+        }
+        for hb in db.live_boxes() {
+            if !hb.live_at(fb.frame) || hb.transcendent {
+                continue;
+            }
+            let (ca, ra) = hitbox_center(&fa, ha);
+            let (cb, rb) = hitbox_center(&fb, hb);
+            if geo::circles_touch(ca, ra, cb, rb) {
+                met = Some((
+                    ha.damage * charge_mult(&fa, ta),
+                    hb.damage * charge_mult(&fb, tb),
+                ));
+                break 'boxes;
+            }
+        }
+    }
+    let Some((dmg_a, dmg_b)) = met else { return };
+    let away = sign(fa.pos.x - fb.pos.x); // each staggers away from the other
+    let diff = dmg_a - dmg_b;
+    if diff.abs() <= ta.clank_diff {
+        rebound(&mut n.fighters[a], away, ta);
+        rebound(&mut n.fighters[b], -away, tb);
+    } else if diff < 0.0 {
+        rebound(&mut n.fighters[a], away, ta); // outdamaged: only the weaker move cancels
+    } else {
+        rebound(&mut n.fighters[b], -away, tb);
+    }
+}
+
+/// Cancel a clanked move: brief stagger shoved `away` (+1 = right), then Stand (the Rebound arm).
+fn rebound(f: &mut Fighter, away: f32, t: &Tune) {
+    f.state = CharState::Rebound;
+    f.frame = 0;
+    f.vel.x = away * t.rebound_push;
+}
+
+/// Traveling ink slams fighters: any body moving at least `INK_TRUCK_SPEED` that overlaps a
+/// hurtbox hits like a truck — no owner exemption, you CAN eat your own lob on the ricochet.
+/// Mirrors `apply_bolt_hit`'s tail, but the launch direction is the body's travel direction
+/// (up-biased) and damage scales with impact speed. Hitstun/hitlag/i-frames gate the re-hit:
+/// a fighter already reeling can't be ground into paste by the same flyby.
+pub(crate) fn ink_hits_fighters(n: &mut SimState, np: usize, t: &Tune) {
+    for pi in 0..stage::MAX_DRAWN {
+        let p = n.paths[pi];
+        if !p.traveling() {
+            continue;
+        }
+        let sp = p.vel.length();
+        if sp < stage::INK_TRUCK_SPEED {
+            continue;
+        }
+        for f in n.fighters[..np].iter_mut() {
+            if f.invuln > 0 || f.intangible || f.hitlag > 0 || f.hitstun > 0 {
+                continue;
+            }
+            let (c, r) = hurtbox(f);
+            let (bc, br) = p.bound_circle();
+            if !geo::circles_touch(c, r, bc, br) {
+                continue;
+            }
+            let nseg = p.len as usize;
+            let touched = (0..nseg.saturating_sub(1)).any(|s| {
+                let (a, b) = p.world_seg(s);
+                (c - geo::closest_on_seg(c, a, b)).length() <= r
+            });
+            if !touched {
+                continue;
+            }
+            // truck-grade box: heavy base + growth so it kills at high percent like a real hazard
+            let hb = Hitbox {
+                bkb: 50.0,
+                kbg: 85.0,
+                ..Hitbox::NONE
+            };
+            let dmg = (6.0 + sp * 0.5).min(18.0); // impact speed feeds the damage
+            strike(
+                f,
+                &Swing {
+                    hb: &hb,
+                    dmg,
+                    kb_scale: 1.0,
+                    hitlag_bonus: 4,
+                    interrupt: true,
+                    aim: Aim::Carry {
+                        vel: p.vel,
+                        up: 0.5,
+                    },
+                },
+                c,
+                t,
+            );
         }
     }
 }

@@ -42,7 +42,6 @@ item_budget_default(30).
 # and za_warudo.rs are big by LINE count but not by fn/method count, so they
 # don't appear here.
 rel item_budget_allow(path: file, cap: int).
-item_budget_allow("rust-sim/core/src/lib.rs", 34).
 item_budget_allow("rust-sim/core/src/stage/mod.rs", 50).
 item_budget_allow("rust-sim/shell/src/kneeman/mod.rs", 44).
 item_budget_allow("rust-sim/shell/src/ui/debug.rs", 36).
