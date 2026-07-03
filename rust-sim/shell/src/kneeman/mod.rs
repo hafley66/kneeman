@@ -24,6 +24,18 @@ const MECH_TEX: &str = "res://assets/armored-core-kit-model.jpg";
 /// painted fallback); bump/drop this to hand-tune the PNG's on-screen size.
 const MECH_SCALE: f32 = 1.15;
 
+/// Z-index for the KneeMan node's OWN `_draw()` pass (gizmos/items/fx/tooltip/etc, all painted via
+/// `self.base_mut().draw_*`), sat between the fighter sprites (implicit 0) and the nametag/HUD
+/// labels (`sprite.rs` uses 100, "above the sprites"). Godot draws a parent's own content BEFORE its
+/// children/later siblings when z is tied, so at z=0 this node's whole draw() -- including the
+/// pickup tooltip, last in the sequence -- rendered UNDER both the local player's own sprite (a
+/// child, "Anim") and the other slot's sprite (a sibling added after this node). Bumping this node's
+/// z_index above 0 fixes the sibling case outright; slot 0's "Anim" child inherits the same offset
+/// (z_as_relative defaults true) and needs the compensating `-OVERLAY_Z` below to land back at its
+/// original effective 0 (unchanged order vs the stage background), while now sitting strictly BELOW
+/// this node's own content.
+const OVERLAY_Z: i32 = 60;
+
 /// Netplay lifecycle. Offline = local single-player (default). Signaling = dialing the relay +
 /// doing the WebRTC handshake; still renders local play so the page isn't frozen. Running = ggrs
 /// rollback drives the sim from both peers' inputs. Reconnecting = the peer dropped mid-match; we
@@ -241,6 +253,7 @@ impl INode2D for KneeMan {
     fn ready(&mut self) {
         let pos = self.state.get().fighters[0].pos;
         self.base_mut().set_position(gv(pos));
+        self.base_mut().set_z_index(OVERLAY_Z); // see OVERLAY_Z: sits above every fighter sprite
 
         // Load the saved identity (web) before building tags so slot 0's tag wears the right name/color.
         let id = load_identity();
@@ -328,6 +341,12 @@ impl INode2D for KneeMan {
             if let Some(mut a) = sprite {
                 apply_character(&mut a, c);
                 self.base_scale[k] = c.scale;
+                if k == 0 {
+                    // Anim is this node's own child, so it inherits OVERLAY_Z (z_as_relative):
+                    // cancel that offset so slot 0 keeps its original effective z (0), same order
+                    // vs the stage/background as before, but now strictly under this node's draw().
+                    a.set_z_index(-OVERLAY_Z);
+                }
                 // World-space siblings (slots 1..) add deferred: during ready() the parent is still
                 // "busy setting up children", so an immediate add_child is rejected. The tag is a
                 // world-space sibling for every slot.
@@ -460,10 +479,16 @@ impl INode2D for KneeMan {
         self.update_status();
         self.update_hud();
 
-        // E2E test hook (web builds, gated behind `?autofind=1`/`?script=`; see `crate::webtest`):
-        // fire the same find_match the status chip's tap does, since the chip is canvas-drawn and
-        // has no DOM selector for a headless harness to click.
-        if crate::webtest::boot() {
+        // E2E test hook (web builds, gated behind `?autofind=1`/`?script=`; see `crate::webtest`).
+        // Always run it (its `?script=`/`?dumpstate=` side effects can matter even when a join link
+        // is also present), but a shared `?join=<code>` link takes precedence over its `autofind`:
+        // dial straight into that private room (`session::boot_join_code`, `matchmake_room`) instead
+        // of firing the same open-matchmaking `find_match` the status chip's tap does. `join` is a
+        // PRODUCT feature (shareable lobby link), independent of webtest's test_mode.
+        let autofind = crate::webtest::boot();
+        if let Some(code) = session::boot_join_code() {
+            self.matchmake_room(&code);
+        } else if autofind {
             self.on_connect();
         }
     }
@@ -1315,65 +1340,6 @@ impl KneeMan {
                     .draw_line_ex(tip, wing, col)
                     .width(3.0)
                     .done();
-            }
-        }
-    }
-
-    /// Pickup tooltip: the LOCAL fighter only (this player's own screen), so a nearby item
-    /// pops a popover with its name + how-to-use. Same reach predicate the sim itself uses
-    /// to grant the pickup (`nearest_pickup`), so the tooltip never lies about being in
-    /// range. Falls back to skipping when a matched kind has no MENU_ITEMS row (shouldn't
-    /// happen: every held-tool/badge kind nearest_pickup can match has one).
-    fn draw_pickup_tooltip(&mut self, s: &SimState, t: &Tune, active: usize, origin: Vector2) {
-        let local = self.local_handle.min(active.saturating_sub(1));
-        let lf = s.fighters[local];
-        if let Some(idx) = sim::nearest_pickup(&lf, &s.items, t) {
-            let it = s.items[idx];
-            if let Some(card) = sim::MENU_ITEMS.iter().find(|c| c.kind == it.kind) {
-                let anchor = gv(it.pos) - origin - Vector2::new(0.0, 38.0);
-                let name_fs = 15;
-                let how_fs = 12;
-                let name_w = card.name.len() as f32 * name_fs as f32 * 0.56;
-                let how_w = card.how.len() as f32 * how_fs as f32 * 0.5;
-                let box_w = name_w.max(how_w) + 18.0;
-                let box_h = name_fs as f32 + how_fs as f32 + 16.0;
-                let box_tl = anchor - Vector2::new(box_w * 0.5, box_h + 8.0);
-                let bg = Color::from_rgba(0.05, 0.07, 0.11, 0.82);
-                self.base_mut()
-                    .draw_rect(Rect2::new(box_tl, Vector2::new(box_w, box_h)), bg);
-                // pointer triangle: box bottom-center down to the item itself.
-                let base_l = anchor + Vector2::new(-8.0, -8.0);
-                let base_r = anchor + Vector2::new(8.0, -8.0);
-                self.base_mut()
-                    .draw_line_ex(base_l, anchor, bg)
-                    .width(3.0)
-                    .done();
-                self.base_mut()
-                    .draw_line_ex(base_r, anchor, bg)
-                    .width(3.0)
-                    .done();
-                self.base_mut()
-                    .draw_line_ex(base_l, base_r, bg)
-                    .width(3.0)
-                    .done();
-                if let Some(font) = ThemeDb::singleton().get_fallback_font() {
-                    let name_pos = box_tl + Vector2::new(9.0, name_fs as f32 + 1.0);
-                    // faux-bold: draw the name twice, offset by a pixel (no bold font
-                    // resource wired up — see the ThemeDb fallback-only pattern below).
-                    for off in [Vector2::ZERO, Vector2::new(1.0, 0.0)] {
-                        self.base_mut()
-                            .draw_string_ex(&font, name_pos + off, card.name)
-                            .font_size(name_fs)
-                            .modulate(Color::from_rgb(1.0, 1.0, 1.0))
-                            .done();
-                    }
-                    let how_pos = name_pos + Vector2::new(0.0, how_fs as f32 + 4.0);
-                    self.base_mut()
-                        .draw_string_ex(&font, how_pos, card.how)
-                        .font_size(how_fs)
-                        .modulate(Color::from_rgba(0.82, 0.88, 0.95, 0.95))
-                        .done();
-                }
             }
         }
     }

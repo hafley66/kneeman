@@ -33,6 +33,21 @@ fn url_escape(s: &str) -> String {
     out
 }
 
+/// Trim a shared join-link room code; `None` for empty/whitespace-only (falls through to open
+/// matchmaking instead of silently dialing the relay's "default" room). `url_escape` handles the
+/// wire encoding at the dial call site, same as name/color -- this only decides usability.
+pub(super) fn sanitize_join_code(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// `?join=<code>` boot param (web only, see `net::query_param`), sanitized. Shareable lobby link:
+/// both people open `/game/?join=chris-fight` and land in the same private room. A product
+/// feature -- independent of `crate::webtest`'s test_mode, never arms it.
+pub(super) fn boot_join_code() -> Option<String> {
+    crate::net::query_param("join").and_then(|raw| sanitize_join_code(&raw))
+}
+
 impl KneeMan {
     /// Ping the relay's /status to learn the live build, and (if mid-match) re-trade the peer hash.
     /// Called on focus-in so a tab woken after a deploy notices it's running stale code.
@@ -851,5 +866,23 @@ impl KneeMan {
             let alpha = if in_match { 0.75 } else { 1.0 };
             l.set_modulate(Color::from_rgba(1.0, 1.0, 1.0, alpha));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_code_trims_surrounding_whitespace() {
+        let want = Some("chris-fight".to_string());
+        assert_eq!(sanitize_join_code("  chris-fight  "), want);
+        assert_eq!(sanitize_join_code("chris-fight"), want); // already-clean passes through
+    }
+
+    #[test]
+    fn join_code_empty_or_whitespace_only_is_none() {
+        assert_eq!(sanitize_join_code(""), None);
+        assert_eq!(sanitize_join_code("   "), None);
     }
 }

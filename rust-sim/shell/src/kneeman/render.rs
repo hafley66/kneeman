@@ -1,11 +1,12 @@
 //! Per-frame render pass: camera tracking, fighter sprites, nametags, edge chips,
 //! and the bottom damage HUD. Pure SimState reads; no sim writes.
 
+use godot::classes::ThemeDb;
 use godot::prelude::*;
 
 use crate::identity::{save_identity, slot_color, slot_name};
 use crate::roster::roster;
-use crate::sim::{self, Fighter, SimState};
+use crate::sim::{self, Fighter, SimState, Tune};
 use crate::sprite::{
     apply_character, clip_for, impact_pop, place_tag, resolve_clip, sprite_tint, sync_attack_frame,
     wall_tilt,
@@ -349,6 +350,81 @@ impl KneeMan {
             let px = (screen.x - sz.x * 0.5).clamp(M, view.x - M - sz.x);
             let py = (screen.y - sz.y * 0.5).clamp(M, view.y - M - sz.y);
             tag.set_position(Vector2::new(px, py));
+        }
+    }
+
+    /// Pickup tooltip: the LOCAL fighter only (this player's own screen), so a nearby item
+    /// pops a popover with its name + how-to-use. Same reach predicate the sim itself uses
+    /// to grant the pickup (`nearest_pickup`), so the tooltip never lies about being in
+    /// range. Falls back to skipping when a matched kind has no MENU_ITEMS row (shouldn't
+    /// happen: every held-tool/badge kind nearest_pickup can match has one).
+    ///
+    /// Anchored above the LOCAL FIGHTER's own head (not the item, and not the feet/item-level
+    /// spot it used to sit at, which a standing crowd covered): clears the ECB top (body height,
+    /// `sim::ECB_HALF_H * 2`) plus `HEAD_CLEARANCE` so it also floats above the nametag riding
+    /// just over the head (`sprite::place_tag`'s TAG_RISE). World-space-clamped against
+    /// `sim::BLAST_TOP` (same lever `update_camera` uses) so it stays fully on-screen even when
+    /// the fighter is launched up near the top blast line.
+    pub(super) fn draw_pickup_tooltip(
+        &mut self,
+        s: &SimState,
+        t: &Tune,
+        active: usize,
+        origin: Vector2,
+    ) {
+        let local = self.local_handle.min(active.saturating_sub(1));
+        let lf = s.fighters[local];
+        if let Some(idx) = sim::nearest_pickup(&lf, &s.items, t) {
+            let it = s.items[idx];
+            if let Some(card) = sim::MENU_ITEMS.iter().find(|c| c.kind == it.kind) {
+                const HEAD_CLEARANCE: f32 = 40.0; // above the ECB top, clear of the nametag too
+                let name_fs = 15;
+                let how_fs = 12;
+                let name_w = card.name.len() as f32 * name_fs as f32 * 0.56;
+                let how_w = card.how.len() as f32 * how_fs as f32 * 0.5;
+                let box_w = name_w.max(how_w) + 18.0;
+                let box_h = name_fs as f32 + how_fs as f32 + 16.0;
+                let head_y = (lf.pos.y - sim::ECB_HALF_H * 2.0 - HEAD_CLEARANCE)
+                    .max(sim::BLAST_TOP + box_h + 24.0); // keep the whole box shy of the blast line
+                let anchor = gv(sim::Vector2::new(lf.pos.x, head_y)) - origin;
+                let box_tl = anchor - Vector2::new(box_w * 0.5, box_h + 8.0);
+                let bg = Color::from_rgba(0.05, 0.07, 0.11, 0.82);
+                self.base_mut()
+                    .draw_rect(Rect2::new(box_tl, Vector2::new(box_w, box_h)), bg);
+                // pointer triangle: box bottom-center down toward the fighter's head.
+                let base_l = anchor + Vector2::new(-8.0, -8.0);
+                let base_r = anchor + Vector2::new(8.0, -8.0);
+                self.base_mut()
+                    .draw_line_ex(base_l, anchor, bg)
+                    .width(3.0)
+                    .done();
+                self.base_mut()
+                    .draw_line_ex(base_r, anchor, bg)
+                    .width(3.0)
+                    .done();
+                self.base_mut()
+                    .draw_line_ex(base_l, base_r, bg)
+                    .width(3.0)
+                    .done();
+                if let Some(font) = ThemeDb::singleton().get_fallback_font() {
+                    let name_pos = box_tl + Vector2::new(9.0, name_fs as f32 + 1.0);
+                    // faux-bold: draw the name twice, offset by a pixel (no bold font
+                    // resource wired up -- same ThemeDb fallback-only trick `draw_mech` uses).
+                    for off in [Vector2::ZERO, Vector2::new(1.0, 0.0)] {
+                        self.base_mut()
+                            .draw_string_ex(&font, name_pos + off, card.name)
+                            .font_size(name_fs)
+                            .modulate(Color::from_rgb(1.0, 1.0, 1.0))
+                            .done();
+                    }
+                    let how_pos = name_pos + Vector2::new(0.0, how_fs as f32 + 4.0);
+                    self.base_mut()
+                        .draw_string_ex(&font, how_pos, card.how)
+                        .font_size(how_fs)
+                        .modulate(Color::from_rgba(0.82, 0.88, 0.95, 0.95))
+                        .done();
+                }
+            }
         }
     }
 }

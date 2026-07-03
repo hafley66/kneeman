@@ -80,6 +80,27 @@ pub(crate) fn js_eval(code: &str) -> Variant {
     }
 }
 
+/// One `URLSearchParams` field off `location.search`, already percent-decoded by the browser (we
+/// eval `URLSearchParams` rather than hand-split the raw string, so a `%XX`-escaped value round-
+/// trips correctly). `None` when the param is absent, empty, or on native (no page to query).
+/// Shared home for any boot-time query-param read -- `webtest`'s test-only `?autofind=`/`?script=`
+/// AND product features like the `?join=` shareable-lobby link both need the same `js_eval` dance.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn query_param(name: &str) -> Option<String> {
+    let code = format!(
+        "(function(){{var v=new URLSearchParams(location.search).get('{name}');return v===null?'':v;}})()"
+    );
+    let s = js_eval(&code)
+        .try_to::<GString>()
+        .map(|g| g.to_string())
+        .unwrap_or_default();
+    (!s.is_empty()).then_some(s)
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn query_param(_name: &str) -> Option<String> {
+    None
+}
+
 /// The web page's `location.origin` ("https://host[:port]"), or `None` on native/headless. Lets the
 /// client derive the relay host from wherever the game is actually served, instead of a baked URL.
 pub(crate) fn page_origin() -> Option<String> {

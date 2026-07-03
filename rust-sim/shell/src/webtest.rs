@@ -53,12 +53,12 @@ pub(crate) fn test_mode() -> bool {
 /// its own `on_connect()` -- this module has no `KneeMan` handle to call it directly.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn boot() -> bool {
-    let autofind = query_param("autofind").as_deref() == Some("1");
-    let script = query_param("script");
+    let autofind = crate::net::query_param("autofind").as_deref() == Some("1");
+    let script = crate::net::query_param("script");
     if let Some(b64) = script.as_ref() {
         install_script(b64);
     }
-    if query_param("dumpstate").as_deref() == Some("1") {
+    if crate::net::query_param("dumpstate").as_deref() == Some("1") {
         DUMP_STATE.with(|t| t.set(true));
     }
     if autofind || script.is_some() {
@@ -69,21 +69,6 @@ pub(crate) fn boot() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn boot() -> bool {
     false
-}
-
-/// One `URLSearchParams` field off `location.search`, already percent-decoded by the browser (we
-/// eval `URLSearchParams` rather than hand-parse the raw string, so `%XX`-escaped bytes in a base64
-/// script value round-trip correctly). `None` when the param is absent or empty.
-#[cfg(target_arch = "wasm32")]
-fn query_param(name: &str) -> Option<String> {
-    let code = format!(
-        "(function(){{var v=new URLSearchParams(location.search).get('{name}');return v===null?'':v;}})()"
-    );
-    let s = crate::net::js_eval(&code)
-        .try_to::<GString>()
-        .map(|g| g.to_string())
-        .unwrap_or_default();
-    (!s.is_empty()).then_some(s)
 }
 
 /// Decode `?script=`'s base64 JSON payload and install it. Malformed input just leaves `SCRIPT`
