@@ -367,6 +367,14 @@ authored stages — static, content-addressed, big) are git-lfs-shaped: a by-has
 (`GET /world/{id}`, `GET /asset/{hash}`) is git-lfs minus git, and covers it. Real git-lfs only if
 authored-world history/diffing ever becomes a feature.
 
+**REVISED 2026-07-02 (Chris): asset blobs sync P2P, not HTTP.** A pic/gif rides the same peer
+channel the log does: the joiner computes its missing `AssetId`s after fold and want/have's them
+from the host over the lobby data channel, chunked (WebRTC message-size limit), blake3-verified on
+receipt. The always-on VPS peer holds blobs like any peer, so assets survive offline hosts the same
+way the log does. No HTTP blob store, no CDN, no git-lfs runtime role. The by-hash HTTP GET stays
+in the pocket for the day a web page (not a peer) needs to render a world. Test contracts for this
+slice: §T below.
+
 ## §D.5 The ggrs ↔ world-log bridge (resolves the event-sourced-vs-ggrs fork)
 
 ggrs counts in **frames** (60 Hz = 16.7 ms); TURN only adds RTT, never touches the frame model. Two
@@ -401,6 +409,51 @@ history kept. So a durable undo is a `WorldEvent`, not a deletion: `ErasePlatfor
 deleting. History is append-only; an undo is itself immutable history. The only backward op is
 *deletion* = compaction, gated on the low-water mark (§4.5), never gameplay. The fast tier eats
 mispredictions in place; the durable tier only ever sees settled facts + intentional forward reverts.
+
+## §T Test contracts (tasking): P2P asset sync
+
+Finalized 2026-07-02 for agent dispatch (turnkey-extension.md delegation rules: tests are the
+contract; one file-set per task). Constants are orchestrator defaults, adjustable at review:
+`ASSET_CHUNK = 16 * 1024` bytes (WebRTC data-channel safe message size), `ASSET_MAX = 8 MiB`.
+
+### Task W1 — asset blobs in `WorldStore` (core/src/world/, both backends)
+
+Extend the trait: `put_asset(&mut self, bytes: &[u8]) -> Result<AssetId, AssetErr>`,
+`get_asset(&self, id: AssetId) -> Option<Vec<u8>>`, `missing_assets(&self, id: WorldId) ->
+Vec<AssetId>` (walk `Seed.bg` + folded `SetBackground`s, return ids not held locally).
+
+1. `put_asset` returns `asset_id(bytes)`; `get_asset` round-trips the bytes — MemStore AND
+   SqliteStore (same shared test fn, like the existing store tests).
+2. put is idempotent: same bytes twice -> same id, one stored copy (sqlite: one row).
+3. `get_asset` on an unknown id -> None.
+4. `put_asset` of bytes > ASSET_MAX -> Err (no partial write).
+5. self-verification: a blob row whose bytes were tampered (sqlite: UPDATE the row in the test)
+   fails `get_asset`'s hash recheck -> None, not wrong bytes.
+6. `missing_assets`: world whose Seed.bg = Some(a) and log holds SetBackground{Some(b)},
+   store holds only a -> returns [b]; after put_asset(b's bytes) -> [].
+
+### Task W2 — want/have asset transfer over the peer channel (net/src + a pure protocol module)
+
+Protocol enum (append-only, `#[non_exhaustive]`, bincode like the rest of the wire):
+`AssetWant(AssetId)`, `AssetChunk { id: AssetId, idx: u32, total: u32, bytes: Vec<u8> }`.
+
+1. golden bytes: serialize one exemplar of each message, assert the exact byte string
+   (the §2 discipline test, same pattern as the existing golden-bytes test).
+2. chunker: split+reassemble is identity for lengths 0, 1, ASSET_CHUNK, ASSET_CHUNK+1,
+   3*ASSET_CHUNK+ASSET_CHUNK/2; chunk count == ceil(len/ASSET_CHUNK).
+3. reassembly is idx-addressed: chunks delivered out of order and with duplicates still
+   yield the exact bytes; a missing chunk -> incomplete, no bytes released.
+4. receiver rejects a completed blob whose blake3 != the wanted id (nothing stored).
+5. receiver ignores chunks for an id it never wanted (no unbounded buffer growth).
+6. join integration (in-memory pipe, MemStore pair): host store has seed{bg: Some(a)} + blob a;
+   joiner publishes the same seed, `missing_assets` -> [a], drives Want; host answers with
+   chunks; after the exchange the joiner's `get_asset(a)` == host's bytes. Re-join -> zero
+   messages (nothing missing).
+7. cap: a Want for a blob the host holds at > ASSET_MAX is answered with nothing (belt +
+   braces with W1.4; asserts no chunk is ever larger than ASSET_CHUNK + envelope).
+
+W1 blocks W2. Both stay off the ggrs input path — this is lobby-channel traffic, not sim state;
+determinism gates (SyncTest) must stay green untouched.
 
 ## §7 Build order
 

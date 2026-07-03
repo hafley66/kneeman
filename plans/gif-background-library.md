@@ -85,6 +85,53 @@ one-sided cases.
 - Size policy: hard cap (reject > N MB / > M px) vs auto-downscale on import.
 - Fit mode: cover / contain / tile / stretch for non-viewport-aspect gifs.
 
+## World coupling (added 2026-07-02)
+
+A picked gif is world content, not just a local setting: on pick, `asset_id(bytes)` ->
+`put_asset` into the local `WorldStore` (world-protocol.md §T task W1) and emit
+`WorldEvent::SetBackground { bg: Some(id) }` (already a variant; non-sim event, host-broadcast
+path per §D.5). Peers fold it, find the id in `missing_assets`, and pull the blob P2P (§T task
+W2). The background node renders from store bytes, never a path — `user://gifs/` is the import
+staging + personal library, the store is what syncs.
+
+## Test contracts (tasking)
+
+Finalized 2026-07-02 for agent dispatch (tests are the contract). Policy pins (orchestrator
+defaults, adjustable at review): reject gifs with either dimension > 1024 px or bytes > 8 MiB
+(= ASSET_MAX, world-protocol.md §T); fit mode = cover; thumbnails = decode-first-frame-on-list
+(no thumb cache until it hurts).
+
+### Task G1 — decode + game-time clock (shell, pure functions, no godot objects in tests)
+
+1. `decode_gif` on a tiny 2-frame fixture (bytes inlined as a const in the test) -> 2 frames,
+   each frame's delay_ms matches the fixture, dims match.
+2. non-gif bytes -> Err, no panic; empty slice -> Err.
+3. a gif over the dim cap -> Err(TooBig) (reject, not downscale — revisit if it annoys).
+4. frame clock is a pure fn `advance(anim_pos, dt_ms, frozen) -> anim_pos`: a scripted
+   sequence of (dt, frozen) steps shows frozen spans advance nothing, unfrozen spans step
+   frames on their delays, and the position wraps at the loop end.
+5. freeze predicate: `frozen(state) == state.fighters[..active].iter().any(|f| f.hitlag > 0)`
+   — asserted against a SimState fixture with one fighter in hitlag, and against none.
+
+### Task G2 — library, pick flow, world event (shell + core/src/world touchpoint)
+
+1. `save_gif`/`load_gif`/`list_gifs` round-trip through an injected root dir (std::fs under a
+   tempdir in tests; `user://gifs/` in prod via the same wrapper).
+2. list on a dir with a non-gif file skips it (no panic, not listed).
+3. pick flow: `Intent::SetBackground(name)` -> settings cell updated AND the staged world
+   event equals `SetBackground { bg: Some(asset_id(bytes)) }`; picking "none" stages
+   `SetBackground { bg: None }`.
+4. fold already applies `SetBackground` (world/fold.rs) — extend/confirm: fold(seed, [set a,
+   set b]) ends with bg == b; fold(seed with bg=Some(a), []) == a (seed default holds).
+5. rejoin render source: given a folded state with bg = Some(id) and a store holding the
+   blob, the background resolver returns the bytes; with the blob missing it returns None
+   and reports the id (the shell queues a Want — W2's job, not asserted here).
+
+Dependency order: G1 is free-standing; G2 needs W1's `put_asset` (world-protocol.md §T).
+The import dialog (rfd / JS bridge) and the Godot background node stay UNTESTED surface —
+manual verification at review, keep them thin over the tested pure parts.
+
 ## Status
-Planned, not started. Depends on the XP-Luna menu route/dialog scaffold landing first
-(this feature is one route + one dialog inside it).
+Plan + test contracts finalized; W1/W2 (world-protocol.md §T) and G1/G2 above are ready for
+agent dispatch. The XP-Luna menu scaffold this depends on has landed (Route::Background +
+Dialog::GifImport exist in the router).
