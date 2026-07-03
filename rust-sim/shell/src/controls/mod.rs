@@ -7,10 +7,17 @@
 //! Lockdown invariant: `Input::singleton` / `JoyButton` / `JoyAxis` / `is_action_*` appear in this
 //! file (and `ui/debug.rs`'s pad *readout*) only. The pure `pad.rs` has no Godot at all.
 //!
-//! Couch co-op: `poll` is player one (keyboard `ui_*`/named actions + pad[0] + touch); `poll_p2` is
-//! player two, read straight off the SECOND gamepad and a left-hand keyboard cluster. Godot's named
-//! actions are global and can't tell two keyboards apart, so P2 bypasses `GameAction::names` and reads
-//! raw keys/buttons here. Netplay still supplies its P2 over the wire; `poll_p2` is local-path only.
+//! P1 keyboard is a twin-stick layout: WASD moves (bound to the `move_*` actions in
+//! `project.godot`, so the built-in `ui_*` actions stay on the arrows for menu navigation), and the
+//! arrow keys are read raw here and folded into a c-stick vector by the pure [`pad::dpad_to_cstick`]
+//! -- a bare c-stick deflection already arms a smash/throw in the sim (`za_warudo::Reads::c_edge`),
+//! so "arrows attack" needs no extra wiring. Buttons: Space=special, W=jump (doubles as the movement
+//! stick's tap-jump flick, and `held(Jump)` now includes W so holding it drives full-hop the same way
+//! a held pad button does), Left Shift=shield, Right Shift=grab, X=shorthop, C=attack (unchanged).
+//!
+//! Couch co-op: `poll` is player one (keyboard `move_*`/named actions + pad[0] + touch); `poll_p2` is
+//! player two, read straight off the SECOND gamepad only -- no keyboard cluster (P1 now owns the
+//! whole keyboard). Netplay still supplies its P2 over the wire; `poll_p2` is local-path only.
 
 pub mod pad;
 
@@ -35,6 +42,9 @@ thread_local! {
     static P2_MEM: Cell<PadMemory> = Cell::new(PadMemory::default());
     // P1's right-trigger edge tracker (analog axis has no is_action_just_pressed of its own).
     static P1_TRIGGER_PREV: Cell<bool> = const { Cell::new(false) };
+    // P1's "down" edge tracker: the merged move axis (S / stick / touch) has no just-pressed of its
+    // own either, now that keyboard down no longer rides the `ui_down` action's built-in edge.
+    static P1_DOWN_PREV: Cell<bool> = const { Cell::new(false) };
     // Player two's raw-button edge tracker (held -> pressed); stays impure (per-device history).
     static P2_PREV_MASK: Cell<u8> = const { Cell::new(0) };
 }
@@ -56,13 +66,20 @@ pub enum GameAction {
 impl GameAction {
     pub fn names(self) -> &'static [&'static str] {
         match self {
-            GameAction::Jump => &["jump", "ui_accept", "ui_up"],
+            // "jump" now carries W as well as pad button A (see `project.godot [input]`) -- both
+            // `ui_accept` and `ui_up` used to alias here, but both default to keys the twin-stick
+            // layout repurposed (`ui_accept` includes Space, now Special; `ui_up` is the arrow key,
+            // now the c-stick), so keeping either would leak those keys back into Jump.
+            GameAction::Jump => &["jump"],
             GameAction::ShortHop => &["shorthop"],
             GameAction::Attack => &["attack"],
             GameAction::Shield => &["shield"],
             GameAction::Grab => &["grab"],
             GameAction::Special => &["special"],
-            GameAction::Down => &["ui_down"],
+            // No named alias: keyboard "down" is derived from the WASD move axis (S) post-merge,
+            // same as the pad/touch stick's down read, so it works identically across every device
+            // (see the `down_flag` fold in `poll`). Kept as a variant for the RawPad/InputFrame shape.
+            GameAction::Down => &[],
         }
     }
 }
@@ -77,20 +94,21 @@ pub struct ManualRow {
 }
 
 /// Player one's manual: keyboard + gamepad binding per action, for the pause menu's first page.
-/// Sourced from `project.godot [input]` (shorthop=X/R1, shield=Z/L1, attack=C/X, grab=V/Y+Back,
-/// special=B/B, jump=Space/A) and the manual axis reads in `poll` above (movement stick/d-pad,
-/// c-stick on the right stick, fast-fall on down). Cells are short key/button tokens only (no
-/// prose) so the pause-menu table stays compact; "Attack" doubles as pick-up and "Grab" as
-/// drop/throw when near an item, folded into the action label instead of a separate row.
+/// Sourced from `project.godot [input]` (shorthop=X/R1, shield=L Shift/L1, attack=C/X,
+/// grab=R Shift/Y+Back, special=Space/B, jump=W/A) and the manual axis/raw-key reads in `poll`
+/// above (WASD move, arrow-key c-stick via `pad::dpad_to_cstick`, fast-fall on S). Cells are short
+/// key/button tokens only (no prose) so the pause-menu table stays compact; "Attack" doubles as
+/// pick-up and "Grab" as drop/throw when near an item, folded into the action label instead of a
+/// separate row.
 pub const P1_MANUAL: &[ManualRow] = &[
     ManualRow {
         action: "Move",
-        keyboard: "Left/Right",
+        keyboard: "WASD",
         gamepad: "L-stick / D-pad",
     },
     ManualRow {
         action: "Jump*",
-        keyboard: "Space",
+        keyboard: "W",
         gamepad: "A",
     },
     ManualRow {
@@ -105,27 +123,27 @@ pub const P1_MANUAL: &[ManualRow] = &[
     },
     ManualRow {
         action: "Special",
-        keyboard: "B",
+        keyboard: "Space",
         gamepad: "B",
     },
     ManualRow {
         action: "Grab / throw",
-        keyboard: "V",
+        keyboard: "R Shift",
         gamepad: "Y/Back",
     },
     ManualRow {
         action: "Shield/dodge",
-        keyboard: "Z",
+        keyboard: "L Shift",
         gamepad: "L1",
     },
     ManualRow {
         action: "Fast-fall",
-        keyboard: "Down",
+        keyboard: "S",
         gamepad: "D-pad Down",
     },
     ManualRow {
-        action: "C-stick (aim)",
-        keyboard: "--",
+        action: "C-stick (aim/attack)",
+        keyboard: "Arrows",
         gamepad: "R-stick",
     },
     ManualRow {
@@ -232,12 +250,20 @@ pub fn number_key_edges(prev: &mut [bool; 10]) -> Vec<usize> {
 /// is the on-screen stick's (x, y) in [-1, 1] (the mobile UI owns that widget; we just merge it in).
 pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     let mut input = Input::singleton();
-    // Keyboard movement (the default ui_* actions carry the arrow keys).
-    let mut dir = input.get_axis("ui_left", "ui_right");
-    let mut aim_y = input.get_axis("ui_up", "ui_down"); // -1 up .. +1 down
+    // Keyboard movement: WASD, bound to the `move_*` actions in project.godot (NOT the built-in
+    // `ui_*` actions -- those stay on the arrows so menu navigation is untouched).
+    let mut dir = input.get_axis("move_left", "move_right");
+    let mut aim_y = input.get_axis("move_up", "move_down"); // -1 up .. +1 down
     let mut pad_down = false;
-    let mut c_x = 0.0;
-    let mut c_y = 0.0;
+    // Keyboard c-stick: the arrow keys, read raw (twin-stick layout -- WASD moves, arrows aim/attack)
+    // and folded into a unit-deflection vector by the pure core. A bare c-stick deflection already
+    // arms a smash/throw in the sim (za_warudo's `Reads::c_edge`), so this alone makes "arrows attack".
+    let (mut c_x, mut c_y) = pad::dpad_to_cstick(
+        input.is_physical_key_pressed(Key::UP),
+        input.is_physical_key_pressed(Key::DOWN),
+        input.is_physical_key_pressed(Key::LEFT),
+        input.is_physical_key_pressed(Key::RIGHT),
+    );
     let mut trigger_held = false;
     // Web: the default ui_* movement actions don't carry the pad's stick/dpad, so read the first
     // connected joypad directly and merge it in (keyboard still works; pad wins when held).
@@ -248,10 +274,11 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
         trigger_held = input.get_joy_axis(dev, JoyAxis::TRIGGER_RIGHT) > TRIGGER_THRESHOLD;
         let sx = input.get_joy_axis(dev, JoyAxis::LEFT_X);
         let sy = input.get_joy_axis(dev, JoyAxis::LEFT_Y);
-        // right stick = the c-stick (smash / aerial macro); deadzone like the move stick.
+        // right stick = the c-stick (smash / aerial macro); deadzone like the move stick. Keyboard
+        // arrows take priority (already folded above); the pad only fills in when they're neutral.
         let rx = input.get_joy_axis(dev, JoyAxis::RIGHT_X);
         let ry = input.get_joy_axis(dev, JoyAxis::RIGHT_Y);
-        if (rx * rx + ry * ry).sqrt() > dz {
+        if c_x == 0.0 && c_y == 0.0 && (rx * rx + ry * ry).sqrt() > dz {
             c_x = rx;
             c_y = ry;
         }
@@ -292,12 +319,26 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     if tsy > 0.4 {
         pad_down = true;
     }
+    // Keyboard "down" (fast-fall / crouch / soft-platform drop): folded from the merged move axis
+    // (S) instead of a dedicated `ui_down` alias, so it works the same whichever device set aim_y --
+    // this replaces the old arrow-key-tied `ui_down` GameAction, which the twin-stick layout freed
+    // for the c-stick. `down_edge` tracks the held->true transition by hand (prev-frame Cell), same
+    // pattern as the R2 trigger below, so `down_pressed` still fires a clean edge for keyboard.
+    let down_flag = aim_y > 0.4;
+    if down_flag {
+        pad_down = true;
+    }
+    let down_edge = down_flag && !P1_DOWN_PREV.get();
+    P1_DOWN_PREV.set(down_flag);
     // R2 edge: the analog axis has no is_action_just_pressed of its own, so track its rising edge
     // by hand the same way P2's raw button mask does (prev-frame memory in a thread-local Cell).
     let trigger_pressed = trigger_held && !P1_TRIGGER_PREV.get();
     P1_TRIGGER_PREV.set(trigger_held);
     // Hand the merged device reads to the pure core; it owns tap-jump (flick the stick up to jump,
-    // no button) and the frame assembly, so behavior is identical across touch/pad/keyboard.
+    // no button) and the frame assembly, so behavior is identical across touch/pad/keyboard. Jump
+    // also gets a dedicated button now (W, aliased into the "jump" action alongside pad button A --
+    // see project.godot), so `held`/`pressed(Jump)` already carries the keyboard: holding W keeps
+    // `jump_held` true for the full-hop/short-hop release window, same as holding the pad button.
     let raw = RawPad {
         move_x: dir,
         move_y: aim_y,
@@ -309,7 +350,7 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
         shield_held: held(&mut input, GameAction::Shield),
         shield_pressed: pressed(&mut input, GameAction::Shield),
         down_held: held(&mut input, GameAction::Down) || pad_down,
-        down_pressed: pressed(&mut input, GameAction::Down),
+        down_pressed: pressed(&mut input, GameAction::Down) || down_edge,
         attack_held: held(&mut input, GameAction::Attack) || trigger_held,
         attack_pressed: pressed(&mut input, GameAction::Attack) || trigger_pressed,
         grab_pressed: pressed(&mut input, GameAction::Grab),
@@ -322,8 +363,9 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
 }
 
 // --- player two (couch co-op) ------------------------------------------------------------------
-// P2 = the SECOND connected gamepad and/or a left-hand keyboard set (WASD move, G/H/J/K/L/Y buttons),
-// chosen to dodge P1's keyboard keys. Read raw because named actions can't separate the two players.
+// P2 = the SECOND connected gamepad ONLY. P1's twin-stick remap (WASD + arrows + Shift/Space) now
+// claims the whole keyboard, so the old left-hand cluster (WASD move, G/H/J/K/L/Y buttons) is gone;
+// couch co-op is gamepad+gamepad. Read raw because named actions can't separate two gamepads either.
 // Bits in the held mask, for edge detection across frames:
 const B_JUMP: u8 = 1 << 0;
 const B_SHORTHOP: u8 = 1 << 1;
@@ -346,31 +388,15 @@ fn p2_pad_button(a: GameAction) -> JoyButton {
     }
 }
 
-/// P2 keyboard key per action. Movement is WASD; the action cluster sits clear of P1's C/X/Z/V/B.
-fn p2_key(a: GameAction) -> Key {
-    match a {
-        GameAction::Jump => Key::G,
-        GameAction::ShortHop => Key::Y,
-        GameAction::Attack => Key::H,
-        GameAction::Shield => Key::K,
-        GameAction::Grab => Key::L,
-        GameAction::Special => Key::J,
-        GameAction::Down => Key::S,
-    }
-}
-
-/// Player two's frame for local two-player. All-neutral when no second device is touched, so the
-/// caller feeds it every frame for free; couch co-op "turns on" the moment someone grabs the second
-/// gamepad or the WASD/GHJKL keys. Netplay does NOT use this (its P2 arrives over the wire).
+/// Player two's frame for local two-player: the SECOND connected gamepad, all-neutral when it isn't
+/// there so the caller feeds it every frame for free (couch co-op "turns on" the moment someone grabs
+/// gamepad 2). Netplay does NOT use this (its P2 arrives over the wire).
 pub fn poll_p2() -> InputFrame {
     let mut input = Input::singleton();
     let pad2 = input.get_connected_joypads().get(1).map(|d| d as i32);
 
-    // movement: WASD keyboard first, then pad[1] stick/dpad fills any axis the keys left at 0.
-    let mut dir = input.is_physical_key_pressed(Key::D) as i32 as f32
-        - input.is_physical_key_pressed(Key::A) as i32 as f32;
-    let mut aim_y = input.is_physical_key_pressed(Key::S) as i32 as f32
-        - input.is_physical_key_pressed(Key::W) as i32 as f32;
+    let mut dir = 0.0;
+    let mut aim_y = 0.0;
     let mut c_x = 0.0;
     let mut c_y = 0.0;
     let mut trigger2_held = false;
@@ -389,27 +415,23 @@ pub fn poll_p2() -> InputFrame {
             - input.is_joy_button_pressed(dev, JoyButton::DPAD_LEFT) as i32 as f32;
         let dpy = input.is_joy_button_pressed(dev, JoyButton::DPAD_DOWN) as i32 as f32
             - input.is_joy_button_pressed(dev, JoyButton::DPAD_UP) as i32 as f32;
-        if dir == 0.0 {
-            dir = if dpx != 0.0 {
-                dpx
-            } else if sx.abs() > STICK_DEADZONE {
-                sx
-            } else {
-                0.0
-            };
-        }
-        if aim_y == 0.0 {
-            aim_y = if dpy != 0.0 {
-                dpy
-            } else if sy.abs() > STICK_DEADZONE {
-                sy
-            } else {
-                0.0
-            };
-        }
+        dir = if dpx != 0.0 {
+            dpx
+        } else if sx.abs() > STICK_DEADZONE {
+            sx
+        } else {
+            0.0
+        };
+        aim_y = if dpy != 0.0 {
+            dpy
+        } else if sy.abs() > STICK_DEADZONE {
+            sy
+        } else {
+            0.0
+        };
     }
 
-    // held mask: a button is "held" if its key OR its pad[1] button is down this frame.
+    // held mask: a button is "held" if its pad[1] button is down this frame.
     let mut mask = 0u8;
     for (a, bit) in [
         (GameAction::Jump, B_JUMP),
@@ -419,8 +441,7 @@ pub fn poll_p2() -> InputFrame {
         (GameAction::Grab, B_GRAB),
         (GameAction::Special, B_SPECIAL),
     ] {
-        let down = input.is_physical_key_pressed(p2_key(a))
-            || pad2.is_some_and(|d| input.is_joy_button_pressed(d, p2_pad_button(a)));
+        let down = pad2.is_some_and(|d| input.is_joy_button_pressed(d, p2_pad_button(a)));
         if down {
             mask |= bit;
         }

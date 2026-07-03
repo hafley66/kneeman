@@ -9,18 +9,16 @@ use crate::ui::themes::Theme;
 /// static table it exports).
 pub struct Controls;
 
-// P2 (couch co-op, keyboard only): WASD move, G jump, Y shorthop, H attack, K shield, L grab, J
-// special, S fast-fall. See `controls::mod::p2_key` -- P2 has no named-action table since Godot's
-// named actions can't tell two keyboards apart, so it isn't exported as a `ManualRow` list.
+// P2 (couch co-op) is a second gamepad only: the keyboard now belongs entirely to P1 (WASD move +
+// arrow-key c-stick), so the old left-hand P2 cluster is gone. See `controls::mod::poll_p2`.
 const P2: &[(&str, &str)] = &[
-    ("WASD", "move"),
-    ("G", "jump"),
-    ("Y", "shorthop"),
-    ("H", "attack"),
-    ("K", "shield"),
-    ("L", "grab"),
-    ("J", "special"),
-    ("S", "fast-fall"),
+    ("L-stick / D-pad", "move"),
+    ("A", "jump"),
+    ("R1", "shorthop"),
+    ("X / R2", "attack"),
+    ("L1", "shield"),
+    ("Y / Back", "grab"),
+    ("B", "special"),
 ];
 
 // Small monospace token for a key/button cell -- keeps bindings scannable at a glance instead of
@@ -67,7 +65,7 @@ impl Screen for Controls {
 
             ui.vertical(|ui| {
                 ui.label(
-                    egui::RichText::new("Player 2 (keyboard)")
+                    egui::RichText::new("Player 2 (2nd gamepad)")
                         .strong()
                         .size(13.0),
                 );
@@ -76,7 +74,7 @@ impl Screen for Controls {
                     .num_columns(2)
                     .spacing([8.0, 3.0])
                     .show(ui, |ui| {
-                        for h in ["Key", "Action"] {
+                        for h in ["Button", "Action"] {
                             ui.label(egui::RichText::new(h).strong().weak().size(11.0));
                         }
                         ui.end_row();

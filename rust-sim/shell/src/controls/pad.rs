@@ -67,9 +67,59 @@ impl PadMemory {
     }
 }
 
+/// Synthesize a unit-deflection c-stick vector from four held direction keys (e.g. the keyboard's
+/// arrow keys). A single direction gives a full +-1 deflection on that axis; an adjacent pair (a
+/// diagonal) normalizes to unit magnitude, the same convention the analog stick's deadzone/normalize
+/// path uses. Opposite keys held together cancel; nothing held is neutral. Either way, all-neutral
+/// is (0.0, 0.0) so the impure caller can test-and-skip instead of stomping a pad/touch c-stick read.
+pub fn dpad_to_cstick(up: bool, down: bool, left: bool, right: bool) -> (f32, f32) {
+    let x = (right as i32 - left as i32) as f32;
+    let y = (down as i32 - up as i32) as f32;
+    let mag = (x * x + y * y).sqrt();
+    if mag == 0.0 {
+        (0.0, 0.0)
+    } else {
+        (x / mag, y / mag)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpad_to_cstick_neutral_is_zero() {
+        assert_eq!(dpad_to_cstick(false, false, false, false), (0.0, 0.0));
+    }
+
+    #[test]
+    fn dpad_to_cstick_opposite_keys_cancel() {
+        assert_eq!(dpad_to_cstick(true, true, false, false), (0.0, 0.0)); // up+down
+        assert_eq!(dpad_to_cstick(false, false, true, true), (0.0, 0.0)); // left+right
+    }
+
+    #[test]
+    fn dpad_to_cstick_cardinal_is_unit_deflection() {
+        let (x, y) = dpad_to_cstick(false, false, false, true); // right
+        assert!((x - 1.0).abs() < 1e-6 && y == 0.0);
+        let (x, y) = dpad_to_cstick(true, false, false, false); // up
+        assert!(x == 0.0 && (y - (-1.0)).abs() < 1e-6);
+        let (x, y) = dpad_to_cstick(false, true, false, false); // down
+        assert!(x == 0.0 && (y - 1.0).abs() < 1e-6);
+        let (x, y) = dpad_to_cstick(false, false, true, false); // left
+        assert!((x - (-1.0)).abs() < 1e-6 && y == 0.0);
+    }
+
+    #[test]
+    fn dpad_to_cstick_diagonal_normalizes_to_unit_magnitude() {
+        let (x, y) = dpad_to_cstick(true, false, false, true); // up-right
+        let mag = (x * x + y * y).sqrt();
+        assert!(
+            (mag - 1.0).abs() < 1e-6,
+            "diagonal must be unit magnitude, got {mag}"
+        );
+        assert!(x > 0.0 && y < 0.0);
+    }
 
     #[test]
     fn tap_jump_fires_on_up_flick_then_not_on_hold() {
