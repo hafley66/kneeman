@@ -41,7 +41,9 @@ impl KneeMan {
         // they stay big; landscape keeps the classic shared-camera framing.
         let portrait = aspect < 1.3;
         let local = gv(s.fighters[self.local_handle.min(active - 1)].pos);
-        let focus = if portrait { mid.lerp(local, 0.7) } else { mid };
+        // Mobile ("portrait") anchors straight to the local player -- chase them, don't average
+        // toward the pack midpoint. Landscape keeps the shared-camera pack framing.
+        let focus = if portrait { local } else { mid };
 
         // world span the camera must show: spread of the pack + breathing room.
         let span_x = (hi.x - lo.x) + 700.0;
@@ -51,14 +53,29 @@ impl KneeMan {
         // closer max so a lone player on mobile fills the screen.
         let (zmin, zmax) = if portrait { (0.9, 1.7) } else { (0.65, 1.35) };
         let fit = (view.x / span_x).min(view.y / span_y).clamp(zmin, zmax);
-        // Keep the focus near the stage so a launched player doesn't drag the view into the void.
-        // Portrait pans further toward the edges so following the local player actually works.
-        let (cx0, cx1) = if portrait {
-            (250.0, 950.0)
+        // Clamp the focus so the VIEW EDGE stops at the blast frame, not the focus point itself --
+        // the camera follows the player right up until the view would show past the kill line.
+        // Use the TARGET zoom (`fit`), not the eased current zoom: clamping against the lagging
+        // eased zoom would let the bound trail a frame behind, briefly showing past the blast line
+        // whenever zoom is still catching up to a fresh target.
+        let half_w = view.x * 0.5 / fit;
+        let half_h = view.y * 0.5 / fit;
+        let (cx0, cx1) = (sim::BLAST_LEFT + half_w, sim::BLAST_RIGHT - half_w);
+        let (cy0, cy1) = (sim::BLAST_TOP + half_h, sim::BLAST_Y - half_h);
+        // Degenerate case: the blast span is narrower than the view (clamp range inverted, e.g. a
+        // very zoomed-out fit on a narrow stage axis). Fall back to the blast-frame center so the
+        // camera holds still and centered instead of clamping backwards.
+        let cx = if cx0 <= cx1 {
+            focus.x.clamp(cx0, cx1)
         } else {
-            (350.0, 850.0)
+            (sim::BLAST_LEFT + sim::BLAST_RIGHT) * 0.5
         };
-        let target = Vector2::new(focus.x.clamp(cx0, cx1), focus.y.clamp(250.0, 640.0));
+        let cy = if cy0 <= cy1 {
+            focus.y.clamp(cy0, cy1)
+        } else {
+            (sim::BLAST_TOP + sim::BLAST_Y) * 0.5
+        };
+        let target = Vector2::new(cx, cy);
         let zoom = Vector2::splat(fit);
         let k = 0.12; // ease factor per frame
         let next_pos = cam.get_position().lerp(target, k);
