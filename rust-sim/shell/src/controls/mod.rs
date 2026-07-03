@@ -73,25 +73,27 @@ pub struct ManualRow {
 /// Player one's manual: keyboard + gamepad binding per action, for the pause menu's first page.
 /// Sourced from `project.godot [input]` (shorthop=X/R1, shield=Z/L1, attack=C/X, grab=V/Y+Back,
 /// special=B/B, jump=Space/A) and the manual axis reads in `poll` above (movement stick/d-pad,
-/// c-stick on the right stick, fast-fall on down).
+/// c-stick on the right stick, fast-fall on down). Cells are short key/button tokens only (no
+/// prose) so the pause-menu table stays compact; "Attack" doubles as pick-up and "Grab" as
+/// drop/throw when near an item, folded into the action label instead of a separate row.
 pub const P1_MANUAL: &[ManualRow] = &[
     ManualRow {
         action: "Move",
-        keyboard: "Left / Right arrows",
-        gamepad: "Left stick / D-pad",
+        keyboard: "Left/Right",
+        gamepad: "L-stick / D-pad",
     },
     ManualRow {
-        action: "Jump",
-        keyboard: "Space (or flick Up)",
-        gamepad: "A (or flick stick Up)",
+        action: "Jump*",
+        keyboard: "Space",
+        gamepad: "A",
     },
     ManualRow {
         action: "Short hop",
         keyboard: "X",
-        gamepad: "R1 (right shoulder)",
+        gamepad: "R1",
     },
     ManualRow {
-        action: "Attack",
+        action: "Attack / pick up",
         keyboard: "C",
         gamepad: "X",
     },
@@ -101,29 +103,24 @@ pub const P1_MANUAL: &[ManualRow] = &[
         gamepad: "B",
     },
     ManualRow {
-        action: "Grab",
+        action: "Grab / throw",
         keyboard: "V",
-        gamepad: "Y or Back",
+        gamepad: "Y/Back",
     },
     ManualRow {
-        action: "Shield / dodge",
+        action: "Shield/dodge",
         keyboard: "Z",
-        gamepad: "L1 (left shoulder)",
+        gamepad: "L1",
     },
     ManualRow {
-        action: "Down / fast-fall",
-        keyboard: "Down arrow",
-        gamepad: "Left stick / D-pad Down",
+        action: "Fast-fall",
+        keyboard: "Down",
+        gamepad: "D-pad Down",
     },
     ManualRow {
-        action: "C-stick (smash / aerial aim)",
-        keyboard: "n/a",
-        gamepad: "Right stick",
-    },
-    ManualRow {
-        action: "Pick up / throw",
-        keyboard: "C near an item to pick up, V to drop/throw",
-        gamepad: "X near an item to pick up, Y/Back to drop/throw",
+        action: "C-stick (aim)",
+        keyboard: "--",
+        gamepad: "R-stick",
     },
     ManualRow {
         action: "Pause",
