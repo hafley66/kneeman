@@ -1,0 +1,21 @@
+//! Per-item-kind behavior (plans/mod-api.md Tier 0: "sealed ItemBehavior trait"). One
+//! ZST impl per kind, statically dispatched by the generated matches in
+//! `behavior::spec_for` / `behavior::dispatch_tick`. `item.rs` keeps the registry (the
+//! `ItemKind` enum, the spawn table, `MENU_ITEMS`) and `update_items` (the one applier);
+//! this module owns each kind's data row (`spec()`) and per-tick logic (`on_tick`).
+//!
+//! Adding a kind: one new file here (a ZST + `impl ItemBehavior`) plus one arm each in
+//! `behavior::spec_for` / `behavior::dispatch_tick` (append-only) plus the `ItemKind`
+//! variant and a spawn-table/`MENU_ITEMS` row in `item.rs`. Hot loops stay verb-only.
+
+pub(crate) mod behavior;
+
+mod ac_core;
+mod bomb;
+mod ink_gun;
+mod laser_gun;
+mod pen;
+mod plasma;
+mod rocket;
+mod tetris_gun;
+mod wings;

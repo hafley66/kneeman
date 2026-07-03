@@ -16,6 +16,7 @@ pub(crate) use physics::*; // all crate-internal helpers; nothing here is part o
 pub mod item; // items + projectiles: pickups, bolts/bombs, spawning, projectile resolution
 pub use item::*;
 pub mod ac; // the Armored Core overlay: badge-gated boost frame + decoupled arm weapons
+mod items; // per-kind item behavior (plans/mod-api.md Tier 0): sealed trait, one file per kind
 pub mod moves; // moves by kind: shared attack data + special + throw
 pub use moves::*;
 pub mod tune; // character attributes (CharData) + derived pixel-space feel config (Tune)

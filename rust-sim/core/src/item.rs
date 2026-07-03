@@ -2,8 +2,9 @@
 //! held-tool follow, and projectile resolution (bolt hits, bomb blast). `Item` is the single home
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
-use crate::body::{sweep_floors, sweep_walls, FloorHit, Soup};
+use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
+use crate::items::behavior;
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
     Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT,
@@ -186,40 +187,45 @@ pub enum Badge {
 
 impl ItemKind {
     /// Projectiles are transient hit-effects, not pickups: they don't count toward the field's
-    /// pickup cap and can never be grabbed. Every new emitted-hit kind goes here.
+    /// pickup cap and can never be grabbed. Derives from `behavior::spec_for` (mod-api.md Tier 0):
+    /// every new kind's file sets this once in its `spec()`, not in a parallel match here.
     pub fn is_projectile(self) -> bool {
-        matches!(
-            self,
-            ItemKind::LaserBolt | ItemKind::Bomb | ItemKind::Rocket | ItemKind::PlasmaBall
-        )
+        behavior::spec_for(self).is_projectile
     }
 
     /// A held weapon that fires on the attack button. Guns count toward the one-pickup cap.
+    /// Derives from `spec()`: hand-attached, aims the c-stick, doesn't draw ink.
     pub fn is_gun(self) -> bool {
-        matches!(
-            self,
-            ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun
-        )
+        let s = behavior::spec_for(self);
+        matches!(s.attach, behavior::Attach::Hand) && s.aims && !s.draws
     }
 
     /// A held drawing tool: attack lays ink instead of firing. Counts toward the pickup cap, follows
-    /// the hand, and drops like a gun.
+    /// the hand, and drops like a gun. Derives from `spec()`: hand-attached, draws, doesn't aim.
     pub fn is_pen(self) -> bool {
-        matches!(self, ItemKind::Pen)
+        let s = behavior::spec_for(self);
+        matches!(s.attach, behavior::Attach::Hand) && s.draws && !s.aims
     }
 
     /// Held in hand on pickup (gun or pen): follows the hand, drops on grab/death.
+    /// Derives from `spec()`: every `Attach::Hand` kind.
     pub fn is_held_tool(self) -> bool {
-        self.is_gun() || self.is_pen() || self == ItemKind::InkGun
+        matches!(behavior::spec_for(self).attach, behavior::Attach::Hand)
     }
 
     /// The badge this kind grants on pickup, if it IS a badge. Badge pickups consume the
-    /// item and set the fighter's bit instead of taking the hand slot.
+    /// item and set the fighter's bit instead of taking the hand slot. Derives from `spec()`.
     pub fn badge(self) -> Option<Badge> {
-        match self {
-            ItemKind::WingsBadge => Some(Badge::Wings),
+        match behavior::spec_for(self).attach {
+            behavior::Attach::Badge(b) => Some(b),
             _ => None,
         }
+    }
+
+    /// An idle, empty one unloads off the ground (a spent pen/ink-gun), unlike a spent gun
+    /// which vanishes the instant it empties in `fire_gun`. Derives from `spec()`.
+    pub(crate) fn despawn_when_spent(self) -> bool {
+        behavior::spec_for(self).despawn_when_spent
     }
 }
 
@@ -341,13 +347,13 @@ pub const MENU_ITEMS: &[ItemCard] = &[
 
 const HOLD_OFFSET: Vector2 = Vector2::new(34.0, -56.0); // held item position relative to fighter feet
 const BOLT_R: f32 = 12.0; // laser bolt collision radius
-const ITEM_R: f32 = 30.0; // pickup reach: ground item within this of the body is grabbable
+pub(crate) const ITEM_R: f32 = 30.0; // pickup reach: ground item within this of the body is grabbable
 const DROP_TOSS_X: f32 = 180.0; // forward velocity given to a dropped item
 const DROP_TOSS_Y: f32 = -120.0; // small upward pop on drop (negative = up); gravity arcs it down
 
 /// Deterministic LCG step (same constants as the SyncTest's generator). Advances `state` and
 /// returns the high bits. Pure + integer, so both peers stay in lockstep.
-fn next_rng(state: &mut u64) -> u64 {
+pub(crate) fn next_rng(state: &mut u64) -> u64 {
     *state = state
         .wrapping_mul(6364136223846793005)
         .wrapping_add(1442695040888963407);
@@ -622,8 +628,9 @@ pub(crate) fn throw_item(n: &mut SimState, idx: usize, dir: ThrowDir, t: &Tune) 
 
 /// An armed thrown item connecting with a non-thrower: damage + knockback from `throw_item.hit`,
 /// launched along the item's actual travel (Carry) so an up throw pops the victim UP and a down
-/// throw spikes — the box's `angle` only covers the near-stationary fallback. Mirrors
-/// `apply_bolt_hit`. No interrupt: item hits historically don't cancel the victim's mid-swing move.
+/// throw spikes — the box's `angle` only covers the near-stationary fallback. Mirrors the bolt's
+/// own hit in `items::laser_gun` (`straight_burn_tick`). No interrupt: item hits historically
+/// don't cancel the victim's mid-swing move.
 fn apply_item_throw_hit(b: &mut Fighter, vel: Vector2, facing: f32, t: &Tune) {
     let atk = t.throw_item.hit;
     let aim = if vel.length() > 1.0 {
@@ -656,7 +663,7 @@ pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
     let f = n.fighters[idx];
     if let Some(k) = nearest_pickup(&f, &n.items, t) {
         if let Some(b) = n.items[k].kind.badge() {
-            n.fighters[idx].badges |= b as u8;
+            behavior::attach_badge(n, idx, b);
             n.items[k] = Item::EMPTY;
             return;
         }
@@ -694,91 +701,24 @@ pub struct ItemLogic {
     pub boom_on_hit: bool,
 }
 
-pub const fn item_logic(k: ItemKind) -> ItemLogic {
-    match k {
-        ItemKind::LaserGun | ItemKind::BobGun | ItemKind::TetrisGun => ItemLogic {
-            gravity: true,
-            land: Land::Settle,
-            aims: true,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-        },
-        ItemKind::Pen => ItemLogic {
-            gravity: true,
-            land: Land::Settle,
-            aims: false,
-            draws: true,
-            ricochet: false,
-            boom_on_hit: false,
-        },
-        // ground physics only: a badge exists as an item just long enough to be grabbed.
-        // AcCore shares the row — it settles like a badge, but attach is touch (its own arm).
-        ItemKind::WingsBadge | ItemKind::AcCore => ItemLogic {
-            gravity: true,
-            land: Land::Settle,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-        },
-        // a bazooka round: no arc (self-propelled), pops on anything it meets
-        ItemKind::Rocket => ItemLogic {
-            gravity: false,
-            land: Land::Detonate,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: true,
-        },
-        // fat energy shot: flies straight, spent on the first body it burns
-        ItemKind::PlasmaBall => ItemLogic {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-        },
-        // aims AND draws = the anchored drawn-shot mode (update_paths)
-        ItemKind::InkGun => ItemLogic {
-            gravity: true,
-            land: Land::Settle,
-            aims: true,
-            draws: true,
-            ricochet: false,
-            boom_on_hit: false,
-        },
-        ItemKind::Bomb => ItemLogic {
-            gravity: true,
-            land: Land::Detonate,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: true,
-        },
-        ItemKind::LaserBolt => ItemLogic {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: true,
-            boom_on_hit: false,
-        },
-        ItemKind::None => ItemLogic {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-        },
+/// Thin wrapper over `behavior::spec_for` (mod-api.md Tier 0): each kind's own file sets
+/// these fields once in its `spec()`; this just reshapes them into the legacy row every
+/// caller (za_warudo, ac, stage, the shell) already reads.
+pub fn item_logic(k: ItemKind) -> ItemLogic {
+    let s = behavior::spec_for(k);
+    ItemLogic {
+        gravity: s.gravity,
+        land: s.land,
+        aims: s.aims,
+        draws: s.draws,
+        ricochet: s.ricochet,
+        boom_on_hit: s.boom_on_hit,
     }
 }
 
 /// The one crossed-from-above check for every item arc (thrown, unowned, bomb): sweep
 /// the shared soup while descending. `Land::Ignore` rows never land.
-fn item_landing(it: &Item, pos: Vector2, vel: Vector2, soup: &Soup) -> Option<FloorHit> {
+pub(crate) fn item_landing(it: &Item, pos: Vector2, vel: Vector2, soup: &Soup) -> Option<FloorHit> {
     if item_logic(it.kind).land == Land::Ignore || vel.y < 0.0 {
         return None;
     }
@@ -795,295 +735,114 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
         if !it.active() {
             continue;
         }
-        match it.kind {
-            ItemKind::LaserGun
-            | ItemKind::BobGun
-            | ItemKind::TetrisGun
-            | ItemKind::Pen
-            | ItemKind::InkGun
-                if it.thrown =>
-            {
-                // armed throw in flight: arc under gravity, damage the first non-thrower it grazes,
-                // then despawn. Landing without a hit disarms it into a normal unowned ground pickup.
-                let mut v = it.vel;
-                v.y += t.gravity * DT;
-                let p = it.pos + v * DT;
-                n.items[k].pos = p;
-                n.items[k].vel = v;
-                let landing = item_landing(&it, p, v, &soup);
-                let mut hit_someone = false;
-                for fi in 0..np {
-                    if fi as i8 == it.owner {
-                        continue; // your own throw passes through you
-                    }
-                    let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if geo::circles_touch(p, t.throw_item.hit.r, bc, br) {
-                        apply_item_throw_hit(&mut n.fighters[fi], v, it.facing, t);
-                        hit_someone = true;
-                    }
+        if it.kind.is_held_tool() && it.thrown {
+            // armed throw in flight: arc under gravity, damage the first non-thrower it grazes,
+            // then despawn. Landing without a hit disarms it into a normal unowned ground pickup.
+            let mut v = it.vel;
+            v.y += t.gravity * DT;
+            let p = it.pos + v * DT;
+            n.items[k].pos = p;
+            n.items[k].vel = v;
+            let landing = item_landing(&it, p, v, &soup);
+            let mut hit_someone = false;
+            for fi in 0..np {
+                if fi as i8 == it.owner {
+                    continue; // your own throw passes through you
                 }
-                // an armed throw whacks ink bodies too (billiards): same contact box, spent on impact
-                let ti = t.throw_item.hit;
-                if strike_ink(&mut n.paths, p, ti.r, &ti, ti.damage, it.facing, t) {
+                let (bc, br) = hurtbox(&n.fighters[fi]);
+                if geo::circles_touch(p, t.throw_item.hit.r, bc, br) {
+                    apply_item_throw_hit(&mut n.fighters[fi], v, it.facing, t);
                     hit_someone = true;
                 }
-                if out_of_bounds(p) {
-                    n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
-                } else if hit_someone {
-                    n.items[k] = Item::EMPTY; // spent on impact
-                } else if let Some(h) = landing {
-                    // landed harmlessly (platform, ink, or the main floor — one sweep):
-                    // disarm back into a normal unowned ground item
-                    n.items[k].pos = Vector2::new(p.x, h.y);
-                    n.items[k].vel = Vector2::ZERO;
-                    n.items[k].thrown = false;
-                    n.items[k].owner = -1;
+            }
+            // an armed throw whacks ink bodies too (billiards): same contact box, spent on impact
+            let ti = t.throw_item.hit;
+            if strike_ink(&mut n.paths, p, ti.r, &ti, ti.damage, it.facing, t) {
+                hit_someone = true;
+            }
+            if out_of_bounds(p) {
+                n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
+            } else if hit_someone {
+                n.items[k] = Item::EMPTY; // spent on impact
+            } else if let Some(h) = landing {
+                // landed harmlessly (platform, ink, or the main floor — one sweep):
+                // disarm back into a normal unowned ground item
+                n.items[k].pos = Vector2::new(p.x, h.y);
+                n.items[k].vel = Vector2::ZERO;
+                n.items[k].thrown = false;
+                n.items[k].owner = -1;
+            }
+        } else if it.kind.is_held_tool() && it.owner >= 0 {
+            let o = it.owner as usize;
+            if n.fighters[o].holding != k as i8 {
+                n.items[k].owner = -1; // owner let go / died: drop to the ground where it is
+            } else {
+                let f = n.fighters[o];
+                n.items[k].pos = f.pos + Vector2::new(HOLD_OFFSET.x * f.facing, HOLD_OFFSET.y);
+                n.items[k].facing = f.facing;
+                if n.items[k].timer > 0 {
+                    n.items[k].timer -= 1; // tick the fire cooldown while held
                 }
             }
-            ItemKind::LaserGun
-            | ItemKind::BobGun
-            | ItemKind::TetrisGun
-            | ItemKind::Pen
-            | ItemKind::InkGun
-                if it.owner >= 0 =>
-            {
-                let o = it.owner as usize;
-                if n.fighters[o].holding != k as i8 {
-                    n.items[k].owner = -1; // owner let go / died: drop to the ground where it is
-                } else {
-                    let f = n.fighters[o];
-                    n.items[k].pos = f.pos + Vector2::new(HOLD_OFFSET.x * f.facing, HOLD_OFFSET.y);
-                    n.items[k].facing = f.facing;
-                    if n.items[k].timer > 0 {
-                        n.items[k].timer -= 1; // tick the fire cooldown while held
-                    }
-                }
+        } else if it.kind.is_held_tool() || it.kind.badge().is_some() {
+            // unowned: gravity, settle on whatever floor catches it — platforms and drawn
+            // ink included now, not just the main span. Off every edge there is no floor,
+            // so it keeps falling and despawns at the blast zone. (A badge only ever runs
+            // this arm: pickup consumes it, so it can't be held or thrown.)
+            let mut p = it.pos;
+            let mut v = it.vel;
+            p += v * DT;
+            let mut rested = false;
+            if let Some(h) = item_landing(&it, p, v, &soup) {
+                p.y = h.y;
+                v = Vector2::ZERO;
+                rested = true;
+            } else {
+                v.y += t.gravity * DT; // no floor under us: keep falling
             }
-            ItemKind::AcCore => {
-                // falls/settles like a badge, but attach is TOUCH, not a button: the first
-                // hurtbox that overlaps it (falling or resting) gets body-replaced. Rolls
-                // the arm weapon off the sim LCG; touching a second core re-rolls the arm.
-                let mut p = it.pos;
-                let mut v = it.vel;
-                p += v * DT;
-                if let Some(h) = item_landing(&it, p, v, &soup) {
-                    p.y = h.y;
-                    v = Vector2::ZERO;
-                } else {
-                    v.y += t.gravity * DT;
-                }
-                n.items[k].pos = p;
-                n.items[k].vel = v;
-                if out_of_bounds(p) {
-                    n.items[k] = Item::EMPTY;
-                    continue;
-                }
-                for fi in 0..np {
-                    let f = &n.fighters[fi];
-                    if f.invuln > 0 || f.intangible {
-                        continue; // ghosts don't get drafted
-                    }
-                    let (bc, br) = hurtbox(f);
-                    if geo::circles_touch(p, ITEM_R + 6.0, bc, br) {
-                        let roll = (next_rng(&mut n.rng) % crate::ac::ARM_WEAPONS as u64) as u8;
-                        let f = &mut n.fighters[fi];
-                        f.badges |= Badge::AcCore as u8;
-                        f.arm = roll;
-                        f.arm_cd = 0;
-                        f.qb_cd = 0;
-                        n.items[k] = Item::EMPTY;
-                        push_fx(n, FxKind::Transform, bc);
-                        break;
-                    }
-                }
+            n.items[k].pos = p;
+            n.items[k].vel = v;
+            if out_of_bounds(p) {
+                n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
+            } else if rested && it.kind.despawn_when_spent() && it.gas < 1.0 {
+                // an empty pen's "unload": once it's idle on the ground with no ink left it
+                // despawns (unlike a spent gun, which vanishes the instant it empties). It stays
+                // pickup-able while it falls/settles; guns keep resting here forever.
+                n.items[k] = Item::EMPTY;
             }
-            ItemKind::LaserGun
-            | ItemKind::BobGun
-            | ItemKind::TetrisGun
-            | ItemKind::Pen
-            | ItemKind::InkGun
-            | ItemKind::WingsBadge => {
-                // unowned: gravity, settle on whatever floor catches it — platforms and drawn
-                // ink included now, not just the main span. Off every edge there is no floor,
-                // so it keeps falling and despawns at the blast zone. (A badge only ever runs
-                // this arm: pickup consumes it, so it can't be held or thrown.)
-                let mut p = it.pos;
-                let mut v = it.vel;
-                p += v * DT;
-                let mut rested = false;
-                if let Some(h) = item_landing(&it, p, v, &soup) {
-                    p.y = h.y;
-                    v = Vector2::ZERO;
-                    rested = true;
-                } else {
-                    v.y += t.gravity * DT; // no floor under us: keep falling
-                }
-                n.items[k].pos = p;
-                n.items[k].vel = v;
-                if out_of_bounds(p) {
-                    n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
-                } else if rested
-                    && matches!(it.kind, ItemKind::Pen | ItemKind::InkGun)
-                    && it.gas < 1.0
-                {
-                    // an empty pen's "unload": once it's idle on the ground with no ink left it
-                    // despawns (unlike a spent gun, which vanishes the instant it empties). It stays
-                    // pickup-able while it falls/settles; guns keep resting here forever.
-                    n.items[k] = Item::EMPTY;
-                }
-            }
-            ItemKind::LaserBolt => {
-                let p = it.pos + it.vel * DT;
-                n.items[k].pos = p;
-                n.items[k].timer -= 1;
-                let mut spent = n.items[k].timer <= 0
-                    || p.x < FLOOR_LEFT - 400.0
-                    || p.x > FLOOR_RIGHT + 400.0
-                    || out_of_bounds(p);
-                for fi in 0..np {
-                    if fi as i8 == it.owner {
-                        continue; // your own bolts pass through you
-                    }
-                    let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if geo::circles_touch(p, BOLT_R, bc, br) {
-                        apply_bolt_hit(&mut n.fighters[fi], &it, t);
-                        spent = true;
-                    }
-                }
-                // bolts chip ink bodies (weak: shakes + builds hp, rarely launches). Bolt is spent.
-                let scale = if it.gas == 1.0 {
-                    t.laser.autofire_dmg
-                } else {
-                    1.0
-                };
-                if strike_ink(
-                    &mut n.paths,
-                    p,
-                    BOLT_R,
-                    &t.laser.hit,
-                    t.laser.hit.damage * scale,
-                    it.facing,
-                    t,
-                ) {
-                    spent = true;
-                }
-                if spent {
-                    n.items[k] = Item::EMPTY;
-                }
-            }
-            ItemKind::Bomb => {
-                // Arc: gravity drags the lob into a parabola. Detonate on fuse-out, touching the
-                // floor, or grazing any non-owner fighter. Then blast everyone in radius.
-                let mut v = it.vel;
-                v.y += t.bomb.proj_gravity * DT;
-                let p = it.pos + v * DT;
-                n.items[k].pos = p;
-                n.items[k].vel = v;
-                n.items[k].timer -= 1;
-                // fuse out, or touched any floor — platforms and drawn ink detonate it too now.
-                let mut boom = n.items[k].timer <= 0 || item_landing(&it, p, v, &soup).is_some();
-                for fi in 0..np {
-                    if fi as i8 == it.owner {
-                        continue; // doesn't detonate on its own thrower's body in flight
-                    }
-                    let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if geo::circles_touch(p, t.bomb.hit.r, bc, br) {
-                        boom = true;
-                    }
-                }
-                if out_of_bounds(p) {
-                    n.items[k] = Item::EMPTY; // fell past a blast zone: quiet despawn, NO explosion
-                } else if boom {
+        } else {
+            // every remaining kind's per-tick logic lives in its own file under core/src/items/,
+            // behind the sealed ItemBehavior trait (plans/mod-api.md Tier 0); this is the one
+            // dispatch + one applier (`ItemFx`) that replaces what used to be five separate
+            // match arms here (LaserBolt/Bomb/Rocket/PlasmaBall/AcCore).
+            let mut cx = behavior::ItemCx {
+                n: &mut *n,
+                t,
+                soup: &soup,
+                np,
+            };
+            let (next, fx) = behavior::dispatch_tick(it.kind, it, &mut cx);
+            match fx {
+                behavior::ItemFx::None => n.items[k] = next,
+                behavior::ItemFx::Despawn => n.items[k] = Item::EMPTY,
+                behavior::ItemFx::Explode(p) => {
                     explode(n, p, t);
                     n.items[k] = Item::EMPTY;
                 }
-            }
-            ItemKind::Rocket => {
-                // self-propelled bomb: straight line (no gravity), same detonation triggers
-                // as the lob — fuse-out, terrain, or grazing any non-owner — same blast.
-                let p = it.pos + it.vel * DT;
-                n.items[k].pos = p;
-                n.items[k].timer -= 1;
-                // terrain pops it: a floor crossed from above (the shared landing sweep) OR any
-                // wall face the flight line crosses (the same swept-ECB walls fighters block on).
-                let hit_wall = sweep_walls(
-                    it.pos.x,
-                    Vector2::new(p.x, p.y + 8.0),
-                    8.0,
-                    8.0,
-                    soup.surfs(),
-                )
-                .is_some();
-                let mut boom = n.items[k].timer <= 0
-                    || hit_wall
-                    || item_landing(&it, p, it.vel, &soup).is_some();
-                for fi in 0..np {
-                    if fi as i8 == it.owner {
-                        continue;
-                    }
-                    let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if geo::circles_touch(p, t.bomb.hit.r, bc, br) {
-                        boom = true;
-                    }
-                }
-                if out_of_bounds(p) {
+                behavior::ItemFx::Attach {
+                    fighter,
+                    badge,
+                    arm,
+                    fx_at,
+                } => {
+                    behavior::attach_badge(n, fighter, badge);
+                    n.fighters[fighter].arm = arm;
+                    n.fighters[fighter].arm_cd = 0;
+                    n.fighters[fighter].qb_cd = 0;
                     n.items[k] = Item::EMPTY;
-                } else if boom {
-                    explode(n, p, t);
-                    n.items[k] = Item::EMPTY;
+                    push_fx(n, FxKind::Transform, fx_at);
                 }
             }
-            ItemKind::PlasmaBall => {
-                // fat slow bolt: flies straight, burns the first non-owner it touches with its
-                // own hit row (t.plasma), chips ink like everything else, fizzles at range.
-                let p = it.pos + it.vel * DT;
-                n.items[k].pos = p;
-                n.items[k].timer -= 1;
-                let mut spent = n.items[k].timer <= 0 || out_of_bounds(p);
-                for fi in 0..np {
-                    if fi as i8 == it.owner {
-                        continue;
-                    }
-                    let (bc, br) = hurtbox(&n.fighters[fi]);
-                    if geo::circles_touch(p, t.plasma.hit.r, bc, br) {
-                        let hit = strike(
-                            &mut n.fighters[fi],
-                            &Swing {
-                                hb: &t.plasma.hit,
-                                dmg: t.plasma.hit.damage,
-                                kb_scale: 1.0,
-                                hitlag_bonus: 3,
-                                interrupt: false,
-                                aim: Aim::Carry {
-                                    vel: it.vel,
-                                    up: 0.25,
-                                },
-                            },
-                            bc,
-                            t,
-                        );
-                        if hit.is_some() {
-                            push_fx(n, FxKind::Explosion, p);
-                        }
-                        spent = true;
-                    }
-                }
-                if strike_ink(
-                    &mut n.paths,
-                    p,
-                    t.plasma.hit.r,
-                    &t.plasma.hit,
-                    t.plasma.hit.damage,
-                    it.facing,
-                    t,
-                ) {
-                    spent = true;
-                }
-                if spent {
-                    n.items[k] = Item::EMPTY;
-                }
-            }
-            ItemKind::None => {}
         }
     }
 }
@@ -1216,32 +975,4 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
         let contact = c - d.normalize_or_zero() * br;
         resolve_hit_ink(&atk, atk.damage * falloff, facing, contact, ink, t);
     }
-}
-
-/// A laser bolt connecting: damage + flat push + brief hitstun/hitlag. Mirrors `resolve_combat`'s
-/// tail but sourced from a projectile (launch direction = the bolt's travel direction).
-/// No interrupt: item hits historically don't cancel the victim's mid-swing move.
-fn apply_bolt_hit(b: &mut Fighter, bolt: &Item, t: &Tune) {
-    let atk = t.laser.hit;
-    let scale = if bolt.gas == 1.0 {
-        t.laser.autofire_dmg
-    } else {
-        1.0
-    }; // auto-fire bolts are weaker
-    strike(
-        b,
-        &Swing {
-            hb: &atk,
-            dmg: atk.damage * scale,
-            kb_scale: 1.0,
-            hitlag_bonus: 2,
-            interrupt: false,
-            aim: Aim::Angle {
-                deg: atk.angle,
-                facing: bolt.facing,
-            },
-        },
-        hurtbox(b).0,
-        t,
-    );
 }
