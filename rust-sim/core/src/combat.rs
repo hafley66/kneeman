@@ -166,7 +166,10 @@ impl PunchableFace for Fighter {
         self.damage
     }
     fn heft(&self, t: &Tune) -> f32 {
-        t.weight
+        // Weight is a per-character stat: resolve it from THIS fighter's roster row, whichever
+        // config the striking source happened to thread. Every resolved `Tune` carries the roster,
+        // so item/ink/melee hits all pull the victim's own weight (bit-identical when rows match).
+        t.weight_of(self.char_id)
     }
     fn guard(&self) -> Guard {
         if self.invuln > 0 {

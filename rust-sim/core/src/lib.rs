@@ -641,6 +641,11 @@ pub struct InputFrame {
 pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     let mut n = *s;
     n.tick = n.tick.wrapping_add(1);
+    // Per-fighter view of the config: physics + moveset resolve through each fighter's `char_id`
+    // (its `CharSpec` roster row); the match knobs are shared. `char_id` is sim state and can only
+    // change on respawn (which preserves it), so a frame-start snapshot stays valid all frame. With
+    // every fighter on the same row this array is `t` repeated -- the old single-`Tune` behavior.
+    let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(s.fighters[p].char_id));
     maybe_spawn_item(&mut n, t);
     let np = (n.active as usize).min(inputs.len());
 
@@ -683,11 +688,18 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
         let items = n.items; // read-only snapshot so the FSM decides pickup-vs-jab without borrowing
         let mut foes = bodies;
         foes[p] = None; // you can't footstool yourself
-        acts[p] = reduce_next_state(&mut n.fighters[p], &items, &paths, &foes, inputs[p], t);
+        acts[p] = reduce_next_state(
+            &mut n.fighters[p],
+            &items,
+            &paths,
+            &foes,
+            inputs[p],
+            &tunes[p],
+        );
     }
     // Phase 2: actuate in handle order (spawns bolts / drops / picks up on the shared item array).
     for p in 0..np {
-        apply_act(&mut n, p, acts[p], t);
+        apply_act(&mut n, p, acts[p], &tunes[p]);
     }
     // Melee strikes ink: each hitbox sweeps the drawn strokes ON ITS FIRST ACTIVE FRAME only —
     // ink has no per-victim re-hit grid, so the start frame is the one-hit-per-box-per-swing gate.
@@ -698,7 +710,7 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
         if f.hitlag > 0 {
             continue;
         }
-        let Some(atk) = attack_for(t, f.state) else {
+        let Some(atk) = attack_for(&tunes[p], f.state) else {
             continue;
         };
         for hb in atk.live_boxes() {
@@ -711,9 +723,9 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
                 hc,
                 hr,
                 hb,
-                hb.damage * charge_mult(&f, t),
+                hb.damage * charge_mult(&f, &tunes[p]),
                 f.facing,
-                t,
+                &tunes[p],
             );
         }
     }
@@ -723,7 +735,7 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     // boxes, so only grounded melee trades — the Melee priority rule.
     for a in 0..np {
         for b in (a + 1)..np {
-            resolve_clank(&mut n, a, b, t);
+            resolve_clank(&mut n, a, b, &tunes[a], &tunes[b]);
         }
     }
     // Phase 3: pairwise combat + grabs over every ordered (attacker, victim) pair. The victim's stick
@@ -736,7 +748,7 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
             }
             let aim_b = Vector2::new(inputs[b].dir, inputs[b].aim_y);
             let (fa, fb) = pair_mut(&mut n.fighters, a, b);
-            resolve_combat(fa, b, fb, aim_b, t); // a attacks b (victim b DIs)
+            resolve_combat(fa, b, fb, aim_b, &tunes[a], &tunes[b]); // a attacks b (victim b DIs)
         }
     }
     for a in 0..np {
@@ -745,7 +757,8 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
                 continue;
             }
             let (fa, fb) = pair_mut(&mut n.fighters, a, b);
-            resolve_grab(fa, fb, a as i8, b as i8, inputs[a], inputs[b], t); // a grabs b
+            // a grabs b: the grab kit + pummel + throw are the grabber's character.
+            resolve_grab(fa, fb, a as i8, b as i8, inputs[a], inputs[b], &tunes[a]);
         }
     }
     booster_blast(&mut n, t); // the ship's engine exhaust is a knockback volume
@@ -864,11 +877,18 @@ fn respawn(old: &Fighter, t: &Tune) -> Fighter {
 /// knockback + hitstun to `b`, impact freeze (hitlag) to BOTH, and the hit forces `b` into
 /// `Launched` (cancels any move `b` was mid-swing — the interrupt). `b` re-hittable per box per
 /// `refresh`, so a 3-box jab combo / multi-hit stomp each land their own pops.
-fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t: &Tune) {
+fn resolve_combat(
+    a: &mut Fighter,
+    vb: usize,
+    b: &mut Fighter,
+    b_aim: Vector2,
+    ta: &Tune,
+    tb: &Tune,
+) {
     if b.invuln > 0 || b.intangible {
         return; // spawn i-frames / active dodge: no hit lands
     }
-    let Some(atk) = attack_for(t, a.state) else {
+    let Some(atk) = attack_for(ta, a.state) else {
         return;
     };
     let (bc, br) = hurtbox(b);
@@ -900,13 +920,13 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
     a.hit_cd[bi][vb] = cd.max(1) as i16;
 
     let base = if is_aerial_attack(a.state) && a.autohop_aerial {
-        hb.damage * t.autohop_dmg // auto short-hop aerial: reduced damage (Ultimate)
+        hb.damage * ta.autohop_dmg // auto short-hop aerial: reduced damage (Ultimate)
     } else {
         hb.damage
     };
-    let dmg = base * charge_mult(a, t); // banked smash charge pays out here (kb follows dmg)
-                                        // community / Project-M knockback via the shared ritual; interrupt launches the victim,
-                                        // cancelling whatever move it was mid-swing (attack_for(Launched) is None).
+    let dmg = base * charge_mult(a, ta); // banked smash charge pays out here (kb follows dmg)
+                                         // community / Project-M knockback via the shared ritual; interrupt launches the victim,
+                                         // cancelling whatever move it was mid-swing (attack_for(Launched) is None).
     let Some(l) = strike(
         b,
         &Swing {
@@ -921,12 +941,12 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
             },
         },
         bc,
-        t,
+        tb, // victim's config: weight + shield-block stats come off b's character
     ) else {
         return;
     };
     if !l.blocked {
-        b.vel = apply_di(b.vel, b_aim, t.di_max_angle); // victim angles the trajectory (survival DI)
+        b.vel = apply_di(b.vel, b_aim, tb.di_max_angle); // victim angles the trajectory (survival DI)
     }
     a.hitlag = l.hitlag; // both fighters pop on impact (blocked hits included)
 }
@@ -934,12 +954,12 @@ fn resolve_combat(a: &mut Fighter, vb: usize, b: &mut Fighter, b_aim: Vector2, t
 /// Hitbox-vs-hitbox clank check for one fighter pair, run before hits resolve. The first live
 /// non-transcendent box overlap decides it; damages compare charge-scaled (a charged smash
 /// out-prioritizes what its raw damage would tie with).
-fn resolve_clank(n: &mut SimState, a: usize, b: usize, t: &Tune) {
+fn resolve_clank(n: &mut SimState, a: usize, b: usize, ta: &Tune, tb: &Tune) {
     let (fa, fb) = (n.fighters[a], n.fighters[b]);
     if fa.hitlag > 0 || fb.hitlag > 0 {
         return;
     }
-    let (Some(da), Some(db)) = (attack_for(t, fa.state), attack_for(t, fb.state)) else {
+    let (Some(da), Some(db)) = (attack_for(ta, fa.state), attack_for(tb, fb.state)) else {
         return;
     };
     let mut met: Option<(f32, f32)> = None; // (a's box damage, b's box damage)
@@ -955,8 +975,8 @@ fn resolve_clank(n: &mut SimState, a: usize, b: usize, t: &Tune) {
             let (cb, rb) = hitbox_center(&fb, hb);
             if geo::circles_touch(ca, ra, cb, rb) {
                 met = Some((
-                    ha.damage * charge_mult(&fa, t),
-                    hb.damage * charge_mult(&fb, t),
+                    ha.damage * charge_mult(&fa, ta),
+                    hb.damage * charge_mult(&fb, tb),
                 ));
                 break 'boxes;
             }
@@ -965,13 +985,13 @@ fn resolve_clank(n: &mut SimState, a: usize, b: usize, t: &Tune) {
     let Some((dmg_a, dmg_b)) = met else { return };
     let away = sign(fa.pos.x - fb.pos.x); // each staggers away from the other
     let diff = dmg_a - dmg_b;
-    if diff.abs() <= t.clank_diff {
-        rebound(&mut n.fighters[a], away, t);
-        rebound(&mut n.fighters[b], -away, t);
+    if diff.abs() <= ta.clank_diff {
+        rebound(&mut n.fighters[a], away, ta);
+        rebound(&mut n.fighters[b], -away, tb);
     } else if diff < 0.0 {
-        rebound(&mut n.fighters[a], away, t); // outdamaged: only the weaker move cancels
+        rebound(&mut n.fighters[a], away, ta); // outdamaged: only the weaker move cancels
     } else {
-        rebound(&mut n.fighters[b], -away, t);
+        rebound(&mut n.fighters[b], -away, tb);
     }
 }
 
@@ -1065,6 +1085,8 @@ fn booster_blast(n: &mut SimState, t: &Tune) {
 mod ac_tests;
 #[cfg(test)]
 mod art_pass_tests;
+#[cfg(test)]
+mod charspec_tests;
 #[cfg(test)]
 mod di_tests;
 #[cfg(test)]
