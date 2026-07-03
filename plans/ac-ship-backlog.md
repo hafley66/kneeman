@@ -31,14 +31,18 @@ Shell items dispatched immediately (mech PNG, R2 attack).
 - **R2 = attack on gamepad**: aiming holds the right thumb on the c-stick, so the right
   trigger must fire attack for both pads (P1 named-action path + P2 raw path).
 
-## Minor fixes queue (2026-07-02 late, Sonnet-sized, not yet dispatched)
+## Minor fixes queue (2026-07-02 late)
 
-5. **Grab-hold throw input**: while holding an opponent (GrabHold), a single directional
-   input picks the throw — direction alone, no direction+attack chord. Check
-   moves/throw.rs's hold-maintenance arm for where the throw currently reads its inputs.
-6. **True dash stop**: a real dash-stop state/behavior (currently missing; dash presumably
-   bleeds through turn/run). Melee reference: i:melee-decomp-movement skill has the
-   MS_* motion-state material if needed.
+5. **Grab-hold throw input**: LANDED 0e472de — direction alone picks the throw
+   (THROW_DEFLECT_THRESH 0.4, GRAB_HOLD_GRACE 3 frames), re-press/chord paths removed.
+6. **True dash stop**: REVISED 2026-07-02 — the mechanism already exists and predates this
+   note (`CharState::Skid`, za_warudo.rs Dash/Run arms: release mid-dash -> Skid, run
+   release/reverse -> Skid, brake-through-zero before a reverse dash fires;
+   `dashstop_friction` 0.30 in tune.rs; landed back in 7686bcb). It was untested — pin
+   tests dispatched 2026-07-02. OPEN QUESTION for Chris: the playtest complaint was made
+   with this code live, so the issue is feel, not absence. Candidates: WALK_THRESH release
+   detection, dashstop_friction value, or wanting a distinct early-dash cancel separate
+   from the shared run-skid. Needs a playtest answer before tuning anything.
 
 ## Plan-level (not scheduled)
 

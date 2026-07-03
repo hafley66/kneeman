@@ -43,11 +43,10 @@ agent_changed(p) <- agent_touch(_, _, p).
 # (CI / pre-commit truth). For a live PostToolUse hook that only fires on the current turn's files, add
 # `, agent_changed(p)` to the body below.
 #
-# `diag` columns match the canonical 8-col schema (path,line,col,end_line,end_col,severity,code,msg)
-# so this rail MERGES with the others under `dl --check` discovery mode (a shared-namespace `diag`).
-# `match` gives line only, so col/end_line/end_col are 0/line/0.
-rel diag(path: file, line: int, col: int, end_line: int, end_col: int,
-         severity: text, code: text, msg: text).
-diag(p, line, 0, line, 0, "error", "input-outside-registry",
-     "raw input device `${sym}` outside the intent registry -- map it in controls/mod.rs or ui/debug.rs; downstream reads InputFrame/Intent only") <-
+# `diag` is the built-in diagnostic sink (fixed schema); name only the columns
+# this rail sets, the rest default. So it MERGES with the other rails under
+# `dl --check` discovery mode with no shared decl to collide.
+# `match` gives line only, so col/end_line/end_col stay at their defaults.
+diag(path: p, line: line, severity: "error", code: "input-outside-registry",
+     msg: "raw input device `${sym}` outside the intent registry -- map it in controls/mod.rs or ui/debug.rs; downstream reads InputFrame/Intent only") <-
   device_ref(p, line, sym), !allowed(p).
