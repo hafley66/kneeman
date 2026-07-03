@@ -259,3 +259,37 @@ ext-init:
 # --- export (needs export templates + a preset named "macOS") ---
 export-mac out="build/smash.app":
     {{godot}} --headless --path {{proj}} --export-release "macOS" {{out}}
+
+# --- E2E (two real browsers, real WebRTC; see plans/e2e-playwright.md) ---
+
+# local dev port for the E2E origin (override: `just e2e_port=9000 e2e`)
+e2e_port := "8787"
+
+# build ONLY the signaling relay for local E2E use (host-native debug-fast release; separate
+# target dir from `signaling-bin`'s musl cross-target, so the two never collide/reclobber).
+e2e-signaling-bin:
+    cd {{proj}}/signaling && cargo build --release -p smash-signaling
+
+# two-browser Playwright E2E. Builds the relay (above), then serves the EXISTING build/web/ export
+# on ONE origin: signaling's own /game static host + /rtc websocket, same process (see the
+# static-serving answer in plans/e2e-playwright.md — axum's /game ServeDir already stamps the
+# COOP/COEP headers the threaded wasm build needs, so no separate proxy is needed locally). Does
+# NOT rebuild the wasm export itself — run `just godot-wasm && just godot-export` first if
+# build/web/ is missing or stale; this recipe errors with that pointer rather than silently
+# building a slow, unwanted export. Tears the server down on exit even if a test fails (trap).
+e2e: e2e-signaling-bin
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ ! -d "{{proj}}/build/web" ]; then
+        echo "e2e: missing build/web/ -- run 'just godot-wasm' then 'just godot-export' first" >&2
+        exit 1
+    fi
+    PIDFILE="$(mktemp)"
+    EVLOG="{{proj}}/e2e/.tmp/ev.log"
+    cleanup() {
+        if [ -s "$PIDFILE" ]; then kill "$(cat "$PIDFILE")" 2>/dev/null || true; fi
+        rm -f "$PIDFILE"
+    }
+    trap cleanup EXIT
+    {{proj}}/e2e/scripts/start-server.sh "{{proj}}" "{{e2e_port}}" "$PIDFILE" "$EVLOG"
+    cd {{proj}}/e2e && SMASH_E2E_BASE_URL="http://127.0.0.1:{{e2e_port}}" npx playwright test

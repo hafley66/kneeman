@@ -1,0 +1,21 @@
+# CI-TARGETED. NOT runnable on this dev machine (no docker on this mac; this task did not attempt
+# `docker compose up` here). Brings up the one-origin E2E server (static /game/ + /rtc ws, same
+# process, see Dockerfile) for a CI job to point the Playwright suite at.
+#
+# The CI job must build build/web/ on the HOST runner first (`just godot-wasm && just godot-export`,
+# needs the pinned emsdk/Godot toolchain) before `docker compose up`, then bind-mount it in below.
+# This file never builds the wasm export itself.
+
+services:
+  smash-e2e-server:
+    build:
+      context: ../..
+      dockerfile: e2e/server/Dockerfile
+    ports:
+      - "3537:3537"
+    volumes:
+      - ../../build/web:/srv/game:ro
+    environment:
+      BIND_ADDR: 0.0.0.0:3537
+      GAME_DIR: /srv/game
+      EV_LOG_PATH: /var/log/smash/ev.log
