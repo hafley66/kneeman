@@ -262,7 +262,8 @@ export-mac out="build/smash.app":
 
 # --- E2E (two real browsers, real WebRTC; see plans/e2e-playwright.md) ---
 
-# local dev port for the E2E origin (override: `just e2e_port=9000 e2e`)
+# STARTING port for the E2E origin; the recipe scans upward past busy ports, vite-style
+# (override the start: `just e2e_port=9000 e2e`)
 e2e_port := "8787"
 
 # build ONLY the signaling relay for local E2E use (host-native debug-fast release; separate
@@ -284,6 +285,16 @@ e2e: e2e-signaling-bin
         echo "e2e: missing build/web/ -- run 'just godot-wasm' then 'just godot-export' first" >&2
         exit 1
     fi
+    # first free port at or above e2e_port (this mac keeps a stray listener on 8787)
+    PORT={{e2e_port}}
+    while lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; do
+        PORT=$((PORT + 1))
+        if [ "$PORT" -ge $(({{e2e_port}} + 100)) ]; then
+            echo "e2e: no free port in {{e2e_port}}..$PORT" >&2
+            exit 1
+        fi
+    done
+    echo "e2e: origin http://127.0.0.1:$PORT"
     PIDFILE="$(mktemp)"
     EVLOG="{{proj}}/e2e/.tmp/ev.log"
     cleanup() {
@@ -291,5 +302,5 @@ e2e: e2e-signaling-bin
         rm -f "$PIDFILE"
     }
     trap cleanup EXIT
-    {{proj}}/e2e/scripts/start-server.sh "{{proj}}" "{{e2e_port}}" "$PIDFILE" "$EVLOG"
-    cd {{proj}}/e2e && SMASH_E2E_BASE_URL="http://127.0.0.1:{{e2e_port}}" npx playwright test
+    {{proj}}/e2e/scripts/start-server.sh "{{proj}}" "$PORT" "$PIDFILE" "$EVLOG"
+    cd {{proj}}/e2e && SMASH_E2E_BASE_URL="http://127.0.0.1:$PORT" npx playwright test

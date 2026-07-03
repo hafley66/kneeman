@@ -44,10 +44,12 @@ export function waitForTick(page: Page, n: number, timeoutMs = 60_000): Promise<
   ) as unknown as Promise<void>;
 }
 
-/** Reads `window.__smash.checksum` off a loaded page. */
-export function readChecksum(page: Page): Promise<number> {
+/** Reads `window.__smash.checksum` (64-char blake3 hex of the bincode SimState) off a loaded
+ * page, or null when the hook is absent -- callers must assert non-null BEFORE comparing, so two
+ * hook-less pages can never "agree". */
+export function readChecksum(page: Page): Promise<string | null> {
   return page.evaluate(
-    (key) => (window as unknown as Record<string, { checksum?: number }>)[key]?.checksum ?? NaN,
+    (key) => (window as unknown as Record<string, { checksum?: string }>)[key]?.checksum ?? null,
     SMASH_GLOBAL,
   );
 }

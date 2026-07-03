@@ -3,9 +3,11 @@
 // ONE file to edit; every spec imports from here instead of hardcoding strings.
 //
 //   ?autofind=1        boot param: shell calls find_match() itself instead of waiting for a click.
-//   ?script=<b64 json> boot param: base64 JSON array of (start_tick, duration_ticks, InputFrame)
-//                      fed to a ScriptedDevice instead of live input.
-//   window.__smash     test-only global: { tick: number, checksum: number, phase: string }.
+//   ?script=<b64 json> boot param: base64 JSON array of {start_tick, duration_ticks, frame}
+//                      fed to a ScriptedDevice instead of live input. `frame` is an InputFrame
+//                      by field name; omitted fields stay neutral (see shell/src/webtest.rs).
+//   window.__smash     test-only global: { tick: number, checksum: string (64-char blake3 hex
+//                      of bincode(SimState)), phase: string }, refreshed once per physics tick.
 //   "rollback running" console line the shell logs once ggrs's Phase::Running begins.
 
 export const AUTOFIND_PARAM = "autofind";
