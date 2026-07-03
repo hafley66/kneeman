@@ -581,8 +581,30 @@ impl INode2D for KneeMan {
         let active = s.active as usize;
         let origin = self.base().get_position();
 
-        // Blast bangs: a KO teleports the fighter from a blast edge back to spawn in one frame.
-        // Detect that jump, drop a flash on the boundary they flew through, age the rest out.
+        self.detect_blast_bangs(&s, active);
+        self.detect_state_fx(&s, active);
+
+        self.draw_bangs(origin);
+        self.draw_puffs(origin);
+        self.draw_flashes(origin);
+        self.draw_motion_smear(&s, active, origin);
+        self.draw_gizmos(&s, &t, active, origin);
+        self.draw_telegraph(&s, &t, active, origin);
+        self.draw_ac_mechs(&s, active, origin);
+        self.draw_items(&s, origin);
+        self.draw_fx(&s, origin);
+        self.draw_ink_paths(&s, origin);
+        self.draw_booster(&s, &t, origin);
+        self.draw_gas_meter(&s, active, origin);
+        self.draw_aim_arrows(&s, active, origin);
+        self.draw_pickup_tooltip(&s, &t, active, origin);
+    }
+}
+
+impl KneeMan {
+    /// Blast bangs: a KO teleports the fighter from a blast edge back to spawn in one frame.
+    /// Detect that jump, drop a flash on the boundary they flew through, age the rest out.
+    fn detect_blast_bangs(&mut self, s: &SimState, active: usize) {
         for k in 0..active {
             let p = s.fighters[k].pos;
             let prev = self.prev_pos[k];
@@ -595,9 +617,11 @@ impl INode2D for KneeMan {
             }
             self.prev_pos[k] = p;
         }
+    }
 
-        // Dirt-cloud puffs (Task 3) and special-attack flashes (Task 4): detect state transitions.
-        // prev_state/prev_vel trail one draw() call behind (updated at the bottom of this loop).
+    /// Dirt-cloud puffs (Task 3) and special-attack flashes (Task 4): detect state transitions.
+    /// prev_state/prev_vel trail one draw() call behind (updated at the bottom of this loop).
+    fn detect_state_fx(&mut self, s: &SimState, active: usize) {
         for k in 0..active {
             let f = &s.fighters[k];
 
@@ -647,9 +671,12 @@ impl INode2D for KneeMan {
             self.prev_state[k] = f.state;
             self.prev_vel[k] = f.vel;
         }
+    }
 
+    /// Blast bangs: draw + age each bang, an expanding ring plus radiating spokes, hot orange
+    /// fading out.
+    fn draw_bangs(&mut self, origin: Vector2) {
         self.bangs.retain(|(_, age)| *age < 1.0);
-        // draw + age each bang: an expanding ring plus radiating spokes, hot orange fading out.
         let bangs: Vec<(Vector2, f32)> = self.bangs.clone();
         for (i, (wp, age)) in bangs.iter().enumerate() {
             let c = *wp - origin;
@@ -671,8 +698,10 @@ impl INode2D for KneeMan {
             }
             self.bangs[i].1 = a + 0.045;
         }
+    }
 
-        // Dirt-cloud puffs (Task 3): 3 expanding tan circles that drift upward, fade at the feet.
+    /// Dirt-cloud puffs (Task 3): 3 expanding tan circles that drift upward, fade at the feet.
+    fn draw_puffs(&mut self, origin: Vector2) {
         self.puffs.retain(|(_, age)| *age < 1.0);
         let puffs: Vec<(Vector2, f32)> = self.puffs.clone();
         for (i, (wp, age)) in puffs.iter().enumerate() {
@@ -689,8 +718,10 @@ impl INode2D for KneeMan {
             }
             self.puffs[i].1 = a + 0.07;
         }
+    }
 
-        // Special-attack flashes (Task 4): bright expanding ring + inner glow at body center.
+    /// Special-attack flashes (Task 4): bright expanding ring + inner glow at body center.
+    fn draw_flashes(&mut self, origin: Vector2) {
         self.flashes.retain(|(_, age)| *age < 1.0);
         let flashes: Vec<(Vector2, f32)> = self.flashes.clone();
         for (i, (wp, age)) in flashes.iter().enumerate() {
@@ -708,11 +739,13 @@ impl INode2D for KneeMan {
             self.base_mut().draw_circle(c, r * 0.55, glow_col);
             self.flashes[i].1 = a + 0.06;
         }
+    }
 
-        // Motion smear: fast bursts (up-B / side-B / a hard launch) move a frozen single-frame
-        // sprite far enough per frame that the eye reads it as a teleport. Trail a few fading
-        // ghost discs along the recent path so the movement reads as motion instead of a pop.
-        // Purely cosmetic (shell-side), never touches the sim or the netplay checksum.
+    /// Motion smear: fast bursts (up-B / side-B / a hard launch) move a frozen single-frame
+    /// sprite far enough per frame that the eye reads it as a teleport. Trail a few fading
+    /// ghost discs along the recent path so the movement reads as motion instead of a pop.
+    /// Purely cosmetic (shell-side), never touches the sim or the netplay checksum.
+    fn draw_motion_smear(&mut self, s: &SimState, active: usize, origin: Vector2) {
         for k in 0..active {
             let p = s.fighters[k].pos;
             let trail = &mut self.trails[k];
@@ -742,9 +775,11 @@ impl INode2D for KneeMan {
                     .draw_circle(c, body * (0.55 + 0.35 * f), col);
             }
         }
+    }
 
-        // ECB / hurtbox / hitbox boxes: opt-in debug overlay, gated by the panel's "show hitboxes"
-        // checkbox (the `gizmos` cell). Off by default; the items/ink/juice below always draw.
+    /// ECB / hurtbox / hitbox boxes: opt-in debug overlay, gated by the panel's "show hitboxes"
+    /// checkbox (the `gizmos` cell). Off by default; the items/ink/juice below always draw.
+    fn draw_gizmos(&mut self, s: &SimState, t: &Tune, active: usize, origin: Vector2) {
         if self.gizmos.get() {
             let ecb = Color::from_rgba(0.20, 0.85, 0.95, 0.85);
             let hurt_col = Color::from_rgba(0.95, 0.85, 0.20, 0.30);
@@ -770,17 +805,19 @@ impl INode2D for KneeMan {
                 let hurt = gv(bc) - origin;
                 self.base_mut().draw_circle(hurt, br, hurt_col);
                 // active hitboxes: every box live this frame (a multi-box move shows all its windows).
-                for hb in sim::live_hitboxes(f, &t).into_iter().flatten() {
+                for hb in sim::live_hitboxes(f, t).into_iter().flatten() {
                     let (hc, hr) = hb;
                     let c = gv(hc) - origin;
                     self.base_mut().draw_circle(c, hr, hit_col);
                 }
             }
         } // end gizmos overlay
+    }
 
-        // DAIR + B-move telegraph: always draw the live hitboxes for Dair and the four specials
-        // (SpecialN/S/U/D) so those moves read even with gizmos off -- the specials have no bespoke
-        // anim frames, so the hitbox IS the read. Skip when gizmos is on: already drawn above.
+    /// DAIR + B-move telegraph: always draw the live hitboxes for Dair and the four specials
+    /// (SpecialN/S/U/D) so those moves read even with gizmos off -- the specials have no bespoke
+    /// anim frames, so the hitbox IS the read. Skip when gizmos is on: already drawn above.
+    fn draw_telegraph(&mut self, s: &SimState, t: &Tune, active: usize, origin: Vector2) {
         if !self.gizmos.get() {
             let tele_col = Color::from_rgba(1.0, 0.45, 0.05, 0.55);
             for f in &s.fighters[..active] {
@@ -793,7 +830,7 @@ impl INode2D for KneeMan {
                         | CharState::SpecialD
                 );
                 if telegraphed {
-                    for hb in sim::live_hitboxes(f, &t).into_iter().flatten() {
+                    for hb in sim::live_hitboxes(f, t).into_iter().flatten() {
                         let (hc, hr) = hb;
                         let c = gv(hc) - origin;
                         self.base_mut().draw_circle(c, hr, tele_col);
@@ -801,10 +838,12 @@ impl INode2D for KneeMan {
                 }
             }
         }
+    }
 
-        // Armored Core bodies: `render_fighter` hid the AnimatedSprite2D for any fighter
-        // wearing the AcCore badge, so paint the boxy mech here instead — one state read,
-        // one shell draw, the sim never hears about it.
+    /// Armored Core bodies: `render_fighter` hid the AnimatedSprite2D for any fighter
+    /// wearing the AcCore badge, so paint the boxy mech here instead — one state read,
+    /// one shell draw, the sim never hears about it.
+    fn draw_ac_mechs(&mut self, s: &SimState, active: usize, origin: Vector2) {
         for k in 0..active {
             let f = s.fighters[k];
             if f.has_badge(sim::Badge::AcCore) {
@@ -812,8 +851,10 @@ impl INode2D for KneeMan {
                 self.draw_mech(&f, tint, origin);
             }
         }
+    }
 
-        // items + projectiles (debug shapes for now; model_id -> sprite is the later polish)
+    /// items + projectiles (debug shapes for now; model_id -> sprite is the later polish)
+    fn draw_items(&mut self, s: &SimState, origin: Vector2) {
         for it in &s.items {
             if !it.active() {
                 continue;
@@ -940,10 +981,12 @@ impl INode2D for KneeMan {
                 sim::ItemKind::None => {}
             }
         }
+    }
 
-        // Fx ring: sim-emitted cosmetic events (explosions, muzzle flashes, transform poofs).
-        // A fresh match's untouched slots are `FxKind::None` (tick 0) and skip below, so an
-        // empty slot never misreads as an ancient event. Shitty and funny on purpose.
+    /// Fx ring: sim-emitted cosmetic events (explosions, muzzle flashes, transform poofs).
+    /// A fresh match's untouched slots are `FxKind::None` (tick 0) and skip below, so an
+    /// empty slot never misreads as an ancient event. Shitty and funny on purpose.
+    fn draw_fx(&mut self, s: &SimState, origin: Vector2) {
         for fx in &s.fx {
             if fx.kind == sim::FxKind::None {
                 continue;
@@ -1039,9 +1082,11 @@ impl INode2D for KneeMan {
                 sim::FxKind::None => {}
             }
         }
+    }
 
-        // drawn ink paths: stroke each live polyline. Cosmetic read of the sim's cached classes —
-        // grabbable lips get a hotter tint so the playable surface is legible.
+    /// drawn ink paths: stroke each live polyline. Cosmetic read of the sim's cached classes —
+    /// grabbable lips get a hotter tint so the playable surface is legible.
+    fn draw_ink_paths(&mut self, s: &SimState, origin: Vector2) {
         for (pi, p) in s.paths.iter().enumerate() {
             if !p.active() {
                 continue;
@@ -1129,52 +1174,54 @@ impl INode2D for KneeMan {
                 }
             }
         }
+    }
 
-        // Ship booster: the engine marker sits on the rim OPPOSITE the helm's aim (flame out the
-        // back). Idle it's a dim nub so the station reads even untouched; under throttle it grows
-        // an exhaust plume matching the sim's blast sector (booster_len reach, ±30°). Cosmetic
-        // read of `s.helm` + the hull stroke's pos — geometry mirrors `booster_blast` in core.
-        {
-            let hull = &s.paths[sim::SHIP_SLOT];
-            if hull.len > 0 {
-                let center = gv(hull.pos) - origin;
-                let ex = gv(-s.helm.aim); // exhaust axis, unit (sim y-down == draw y-down)
-                let side = Vector2::new(-ex.y, ex.x);
-                let rim = center + ex * sim::SHIP_R;
-                let th = s.helm.thrust;
-                // the nozzle: two short rails bracketing the exhaust sector's mouth
-                let nozzle = Color::from_rgb(0.95, 0.62, 0.2);
-                for sgn in [-1.0_f32, 1.0] {
-                    let m = center + (ex + side * (sgn * 0.5)).normalized() * sim::SHIP_R;
+    /// Ship booster: the engine marker sits on the rim OPPOSITE the helm's aim (flame out the
+    /// back). Idle it's a dim nub so the station reads even untouched; under throttle it grows
+    /// an exhaust plume matching the sim's blast sector (booster_len reach, ±30°). Cosmetic
+    /// read of `s.helm` + the hull stroke's pos — geometry mirrors `booster_blast` in core.
+    fn draw_booster(&mut self, s: &SimState, t: &Tune, origin: Vector2) {
+        let hull = &s.paths[sim::SHIP_SLOT];
+        if hull.len > 0 {
+            let center = gv(hull.pos) - origin;
+            let ex = gv(-s.helm.aim); // exhaust axis, unit (sim y-down == draw y-down)
+            let side = Vector2::new(-ex.y, ex.x);
+            let rim = center + ex * sim::SHIP_R;
+            let th = s.helm.thrust;
+            // the nozzle: two short rails bracketing the exhaust sector's mouth
+            let nozzle = Color::from_rgb(0.95, 0.62, 0.2);
+            for sgn in [-1.0_f32, 1.0] {
+                let m = center + (ex + side * (sgn * 0.5)).normalized() * sim::SHIP_R;
+                self.base_mut()
+                    .draw_line_ex(m, m + (m - center).normalized() * 16.0, nozzle)
+                    .width(5.0)
+                    .done();
+            }
+            if th > 0.0 {
+                // plume: a fan of rays across the sector, longest on-axis
+                let reach = t.booster_len * th;
+                for (k, spread) in [-0.45_f32, -0.22, 0.0, 0.22, 0.45].iter().enumerate() {
+                    let dir = (ex + side * *spread).normalized();
+                    let len = reach * (1.0 - spread.abs());
+                    let hot = k == 2;
+                    let col = if hot {
+                        Color::from_rgba(1.0, 0.85, 0.3, 0.95)
+                    } else {
+                        Color::from_rgba(1.0, 0.55, 0.15, 0.7)
+                    };
                     self.base_mut()
-                        .draw_line_ex(m, m + (m - center).normalized() * 16.0, nozzle)
-                        .width(5.0)
+                        .draw_line_ex(rim, rim + dir * len, col)
+                        .width(if hot { 7.0 } else { 4.0 })
                         .done();
-                }
-                if th > 0.0 {
-                    // plume: a fan of rays across the sector, longest on-axis
-                    let reach = t.booster_len * th;
-                    for (k, spread) in [-0.45_f32, -0.22, 0.0, 0.22, 0.45].iter().enumerate() {
-                        let dir = (ex + side * *spread).normalized();
-                        let len = reach * (1.0 - spread.abs());
-                        let hot = k == 2;
-                        let col = if hot {
-                            Color::from_rgba(1.0, 0.85, 0.3, 0.95)
-                        } else {
-                            Color::from_rgba(1.0, 0.55, 0.15, 0.7)
-                        };
-                        self.base_mut()
-                            .draw_line_ex(rim, rim + dir * len, col)
-                            .width(if hot { 7.0 } else { 4.0 })
-                            .done();
-                    }
                 }
             }
         }
+    }
 
-        // Overhead gas meter: while a fighter holds an item, a tiny bar over the head shows its
-        // remaining use (`gas / gas_max`) -- gun shots, or a pen's ink. Cosmetic read of the sim;
-        // `gas` is the item's general first-dimension use measure (see core `Item`).
+    /// Overhead gas meter: while a fighter holds an item, a tiny bar over the head shows its
+    /// remaining use (`gas / gas_max`) -- gun shots, or a pen's ink. Cosmetic read of the sim;
+    /// `gas` is the item's general first-dimension use measure (see core `Item`).
+    fn draw_gas_meter(&mut self, s: &SimState, active: usize, origin: Vector2) {
         for k in 0..active {
             let f = s.fighters[k];
             if f.holding < 0 {
@@ -1200,11 +1247,13 @@ impl INode2D for KneeMan {
             self.base_mut()
                 .draw_rect(Rect2::new(head, Vector2::new(w * frac, h)), fill);
         }
+    }
 
-        // Aim-arrow tell: a held item whose row aims shows where the shot would go. The
-        // local c-stick drives player 0's arrow live; everyone else's reads movement,
-        // falling back to facing (the neutral fire direction). Cosmetic sim read only.
-        // TODO(body-bus): use the net-local handle so the guest's own arrow is stick-live.
+    /// Aim-arrow tell: a held item whose row aims shows where the shot would go. The
+    /// local c-stick drives player 0's arrow live; everyone else's reads movement,
+    /// falling back to facing (the neutral fire direction). Cosmetic sim read only.
+    /// TODO(body-bus): use the net-local handle so the guest's own arrow is stick-live.
+    fn draw_aim_arrows(&mut self, s: &SimState, active: usize, origin: Vector2) {
         for k in 0..active {
             let f = s.fighters[k];
             if f.holding < 0 {
@@ -1244,62 +1293,62 @@ impl INode2D for KneeMan {
                     .done();
             }
         }
+    }
 
-        // Pickup tooltip: the LOCAL fighter only (this player's own screen), so a nearby item
-        // pops a popover with its name + how-to-use. Same reach predicate the sim itself uses
-        // to grant the pickup (`nearest_pickup`), so the tooltip never lies about being in
-        // range. Falls back to skipping when a matched kind has no MENU_ITEMS row (shouldn't
-        // happen: every held-tool/badge kind nearest_pickup can match has one).
-        {
-            let local = self.local_handle.min(active.saturating_sub(1));
-            let lf = s.fighters[local];
-            if let Some(idx) = sim::nearest_pickup(&lf, &s.items, &t) {
-                let it = s.items[idx];
-                if let Some(card) = sim::MENU_ITEMS.iter().find(|c| c.kind == it.kind) {
-                    let anchor = gv(it.pos) - origin - Vector2::new(0.0, 38.0);
-                    let name_fs = 15;
-                    let how_fs = 12;
-                    let name_w = card.name.len() as f32 * name_fs as f32 * 0.56;
-                    let how_w = card.how.len() as f32 * how_fs as f32 * 0.5;
-                    let box_w = name_w.max(how_w) + 18.0;
-                    let box_h = name_fs as f32 + how_fs as f32 + 16.0;
-                    let box_tl = anchor - Vector2::new(box_w * 0.5, box_h + 8.0);
-                    let bg = Color::from_rgba(0.05, 0.07, 0.11, 0.82);
-                    self.base_mut()
-                        .draw_rect(Rect2::new(box_tl, Vector2::new(box_w, box_h)), bg);
-                    // pointer triangle: box bottom-center down to the item itself.
-                    let base_l = anchor + Vector2::new(-8.0, -8.0);
-                    let base_r = anchor + Vector2::new(8.0, -8.0);
-                    self.base_mut()
-                        .draw_line_ex(base_l, anchor, bg)
-                        .width(3.0)
-                        .done();
-                    self.base_mut()
-                        .draw_line_ex(base_r, anchor, bg)
-                        .width(3.0)
-                        .done();
-                    self.base_mut()
-                        .draw_line_ex(base_l, base_r, bg)
-                        .width(3.0)
-                        .done();
-                    if let Some(font) = ThemeDb::singleton().get_fallback_font() {
-                        let name_pos = box_tl + Vector2::new(9.0, name_fs as f32 + 1.0);
-                        // faux-bold: draw the name twice, offset by a pixel (no bold font
-                        // resource wired up — see the ThemeDb fallback-only pattern below).
-                        for off in [Vector2::ZERO, Vector2::new(1.0, 0.0)] {
-                            self.base_mut()
-                                .draw_string_ex(&font, name_pos + off, card.name)
-                                .font_size(name_fs)
-                                .modulate(Color::from_rgb(1.0, 1.0, 1.0))
-                                .done();
-                        }
-                        let how_pos = name_pos + Vector2::new(0.0, how_fs as f32 + 4.0);
+    /// Pickup tooltip: the LOCAL fighter only (this player's own screen), so a nearby item
+    /// pops a popover with its name + how-to-use. Same reach predicate the sim itself uses
+    /// to grant the pickup (`nearest_pickup`), so the tooltip never lies about being in
+    /// range. Falls back to skipping when a matched kind has no MENU_ITEMS row (shouldn't
+    /// happen: every held-tool/badge kind nearest_pickup can match has one).
+    fn draw_pickup_tooltip(&mut self, s: &SimState, t: &Tune, active: usize, origin: Vector2) {
+        let local = self.local_handle.min(active.saturating_sub(1));
+        let lf = s.fighters[local];
+        if let Some(idx) = sim::nearest_pickup(&lf, &s.items, t) {
+            let it = s.items[idx];
+            if let Some(card) = sim::MENU_ITEMS.iter().find(|c| c.kind == it.kind) {
+                let anchor = gv(it.pos) - origin - Vector2::new(0.0, 38.0);
+                let name_fs = 15;
+                let how_fs = 12;
+                let name_w = card.name.len() as f32 * name_fs as f32 * 0.56;
+                let how_w = card.how.len() as f32 * how_fs as f32 * 0.5;
+                let box_w = name_w.max(how_w) + 18.0;
+                let box_h = name_fs as f32 + how_fs as f32 + 16.0;
+                let box_tl = anchor - Vector2::new(box_w * 0.5, box_h + 8.0);
+                let bg = Color::from_rgba(0.05, 0.07, 0.11, 0.82);
+                self.base_mut()
+                    .draw_rect(Rect2::new(box_tl, Vector2::new(box_w, box_h)), bg);
+                // pointer triangle: box bottom-center down to the item itself.
+                let base_l = anchor + Vector2::new(-8.0, -8.0);
+                let base_r = anchor + Vector2::new(8.0, -8.0);
+                self.base_mut()
+                    .draw_line_ex(base_l, anchor, bg)
+                    .width(3.0)
+                    .done();
+                self.base_mut()
+                    .draw_line_ex(base_r, anchor, bg)
+                    .width(3.0)
+                    .done();
+                self.base_mut()
+                    .draw_line_ex(base_l, base_r, bg)
+                    .width(3.0)
+                    .done();
+                if let Some(font) = ThemeDb::singleton().get_fallback_font() {
+                    let name_pos = box_tl + Vector2::new(9.0, name_fs as f32 + 1.0);
+                    // faux-bold: draw the name twice, offset by a pixel (no bold font
+                    // resource wired up — see the ThemeDb fallback-only pattern below).
+                    for off in [Vector2::ZERO, Vector2::new(1.0, 0.0)] {
                         self.base_mut()
-                            .draw_string_ex(&font, how_pos, card.how)
-                            .font_size(how_fs)
-                            .modulate(Color::from_rgba(0.82, 0.88, 0.95, 0.95))
+                            .draw_string_ex(&font, name_pos + off, card.name)
+                            .font_size(name_fs)
+                            .modulate(Color::from_rgb(1.0, 1.0, 1.0))
                             .done();
                     }
+                    let how_pos = name_pos + Vector2::new(0.0, how_fs as f32 + 4.0);
+                    self.base_mut()
+                        .draw_string_ex(&font, how_pos, card.how)
+                        .font_size(how_fs)
+                        .modulate(Color::from_rgba(0.82, 0.88, 0.95, 0.95))
+                        .done();
                 }
             }
         }
