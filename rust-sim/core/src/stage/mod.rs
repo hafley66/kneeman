@@ -92,17 +92,20 @@ pub const STAGE0: StageSpec = {
                 solid: false,
             }, // top center
         ],
-        blast_y: 1600.0,     // below this = death (fall off the bottom)
-        blast_top: -520.0,   // above this = death (launched off the top)
-        blast_left: -420.0,  // left of this = death
+        blast_y: 1600.0,   // below this = death (fall off the bottom)
+        blast_top: -520.0, // above this = death (launched off the top)
+        // Left kill line pushed out to -560 (was -420) to seat the bigger hull off-stage-left
+        // with margin: the hull's left edge sits at ~-496, so a fighter still dies well past it.
+        blast_left: -560.0,
         blast_right: 1620.0, // right of this = death
         // Reserved by occupancy, not by code: the slot is never EMPTY (len > 0 from spawn), so the
         // drawn-ink free-slot scan skips it naturally.
         ship_slot: MAX_DRAWN - 1,
-        ship_r: 170.0,
-        // Hull center. Off-stage left: dome top at y=390, right edge 60px shy of the stage's left
-        // wall — a hop across, or a gimp gap to get blasted down.
-        ship_home: Vector2::new(-80.0, 560.0),
+        // ~1.8x the original 170px hull (plans/ac-ship-backlog.md item 3): a big hangout off-left.
+        ship_r: 306.0,
+        // Hull center. Off-stage left: dome top at y=214, right edge (x=116) ~34px shy of the
+        // stage's left wall — a hop across, or a gimp gap to get blasted down.
+        ship_home: Vector2::new(-190.0, 520.0),
         ship_segs: 20,
         // Unit 20-gon, CCW from angle 0, one vertex exactly at top and bottom. Literals because the
         // sim allows no runtime trig (cos/sin are not bit-identical across platforms; these are).
@@ -201,8 +204,8 @@ pub fn stage_walls() -> [(geo::Iso, geo::Shape); 2] {
 /// EMPTY (len > 0 from spawn), so the drawn-ink free-slot scan skips it naturally.
 pub const SHIP_SLOT: usize = STAGE0.ship_slot;
 pub const SHIP_R: f32 = STAGE0.ship_r;
-/// Hull center. Off-stage left: dome top at y=390, right edge 60px shy of the stage's left wall —
-/// a hop across, or a gimp gap to get blasted down.
+/// Hull center. Off-stage left: dome top at y=214, right edge (x=116) ~34px shy of the stage's
+/// left wall — a hop across, or a gimp gap to get blasted down.
 pub const SHIP_HOME: Vector2 = STAGE0.ship_home;
 pub const SHIP_SEGS: usize = STAGE0.ship_segs;
 

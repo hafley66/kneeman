@@ -649,7 +649,8 @@ fn flying_piece_detonates_a_bomb() {
 }
 
 // ── StageSpec (plans/turnkey-extension.md S1): STAGE0-derived consts must equal the pinned
-// legacy literals, so the extraction is provably behavior-preserving. ──
+// legacy literals, so the extraction is provably behavior-preserving. The blast_left / ship
+// numbers moved when the hull grew ~1.8x (plans/ac-ship-backlog.md item 3); re-derived here. ──
 
 #[test]
 fn stage0_floor_and_blast_consts_match_legacy_literals() {
@@ -659,7 +660,7 @@ fn stage0_floor_and_blast_consts_match_legacy_literals() {
     assert_eq!(FLOOR_RIGHT, 1050.0);
     assert_eq!(BLAST_Y, 1600.0);
     assert_eq!(BLAST_TOP, -520.0);
-    assert_eq!(BLAST_LEFT, -420.0);
+    assert_eq!(BLAST_LEFT, -560.0); // pushed out to seat the bigger hull off-stage-left
     assert_eq!(BLAST_RIGHT, 1620.0);
 
     assert_eq!(STAGE0.ground_y, 760.0);
@@ -668,7 +669,7 @@ fn stage0_floor_and_blast_consts_match_legacy_literals() {
     assert_eq!(STAGE0.floor_right, 1050.0);
     assert_eq!(STAGE0.blast_y, 1600.0);
     assert_eq!(STAGE0.blast_top, -520.0);
-    assert_eq!(STAGE0.blast_left, -420.0);
+    assert_eq!(STAGE0.blast_left, -560.0);
     assert_eq!(STAGE0.blast_right, 1620.0);
 }
 
@@ -699,8 +700,8 @@ fn stage0_platform_table_matches_legacy_literals() {
 #[test]
 fn stage0_ship_geometry_matches_legacy_literals() {
     assert_eq!(SHIP_SLOT, MAX_DRAWN - 1);
-    assert_eq!(SHIP_R, 170.0);
-    assert_eq!(SHIP_HOME, Vector2::new(-80.0, 560.0));
+    assert_eq!(SHIP_R, 306.0); // ~1.8x the original 170px hull
+    assert_eq!(SHIP_HOME, Vector2::new(-190.0, 520.0));
     assert_eq!(SHIP_SEGS, 20);
     assert_eq!(SHIP_RIM.len(), 20);
     assert_eq!(SHIP_RIM[0], Vector2::new(1.0, 0.0));

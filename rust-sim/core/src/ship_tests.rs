@@ -132,3 +132,150 @@ fn idle_engine_does_not_blast() {
     assert_ne!(v.state, CharState::Launched, "no throttle, no flame");
     assert_eq!(v.hitstun, 0);
 }
+
+/// Grounded fighter 0 on the hull surface at world-x `x`, walking with `facing`; fighter 1 parked
+/// far away on the main stage. No settling loop — the caller drives the walk.
+fn grounded_on_hull(x: f32, facing: f32) -> (SimState, Tune) {
+    let t = tune();
+    let mut s = SimState::spawn();
+    let y = ink_floor_y_at(&s.paths[SHIP_SLOT], x).expect("x is over a walkable hull segment");
+    s.fighters[0].pos = Vector2::new(x, y);
+    s.fighters[0].vel = Vector2::ZERO;
+    s.fighters[0].state = CharState::Stand;
+    s.fighters[0].facing = facing;
+    s.fighters[0].ground_ink = SHIP_SLOT as i8;
+    s.fighters[0].ground_plat = 0;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    (s, t)
+}
+
+#[test]
+fn walking_over_the_rim_falls_in_without_teleporting() {
+    // The playtest bug (plans/ac-ship-backlog.md item 2): walking off the dome over the cockpit
+    // opening used to TELEPORT the fighter down into the bowl, then across to the far ledge —
+    // the grounded-ink pin snapped to the nearest Floor even when it was a whole hull-diameter
+    // away. Fixed: a discontinuous drop drops you into Air (fall in with gravity) instead.
+    let start_x = SHIP_HOME.x - 0.45 * SHIP_R; // on the upper-left dome shoulder, left of the hatch
+    let (mut s, t) = grounded_on_hull(start_x, 1.0);
+    let walk = InputFrame { dir: 1.0, ..IDLE };
+    let mut prev = s.fighters[0].pos;
+    let mut inside = false;
+    for _ in 0..240 {
+        s = step(&s, &[&walk, &IDLE], &t);
+        let f = &s.fighters[0];
+        let disp = (f.pos - prev).length();
+        assert!(
+            disp < 90.0,
+            "per-frame displacement bounded (no teleport): {disp}px at {:?}",
+            f.pos
+        );
+        prev = f.pos;
+        // grounded again on the hull, below its center = standing inside the bowl
+        if !airborne(f.state) && f.ground_ink == SHIP_SLOT as i8 && f.pos.y > SHIP_HOME.y {
+            inside = true;
+            break;
+        }
+    }
+    let f = &s.fighters[0];
+    assert!(
+        inside,
+        "ended INSIDE the bowl on the hull floor, pos={:?} state={:?}",
+        f.pos, f.state
+    );
+    assert!(
+        f.pos.x < SHIP_HOME.x + SHIP_R,
+        "did not teleport out to the far ledge, x={}",
+        f.pos.x
+    );
+}
+
+#[test]
+fn dropped_above_the_opening_falls_in_with_gravity() {
+    // Drop straight down the hatch: a plain gravity fall that lands on the bowl floor, never a
+    // sideways or upward snap on the way in.
+    let t = tune();
+    let mut s = SimState::spawn();
+    s.fighters[0].pos = Vector2::new(SHIP_HOME.x, SHIP_HOME.y - SHIP_R - 30.0);
+    s.fighters[0].vel = Vector2::ZERO;
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+
+    let mut prev_y = s.fighters[0].pos.y;
+    let mut landed = false;
+    for _ in 0..180 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        let f = &s.fighters[0];
+        if airborne(f.state) {
+            assert!(
+                f.pos.y >= prev_y - 1.0,
+                "monotonic descent (no upward snap): y={} prev={}",
+                f.pos.y,
+                prev_y
+            );
+            assert!(
+                (f.pos.x - SHIP_HOME.x).abs() < 40.0,
+                "falls straight down the hatch (no lateral snap): x={}",
+                f.pos.x
+            );
+            prev_y = f.pos.y;
+        } else {
+            landed = true;
+            assert_eq!(f.ground_ink, SHIP_SLOT as i8, "landed on the hull stroke");
+            assert!(
+                f.pos.y > SHIP_HOME.y,
+                "settled in the lower bowl, y={}",
+                f.pos.y
+            );
+            break;
+        }
+    }
+    assert!(landed, "settled onto the hull floor within 180 frames");
+}
+
+#[test]
+fn ac_boost_climbs_out_of_the_bowl() {
+    // The bigger hull is DEEP: full-hop + double-jump reach ~504px but the rim sits ~597px above
+    // the bowl floor, so base jumps alone do NOT clear it (flagged in the report). The Armored
+    // Core boost is the way out — sustained upward thrust that beats the doubled gravity.
+    let (mut s, t) = crewed(); // fighter 0 settled on the hull floor inside the bowl
+    assert_eq!(
+        s.fighters[0].ground_ink, SHIP_SLOT as i8,
+        "starts crewed inside the bowl"
+    );
+    let rim_y = SHIP_HOME.y - 0.951 * SHIP_R; // cockpit lip height (vertices 14/16)
+    s.fighters[0].badges |= Badge::AcCore as u8;
+    let mut escaped = false;
+    for f in 0..240 {
+        // jump off the floor once, then hold jump with the stick up = constant boost out the hatch
+        let inp = if f == 0 {
+            InputFrame {
+                jump: true,
+                jump_held: true,
+                aim_y: -1.0,
+                ..IDLE
+            }
+        } else {
+            InputFrame {
+                jump_held: true,
+                aim_y: -1.0,
+                ..IDLE
+            }
+        };
+        s = step(&s, &[&inp, &IDLE], &t);
+        if s.fighters[0].pos.y < rim_y {
+            escaped = true;
+            break;
+        }
+    }
+    assert!(
+        escaped,
+        "AC boost clears the cockpit rim (feet above y={rim_y}), ended at y={}",
+        s.fighters[0].pos.y
+    );
+}

@@ -18,6 +18,14 @@ use crate::{
 /// exceeds the stroke's `floor_tol`. Flat floors (tilt ≤ floor_tol) don't slide, so you just stand.
 const SLOPE_SLIDE_ACCEL: f32 = 900.0;
 
+/// Largest vertical jump the grounded-ink pin will follow in one frame (px). A curved hull surface
+/// (the ship) steps only a few px per frame while you walk it; a discontinuity larger than this is
+/// NOT the same surface — the nearest Floor under the new x belongs to the far side of a closed
+/// stroke (the ship hull). Bounding the step kills the ship-top teleport (plans/ac-ship-backlog.md
+/// item 2): a big DROP means you walked off the rim over the cockpit opening (fall in with gravity),
+/// a big RISE means the far dome/rim is beyond a wall (don't climb onto it — let the wall block x).
+const INK_STEP_MAX: f32 = 64.0;
+
 /// Frames an airborne wall contact stays convertible into a walljump. Re-arms on every fresh
 /// touch, so hugging a wall keeps the window live; spent (zeroed) by the jump itself.
 const WALLJUMP_WINDOW: u8 = 8;
@@ -1293,30 +1301,43 @@ fn integrate_collide(
         let p = paths[n.ground_ink as usize];
         n.pos.x += n.vel.x * DT;
         // soft ink drops through via the same tilt-window buffer as a soft platform.
-        match (
-            drop_through(n, i, t, !p.props.solid),
-            ink_floor_y_at(&p, n.pos.x),
-        ) {
-            (false, Some(y)) => {
-                n.pos.y = y;
-                n.vel.y = 0.0;
-                // Downslope slide: sample the surface just ahead/behind for its local tilt. Past the
-                // stroke's floor_tol the fighter is pulled downhill (accel toward the lower side); a
-                // flat floor (tilt ≤ floor_tol) adds nothing, so you stand. `sign(dy)` is the downhill
-                // x-direction (y grows downward, so a surface that drops to the right slides you right).
-                let eps = 6.0;
-                if let (Some(ya), Some(yb)) = (
-                    ink_floor_y_at(&p, n.pos.x - eps),
-                    ink_floor_y_at(&p, n.pos.x + eps),
-                ) {
-                    let dy = yb - ya;
-                    let tilt = dy.atan2(2.0 * eps).abs();
-                    if tilt > p.props.floor_tol {
-                        n.vel.x += dy.signum() * SLOPE_SLIDE_ACCEL * DT;
+        let dropped = drop_through(n, i, t, !p.props.solid);
+        // The pin only follows a CONTINUOUS surface: `y - prev_y` within a walk step. On a closed
+        // hull stroke the nearest Floor under the new x can jump the whole diameter (dome -> bowl
+        // floor, or bowl floor -> far dome); that is a discontinuity, not a slope. See INK_STEP_MAX.
+        match ink_floor_y_at(&p, n.pos.x) {
+            Some(y) if !dropped && y - prev_y <= INK_STEP_MAX => {
+                if prev_y - y > INK_STEP_MAX {
+                    // big RISE: the nearest Floor is the far side of the hull, across the inner
+                    // wall. Don't teleport up onto it — hold height and let the wall sweep stop x.
+                    n.pos.y = prev_y;
+                    n.vel.y = 0.0;
+                } else {
+                    n.pos.y = y;
+                    n.vel.y = 0.0;
+                    // Downslope slide: sample the surface just ahead/behind for its local tilt. Past
+                    // the stroke's floor_tol the fighter is pulled downhill (accel toward the lower
+                    // side); a flat floor (tilt ≤ floor_tol) adds nothing, so you stand. `sign(dy)` is
+                    // the downhill x-direction (y grows downward, so a surface that drops right slides
+                    // you right). Skip it across a step discontinuity so the samples stay on one face.
+                    let eps = 6.0;
+                    if let (Some(ya), Some(yb)) = (
+                        ink_floor_y_at(&p, n.pos.x - eps),
+                        ink_floor_y_at(&p, n.pos.x + eps),
+                    ) {
+                        let dy = yb - ya;
+                        if dy.abs() <= INK_STEP_MAX {
+                            let tilt = dy.atan2(2.0 * eps).abs();
+                            if tilt > p.props.floor_tol {
+                                n.vel.x += dy.signum() * SLOPE_SLIDE_ACCEL * DT;
+                            }
+                        }
                     }
                 }
             }
             _ => {
+                // no floor under us, a big DROP (walked off the rim over the cockpit opening), or a
+                // drop-through: fall with normal gravity — into the bowl, or off the hull entirely.
                 n.state = CharState::Air;
                 n.ground_ink = -1;
                 n.coyote = t.coyote_frames as u8;
