@@ -139,6 +139,50 @@ pub(crate) fn push_label() -> String {
     String::new()
 }
 
+// --- Shareable quick-match invite -------------------------------------------------------------
+// `KneeMan::invite` (kneeman/mod.rs) mints one of these, hosts it via `matchmake_room`, joins it
+// with `rtc::invite_link` into a `?join=` URL, and copies that to the clipboard.
+
+/// Alphabet for the invite code body: lowercase alphanumeric, so it reads clean typed into a URL
+/// bar and speaks aloud fine.
+const INVITE_CODE_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+
+/// Pure formatter: `seed` -> `"knee-"` + a 5-char body drawn from `INVITE_CODE_CHARS`. Split out of
+/// `mint_invite_code` so the shape (prefix/charset/length) is unit-testable without Godot's clock.
+fn format_invite_code(mut seed: u64) -> String {
+    let mut body = String::with_capacity(5);
+    for _ in 0..5 {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        body.push(INVITE_CODE_CHARS[(seed >> 33) as usize % INVITE_CODE_CHARS.len()] as char);
+    }
+    format!("knee-{body}")
+}
+
+/// Mint a fresh invite room code, seeded off Godot's microsecond clock (same clock `mint_room_code`
+/// uses). Shell-side randomness only -- this names a lobby, it never touches the sim.
+pub(crate) fn mint_invite_code() -> String {
+    format_invite_code(godot::classes::Time::singleton().get_ticks_usec())
+}
+
+/// Copy `text` to the OS/browser clipboard: web goes through the JS bridge
+/// (`navigator.clipboard.writeText`), native uses Godot's `DisplayServer`. The web string is escaped
+/// into a JS single-quoted literal -- invite links are an origin + a `knee-`-prefixed code (already
+/// URL-safe), but escape defensively rather than trust it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn copy_to_clipboard(text: &str) {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('\n', "\\n");
+    js_eval(&format!("navigator.clipboard.writeText('{escaped}')"));
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn copy_to_clipboard(text: &str) {
+    godot::classes::DisplayServer::singleton().clipboard_set(text);
+}
+
 /// An empty lobby is culled after this long with nobody in it. The remaining countdown ships in each
 /// lobby-list row so the grid can show it tick down.
 pub const LOBBY_TTL_MS: u64 = 60_000;
@@ -270,5 +314,29 @@ pub(crate) fn signal_name(s: SignalingState) -> &'static str {
         "have-remote-pranswer"
     } else {
         "closed"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_code_has_the_knee_prefix_and_a_5char_body() {
+        let code = format_invite_code(12345);
+        assert!(code.starts_with("knee-"));
+        let body = &code["knee-".len()..];
+        assert_eq!(body.len(), 5);
+        assert!(body.bytes().all(|b| INVITE_CODE_CHARS.contains(&b)));
+    }
+
+    #[test]
+    fn invite_code_is_deterministic_per_seed() {
+        assert_eq!(format_invite_code(42), format_invite_code(42));
+    }
+
+    #[test]
+    fn invite_code_varies_across_seeds() {
+        assert_ne!(format_invite_code(1), format_invite_code(2));
     }
 }

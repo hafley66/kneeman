@@ -1504,6 +1504,26 @@ impl KneeMan {
         self.reset_offline();
     }
 
+    /// Shareable quick-match invite (Network page's "Copy invite link"): mint a readable room code,
+    /// host it via `matchmake_room` (this player becomes the room's host, same as `OpenLobby`), build
+    /// the `?join=` link off the serving origin, and copy it to the clipboard. Guarded to Offline, no-
+    /// op mid-match -- like `on_connect`, minting/copying a link for a room we're not hosting would
+    /// just hand out a dead invite.
+    pub fn invite(&mut self) {
+        if self.phase != Phase::Offline {
+            return;
+        }
+        let code = crate::net::mint_invite_code();
+        self.matchmake_room(&code);
+        let link = rtc::invite_link(&rtc::relay_base(), &code);
+        crate::net::copy_to_clipboard(&link);
+        crate::toast::push(
+            &self.toasts,
+            crate::toast::ToastKind::Info,
+            "Invite link copied",
+        );
+    }
+
     pub fn identity_cell(&self) -> Mutable<Identity> {
         self.identity.clone()
     }

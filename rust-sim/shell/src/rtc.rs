@@ -51,6 +51,14 @@ pub fn signaling_url() -> String {
     format!("{}/rtc", ws_scheme(&relay_base()))
 }
 
+/// Build the shareable `?join=` invite link: `base` (a serving origin, e.g. `relay_base()`) joined
+/// with `code` (a minted invite room code, see `net::mint_invite_code`). Pure string join, split out
+/// so it's unit-testable without `relay_base`'s thread-local/JS-eval plumbing (same reasoning as
+/// `ws_scheme`).
+pub fn invite_link(base: &str, code: &str) -> String {
+    format!("{base}/game/?join={code}")
+}
+
 /// The relay's plain-HTTP status/JSON page (same host+route as signaling; it answers JSON without the
 /// WebSocket upgrade header). The debug panel fetches this.
 pub fn status_url() -> String {
@@ -289,5 +297,13 @@ mod tests {
     #[test]
     fn scheme_missing_passes_through() {
         assert_eq!(ws_scheme("localhost:8080"), "localhost:8080");
+    }
+
+    #[test]
+    fn invite_link_joins_origin_and_code() {
+        assert_eq!(
+            invite_link("https://hafley.codes", "knee-a1b2c"),
+            "https://hafley.codes/game/?join=knee-a1b2c"
+        );
     }
 }

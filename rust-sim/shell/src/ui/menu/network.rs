@@ -97,6 +97,9 @@ impl Screen for Network {
                 if theme.button(ui, "Open lobby").clicked() {
                     out.push(Intent::OpenLobby);
                 }
+                if theme.button(ui, "Copy invite link").clicked() {
+                    out.push(Intent::CopyInviteLink);
+                }
             } else if theme.button(ui, "Leave match").clicked() {
                 out.push(Intent::LeaveMatch);
             }

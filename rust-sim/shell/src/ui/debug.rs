@@ -273,6 +273,7 @@ impl INode for DebugUi {
             let mut leave_match = false;
             let mut open_lobby_key: Option<String> = None;
             let mut join_key: Option<String> = None;
+            let mut copy_invite = false;
             out.retain(|intent| match intent {
                 Intent::OpenDebugPanel => {
                     open_panel = true;
@@ -296,6 +297,10 @@ impl INode for DebugUi {
                 }
                 Intent::PushSubscribe => {
                     push_enable(); // JS bridge (web-only); fires the browser permission prompt
+                    false
+                }
+                Intent::CopyInviteLink => {
+                    copy_invite = true;
                     false
                 }
                 _ => true,
@@ -325,6 +330,9 @@ impl INode for DebugUi {
             if let Some(key) = join_key {
                 self.my_lobby_key = Some(key.clone());
                 fighter.bind_mut().matchmake_room(&key);
+            }
+            if copy_invite {
+                fighter.bind_mut().invite();
             }
             self.router.apply(out, &cells);
         }

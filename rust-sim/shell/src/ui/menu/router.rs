@@ -283,6 +283,9 @@ pub enum Intent {
     JoinLobby(String),
     /// Web-push opt-in (shell-intercepted): the shell calls the JS bridge to run the subscribe flow.
     PushSubscribe,
+    /// Shareable quick-match invite (shell-intercepted): the shell mints a code, hosts it, and
+    /// copies the `?join=` link to the clipboard. See `KneeMan::invite`.
+    CopyInviteLink,
 }
 
 /// Wraps the pure [`Nav`] and interprets [`Intent`]s: nav edges go through `Nav::reduce`, app edges
@@ -343,6 +346,7 @@ impl Router {
             | Intent::LeaveMatch
             | Intent::OpenLobby
             | Intent::JoinLobby(_)
+            | Intent::CopyInviteLink
             | Intent::PushSubscribe => {}
         }
     }
