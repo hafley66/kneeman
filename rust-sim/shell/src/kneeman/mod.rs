@@ -1032,6 +1032,28 @@ impl KneeMan {
                     self.base_mut()
                         .draw_circle(c, 6.0, Color::from_rgb(0.80, 0.98, 1.0));
                 }
+                sim::ItemKind::TetrisDropper => {
+                    // TetrisGun's sibling: the same mini-O in a cooler hue, plus a small down
+                    // arrow so the two read as "lob" vs "drop" at a glance.
+                    let cell = 11.0;
+                    for (dx, dy) in [(0.0, 0.0), (cell, 0.0), (0.0, cell), (cell, cell)] {
+                        self.base_mut().draw_rect(
+                            Rect2::new(
+                                c + Vector2::new(dx - cell, dy - cell),
+                                Vector2::new(cell - 1.0, cell - 1.0),
+                            ),
+                            Color::from_rgb(0.40, 0.65, 0.95),
+                        );
+                    }
+                    self.base_mut()
+                        .draw_line_ex(
+                            c + Vector2::new(0.0, 8.0),
+                            c + Vector2::new(0.0, 20.0),
+                            Color::from_rgb(0.40, 0.65, 0.95),
+                        )
+                        .width(3.0)
+                        .done();
+                }
                 sim::ItemKind::None => {}
             }
         }

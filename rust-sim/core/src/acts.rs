@@ -9,7 +9,7 @@ use crate::{ac, drop_item, fire_gun, pair_mut, pickup_item, throw_item, SimState
 pub(crate) fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
     match act {
         Act::None => {}
-        Act::Fire { auto, aim } => fire_gun(n, idx, auto, aim, t),
+        Act::Fire { auto, aim, aim_y } => fire_gun(n, idx, auto, aim, aim_y, t),
         Act::Drop => drop_item(n, idx),
         Act::Throw { dir } => throw_item(n, idx, dir, t),
         Act::Pickup => pickup_item(n, idx, t),

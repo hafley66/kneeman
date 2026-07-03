@@ -287,7 +287,7 @@ pub enum SegClass {
 /// Per-stroke material. Plain `Copy` data stamped onto every node a tool lays, so "different pens →
 /// different surfaces" needs no new state shape — just a different `StrokeProps`. Lives on the path
 /// (and is editable per-tool via `DrawTool::props`).
-#[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct StrokeProps {
     pub stroke_life: i64, // frames the whole stroke survives after it's FINISHED, then it exits at once
     pub floor_tol: f32,   // |slope angle| ≤ this ⇒ Floor (radians)

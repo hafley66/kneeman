@@ -8,7 +8,7 @@ use crate::items::{behavior, wear};
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
     CharState, Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT,
-    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
+    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETRIS_CELL, TETROMINO_SHAPES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -154,7 +154,7 @@ impl ThrowItem {
 
 /// What an item slot is. `None` = empty slot. Add kinds freely; behavior dispatches by `match`
 /// (the "trait methods" are functions keyed on kind), config lives per-kind in Tune.
-#[derive(Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ItemKind {
     None,
     LaserGun,  // pickup weapon: hold + attack to fire LaserBolts until ammo runs out
@@ -169,6 +169,8 @@ pub enum ItemKind {
     AcCore, // AUTO-attaches on touch: body replaced by an Armored Core (boost + c-stick arm gun)
     Rocket, // straight-flying explosive (a bazooka round); detonates like a Bomb (shared blast)
     PlasmaBall, // slow fat energy shot (the AC cannon's round; any future cannon fires it too)
+    TetrisDropper, // TetrisGun's sibling: same permanent TETRIS-row piece, pure vertical drop
+            // spawned in front of the fighter instead of an arc lob (items/tetris_drop.rs)
 }
 
 /// A passive character mod, granted by picking up a badge item. Bitmask bits in
@@ -346,6 +348,14 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         tool: ToolKind::TrailPen, // unused
         stroke: 0,
     },
+    ItemCard {
+        kind: ItemKind::TetrisDropper,
+        name: "Tetris Dropper",
+        blurb: "drops a blocky boy flat, straight down right in front of you",
+        how: "attack: drop a block (stick up/down at fire picks the piece)",
+        tool: ToolKind::TrailPen, // unused: it's a gun
+        stroke: crate::StrokeRegistry::TETRIS_ROW,
+    },
 ];
 
 // --- items ---------------------------------------------------------------------------------------
@@ -355,6 +365,15 @@ const BOLT_R: f32 = 12.0; // laser bolt collision radius
 pub(crate) const ITEM_R: f32 = 30.0; // pickup reach: ground item within this of the body is grabbable
 const DROP_TOSS_X: f32 = 180.0; // forward velocity given to a dropped item
 const DROP_TOSS_Y: f32 = -120.0; // small upward pop on drop (negative = up); gravity arcs it down
+/// TetrisDropper spawn offset, facing side: one piece-width-ish ahead of the fighter's feet.
+const TETRIS_DROP_OFFSET_X: f32 = TETRIS_CELL * 2.5;
+/// TetrisDropper spawn height above the fighter's feet (negative-y-up): enough clearance for the
+/// tallest piece (the L/S shapes are 3 cells tall) to fall clear before any part crosses the floor.
+const TETRIS_DROP_ABOVE_Y: f32 = 200.0;
+/// A hair of initial downward velocity for a dropped piece -- `InkPath::traveling()` requires
+/// `vel != ZERO`, so a true zero would never enter `integrate_ink` at all and just hang there.
+/// This is well under one px/frame; gravity takes over from here exactly like the arc shot.
+const TETRIS_DROP_SEED_VY: f32 = 0.5;
 /// Vertical half-height of the pickup box: on the order of one platform-drop height (STAGE0's
 /// main floor -> side platform gap is 185px) so an item resting on a thin platform slightly
 /// above/below the body is still reachable, while the top platform (350px up) is not.
@@ -403,6 +422,8 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
         (ItemKind::InkGun, t.ink_spawn_weight), // drawn-shot gun spawns like the pen for now
         (ItemKind::WingsBadge, t.badge_spawn_weight),
         (ItemKind::AcCore, t.ac_spawn_weight),
+        // shares the arc gun's knob: a tetris-family drop is as likely as the tetris-family lob.
+        (ItemKind::TetrisDropper, t.tetris.spawn_weight),
     ];
     let total: f32 = table.iter().map(|&(_, w)| w.max(0.0)).sum();
     if total <= 0.0 {
@@ -443,7 +464,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
 fn fresh_gas(kind: ItemKind, t: &Tune) -> f32 {
     match kind {
         ItemKind::BobGun => t.bomb.ammo as f32,
-        ItemKind::TetrisGun => t.tetris.ammo as f32,
+        ItemKind::TetrisGun | ItemKind::TetrisDropper => t.tetris.ammo as f32,
         ItemKind::Pen | ItemKind::InkGun => t.ink_budget,
         ItemKind::WingsBadge | ItemKind::AcCore => 1.0, // consumed whole on attach
         _ => t.laser.ammo as f32,
@@ -519,7 +540,16 @@ pub(crate) fn nearest_pickup_reach(
 /// when spent. Laser fires a bolt (auto-fire = weak); the red gun lobs an arcing bomb.
 /// `auto` (held, not a fresh tap) marks a laser bolt weak via its `ammo` slot. `aim` is the
 /// unit c-stick direction from the intent scan (ItemLogic.aims), ZERO = fire along facing.
-pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, aim: Vector2, t: &Tune) {
+/// `aim_y` is the raw main-stick y at the press -- ignored by every gun except TetrisDropper,
+/// which quantizes it into a piece pick (`items::tetris_drop::shape_from_aim_y`).
+pub(crate) fn fire_gun(
+    n: &mut SimState,
+    idx: usize,
+    auto: bool,
+    aim: Vector2,
+    aim_y: f32,
+    t: &Tune,
+) {
     let holding = n.fighters[idx].holding;
     if holding < 0 {
         return;
@@ -531,7 +561,7 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, aim: Vector2, t
     }
     let cfg = match gun {
         ItemKind::BobGun => &t.bomb,
-        ItemKind::TetrisGun => &t.tetris,
+        ItemKind::TetrisGun | ItemKind::TetrisDropper => &t.tetris,
         _ => &t.laser,
     };
     let f = n.fighters[idx];
@@ -551,11 +581,12 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, aim: Vector2, t
         -1.0
     };
     let muzzle = f.pos + Vector2::new((HOLD_OFFSET.x + 20.0) * f.facing, HOLD_OFFSET.y);
-    if gun == ItemKind::TetrisGun {
+    if gun == ItemKind::TetrisGun || gun == ItemKind::TetrisDropper {
         // the shot IS ink: the piece claims a path slot (not an item slot) and is Traveling from
-        // birth — integrate_ink arcs it, stacks it, locks it into standable/strikeable terrain.
-        // Shape rolls off the sim's LCG so both peers lob the same piece. Spawn a bit above the
-        // muzzle so a tall piece's bottom edge starts clear of the floor it must cross to settle.
+        // birth — integrate_ink arcs/drops it, stacks it, locks it into standable/strikeable
+        // terrain. TetrisDropper is TetrisGun's sibling (items/tetris_drop.rs): same slot search,
+        // same tetromino table, same settle/bake path below -- only the fire-time shape pick and
+        // spawn geometry differ, branched right where they're used.
         // A full board evicts the OLDEST settled player stroke (never a baked stage stroke, never
         // ink mid-draw or in flight); if even that fails, keep the ammo — the shot never happened.
         let slot = n
@@ -571,14 +602,28 @@ pub(crate) fn fire_gun(n: &mut SimState, idx: usize, auto: bool, aim: Vector2, t
                     .map(|(i, _)| i)
             });
         let Some(slot) = slot else { return };
-        let shape = (next_rng(&mut n.rng) % TETROMINO_SHAPES as u64) as u8;
         let props = t.strokes.get(n.items[k].stroke);
-        // steep mortar lob (ink vel is px/frame); aimed fire tilts the lob, neutral matches
-        // the classic up-and-forward. Birth spin toward travel = the tumbling ball.
-        let vel = (dir * 0.8 + Vector2::new(0.0, -1.0)) * cfg.speed * DT;
-        let at = muzzle + Vector2::new(0.0, -40.0);
-        n.paths[slot] = tetromino_path(shape, at, vel, props, idx as i8, n.tick);
-        n.paths[slot].omega = dir_facing * 0.12;
+        n.paths[slot] = if gun == ItemKind::TetrisDropper {
+            // pure vertical drop, one piece-width ahead on the FACING side (not the aim stick --
+            // aim never turns the shot for this kind, only the piece pick does): a near-ZERO
+            // initial velocity, so integrate_ink's gravity is the only thing that ever touches
+            // vel.y -- vel.x stays 0 for the whole fall, i.e. a perfectly straight drop.
+            let shape = crate::items::tetris_drop::shape_from_aim_y(aim_y);
+            let at = f.pos + Vector2::new(TETRIS_DROP_OFFSET_X * f.facing, -TETRIS_DROP_ABOVE_Y);
+            let vel = Vector2::new(0.0, TETRIS_DROP_SEED_VY);
+            tetromino_path(shape, at, vel, props, idx as i8, n.tick)
+        } else {
+            // steep mortar lob (ink vel is px/frame); aimed fire tilts the lob, neutral matches
+            // the classic up-and-forward. Birth spin toward travel = the tumbling ball. Shape
+            // rolls off the sim's LCG so both peers lob the same piece. Spawn a bit above the
+            // muzzle so a tall piece's bottom edge starts clear of the floor it must cross.
+            let shape = (next_rng(&mut n.rng) % TETROMINO_SHAPES as u64) as u8;
+            let vel = (dir * 0.8 + Vector2::new(0.0, -1.0)) * cfg.speed * DT;
+            let at = muzzle + Vector2::new(0.0, -40.0);
+            let mut p = tetromino_path(shape, at, vel, props, idx as i8, n.tick);
+            p.omega = dir_facing * 0.12;
+            p
+        };
     } else if let Some(slot) = n.items.iter().position(|x| !x.active()) {
         let (kind, vel) = if gun == ItemKind::BobGun {
             // lob along the aim with the same up bias; gravity bends it into an arc.

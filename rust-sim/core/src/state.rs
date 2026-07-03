@@ -70,10 +70,13 @@ pub enum Act {
     None,
     /// held gun + attack: spawn its projectile. `auto` = held, not a fresh tap (weaker).
     /// `aim` = unit c-stick direction when the gun aims (ItemLogic.aims) and the stick is
-    /// deflected; ZERO = fire along facing.
+    /// deflected; ZERO = fire along facing. `aim_y` is the raw MAIN-stick y at the press
+    /// (`InputFrame.aim_y`, -1 up..+1 down) -- unused by most guns; TetrisDropper quantizes
+    /// it into a tetromino pick (items/tetris_drop.rs).
     Fire {
         auto: bool,
         aim: Vector2,
+        aim_y: f32,
     },
     Drop,   // held item + neutral grab: detach to the ground (the gentle toss)
     Pickup, // empty hands + attack over an item: claim it (else attack jabs)

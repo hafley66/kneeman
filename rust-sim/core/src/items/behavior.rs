@@ -22,6 +22,7 @@ use super::laser_gun::{LaserBoltKind, LaserGunKind};
 use super::pen::PenKind;
 use super::plasma::PlasmaBallKind;
 use super::rocket::RocketKind;
+use super::tetris_drop::TetrisDropperKind;
 use super::tetris_gun::TetrisGunKind;
 use super::wings::WingsBadgeKind;
 
@@ -172,6 +173,7 @@ pub(crate) fn spec_for(kind: ItemKind) -> ItemSpec {
         ItemKind::AcCore => AcCoreKind.spec(),
         ItemKind::Rocket => RocketKind.spec(),
         ItemKind::PlasmaBall => PlasmaBallKind.spec(),
+        ItemKind::TetrisDropper => TetrisDropperKind.spec(),
     }
 }
 

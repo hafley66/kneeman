@@ -453,7 +453,7 @@ fn firing_the_tetris_gun_spawns_a_piece_not_a_projectile() {
     n.items[k].owner = 0;
     n.fighters[0].holding = k as i8;
     let gas_before = n.items[k].gas;
-    crate::fire_gun(&mut n, 0, false, Vector2::ZERO, &t);
+    crate::fire_gun(&mut n, 0, false, Vector2::ZERO, 0.0, &t);
     assert_eq!(n.items[k].gas, gas_before - 1.0, "one piece of ammo spent");
     let piece = n
         .paths
@@ -493,7 +493,7 @@ fn full_board_evicts_the_oldest_stroke_and_a_dry_fire_keeps_ammo() {
         n.paths[i] = p;
     }
     let gas = n.items[k].gas;
-    crate::fire_gun(&mut n, 0, false, Vector2::ZERO, &t);
+    crate::fire_gun(&mut n, 0, false, Vector2::ZERO, 0.0, &t);
     assert_eq!(n.items[k].gas, gas - 1.0, "the shot happened: ammo spent");
     assert!(
         n.paths[5].traveling(),
@@ -522,7 +522,7 @@ fn full_board_evicts_the_oldest_stroke_and_a_dry_fire_keeps_ammo() {
         n2.paths[i] = p;
     }
     let gas2 = n2.items[k2].gas;
-    crate::fire_gun(&mut n2, 0, false, Vector2::ZERO, &t);
+    crate::fire_gun(&mut n2, 0, false, Vector2::ZERO, 0.0, &t);
     assert_eq!(
         n2.items[k2].gas, gas2,
         "dry fire against an un-evictable board keeps the ammo"

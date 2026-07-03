@@ -312,6 +312,7 @@ pub(crate) fn reduce_next_state(
                 } else {
                     Vector2::ZERO
                 },
+                aim_y: i.aim_y, // main stick, independent of the c-stick aim above
             };
         }
     } else if pickup_target.is_some() && (i.attack || grab || n.state == CharState::DashAttack) {

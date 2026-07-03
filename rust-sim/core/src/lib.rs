@@ -328,4 +328,6 @@ mod ship_tests;
 #[cfg(test)]
 mod teleport_tests;
 #[cfg(test)]
+mod tetris_drop_tests;
+#[cfg(test)]
 mod wings_wear_tests;
