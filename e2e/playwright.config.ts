@@ -10,6 +10,9 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
+  // ONE worker: every page joins the relay's single 'default' room, so two tests running at once
+  // cross-match each other's pages (fullyParallel:false alone only serializes within a file).
+  workers: 1,
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: [["list"]],

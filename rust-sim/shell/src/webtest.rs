@@ -31,6 +31,9 @@ thread_local! {
     // Set once at boot if `autofind` or `script` was present. Gates the per-tick `window.__smash`
     // refresh so normal play never pays for an eval call it didn't ask for.
     static TEST_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // `?dumpstate=1`: also publish the raw bincode SimState (base64) into `__smash.state` while
+    // Running -- a desync debugging aid so a harness can byte-diff two peers, not a test surface.
+    static DUMP_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The scripted frame for `tick`, or `None` if nothing covers it -- the caller then falls back to
@@ -54,6 +57,9 @@ pub(crate) fn boot() -> bool {
     let script = query_param("script");
     if let Some(b64) = script.as_ref() {
         install_script(b64);
+    }
+    if query_param("dumpstate").as_deref() == Some("1") {
+        DUMP_STATE.with(|t| t.set(true));
     }
     if autofind || script.is_some() {
         TEST_MODE.with(|t| t.set(true));
@@ -146,18 +152,51 @@ fn frame_from_dict(d: &Dictionary) -> InputFrame {
     }
 }
 
+/// Publish a debug JSON object at `window.__smash.debug` (dumpstate-gated, desync forensics).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn debug_json(json: &str) {
+    if DUMP_STATE.with(|t| t.get()) {
+        crate::net::js_eval(&format!(
+            "window.__smash=window.__smash||{{}};window.__smash.debug={json};"
+        ));
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn debug_json(_json: &str) {}
+
 /// Refresh `window.__smash = {tick, checksum, phase}`. Called once per physics tick while
 /// `test_mode()` is armed; a no-op call is one JS eval of a short literal, cheap enough that this
 /// doesn't need its own finer-grained gate.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn refresh(tick: u64, phase: &str, state: &SimState) {
+pub(crate) fn refresh(tick: u64, phase: &str, running: bool, state: &SimState) {
     let bytes = bincode::serialize(state).expect("serialize SimState for the __smash checksum");
     let digest = crate::sim::world::asset_id(&bytes).0;
     let checksum = crate::godot_store::hex32(&digest);
+    // `at[tick]` pins a checksum to its tick: the harness compares peers AT THE SAME tick (the
+    // live `checksum` field alone races -- each page reads it at whatever tick its poll resolved
+    // on, and `tick` is serialized inside SimState, so cross-tick values can never match). Only
+    // the Running phase records, and any phase change WIPES the map: the offline boot sim counts
+    // ticks too, and session start resets SimState to spawn, so without the wipe the map holds a
+    // per-page blend of offline-era and net-era values at the same tick numbers. Rolling 600-tick
+    // window keeps a long armed session from growing the map without bound.
+    let mut record = if running {
+        format!("window.__smash.at[{tick}]='{checksum}';delete window.__smash.at[{tick}-600];")
+    } else {
+        String::new()
+    };
+    // Pinned to every 60th tick (same-tick states are the only comparable ones, and rollback
+    // catch-up skips ticks, so peers intersect their stateAt maps like they do `at`).
+    if running && tick % 60 == 0 && DUMP_STATE.with(|t| t.get()) {
+        let b64 = godot::classes::Marshalls::singleton()
+            .raw_to_base64(&PackedByteArray::from(bytes.as_slice()));
+        record.push_str(&format!(
+            "window.__smash.stateAt=window.__smash.stateAt||{{}};window.__smash.stateAt[{tick}]='{b64}';"
+        ));
+    }
     let code = format!(
-        "window.__smash=window.__smash||{{}};window.__smash.tick={tick};window.__smash.checksum='{checksum}';window.__smash.phase='{phase}';"
+        "window.__smash=window.__smash||{{at:{{}}}};if(window.__smash.phase!=='{phase}')window.__smash.at={{}};window.__smash.tick={tick};window.__smash.checksum='{checksum}';window.__smash.phase='{phase}';{record}"
     );
     crate::net::js_eval(&code);
 }
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn refresh(_tick: u64, _phase: &str, _state: &SimState) {}
+pub(crate) fn refresh(_tick: u64, _phase: &str, _running: bool, _state: &SimState) {}

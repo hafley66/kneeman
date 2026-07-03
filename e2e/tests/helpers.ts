@@ -44,12 +44,27 @@ export function waitForTick(page: Page, n: number, timeoutMs = 60_000): Promise<
   ) as unknown as Promise<void>;
 }
 
-/** Reads `window.__smash.checksum` (64-char blake3 hex of the bincode SimState) off a loaded
- * page, or null when the hook is absent -- callers must assert non-null BEFORE comparing, so two
- * hook-less pages can never "agree". */
-export function readChecksum(page: Page): Promise<string | null> {
+/** Reads the whole `window.__smash.at` map: tick -> 64-char blake3 hex of the bincode SimState AT
+ * that tick (rolling ~600-tick window). Peers are only comparable at the SAME tick (`tick` is
+ * serialized inside SimState), and an exact tick can be MISSING on a page: the hook publishes once
+ * per physics frame, and rollback catch-up can advance several sim ticks in one frame, skipping
+ * numbers. Callers intersect two maps and compare at a common tick instead of assuming one. */
+export function readChecksumMap(page: Page): Promise<Record<string, string>> {
   return page.evaluate(
-    (key) => (window as unknown as Record<string, { checksum?: string }>)[key]?.checksum ?? null,
+    (key) => (window as unknown as Record<string, { at?: Record<string, string> }>)[key]?.at ?? {},
     SMASH_GLOBAL,
   );
+}
+
+/** Newest tick at or above `minTick` recorded by BOTH maps, or null when the windows never
+ * overlap (which itself is a failure: both pages were driven past minTick before reading). */
+export function newestCommonTick(
+  a: Record<string, string>,
+  b: Record<string, string>,
+  minTick: number,
+): number | null {
+  const common = Object.keys(a)
+    .map(Number)
+    .filter((t) => t >= minTick && b[t] !== undefined);
+  return common.length ? Math.max(...common) : null;
 }

@@ -127,7 +127,20 @@ impl KneeMan {
     pub(super) fn publish_webtest(&mut self) {
         if crate::webtest::test_mode() {
             let s = self.state.get();
-            crate::webtest::refresh(s.tick, Self::phase_name(self.phase), &s);
+            crate::webtest::refresh(
+                s.tick,
+                Self::phase_name(self.phase),
+                self.phase == Phase::Running,
+                &s,
+            );
+            crate::webtest::debug_json(&format!(
+                r#"{{"peer_char":{},"charsel0":{},"handle":{},"char0":{},"char1":{}}}"#,
+                self.peer_char.map(|c| c as i64).unwrap_or(-1),
+                self.charsel.get_cloned()[0],
+                self.local_handle,
+                s.fighters[0].char_id,
+                s.fighters[1].char_id,
+            ));
         }
     }
 
