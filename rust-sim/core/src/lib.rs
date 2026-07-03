@@ -315,3 +315,5 @@ mod grab_tests;
 mod mover_tests;
 #[cfg(test)]
 mod ship_tests;
+#[cfg(test)]
+mod teleport_tests;

@@ -365,6 +365,55 @@ pub fn set_ground(f: &mut Fighter, owner: SurfOwner) {
     }
 }
 
+/// Continuity guarantee for the grounded-ink/platform pin -- the bug class behind dd91584
+/// (ship-hull teleport), 677b8b5 (bowl air-walk), and every future instance: a fighter grounded
+/// before AND after one step cannot have its y move by more than one continuity step (`step_max`,
+/// plus a small epsilon for float slop). A branch that pins y unconditionally to "the floor at x"
+/// instead of "the floor under my feet" reopens this bug; this trips on every native test run
+/// (release: `debug_assert!` compiles out, zero cost).
+pub(crate) fn assert_grounded_continuity(
+    grounded_before: bool,
+    grounded_after: bool,
+    dy: f32,
+    step_max: f32,
+) {
+    debug_assert!(
+        !(grounded_before && grounded_after) || dy.abs() <= step_max + 1.0,
+        "grounded-step teleport: y moved {} px in one frame (> {} + 1 continuity bound) while \
+         grounded before and after",
+        dy.abs(),
+        step_max
+    );
+}
+
+/// True when `pos` sits within `tol` px of SOME real Floor surf spanning its x, across the WHOLE
+/// soup (every platform + every ink path). A fighter reported grounded (`ground_plat`/`ground_ink`
+/// >= 0) must satisfy this every frame -- catches DRIFT bugs too (677b8b5: y held frozen while x
+/// walked past the real surface into open air), not just single-frame teleports, since the real
+/// surface and the held y diverge past `tol` within a few frames even with no single big jump.
+pub(crate) fn on_real_floor(pos: Vector2, surfs: &[Surf], tol: f32) -> bool {
+    surfs.iter().any(|s| {
+        if s.kind != SurfKind::Floor {
+            return false;
+        }
+        let (a, b) = if s.a.x <= s.b.x {
+            (s.a, s.b)
+        } else {
+            (s.b, s.a)
+        };
+        if pos.x < a.x || pos.x > b.x {
+            return false;
+        }
+        let span = b.x - a.x;
+        let y = if span < 1e-3 {
+            a.y.min(b.y)
+        } else {
+            a.y + (b.y - a.y) * (pos.x - a.x) / span
+        };
+        (pos.y - y).abs() <= tol
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

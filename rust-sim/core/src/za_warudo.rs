@@ -3,15 +3,18 @@
 //! combat is NOT here (that is `resolve_combat` in `lib`). Named for the frame-freeze: time stops,
 //! every fighter is re-derived, then the world moves again. ZA WARUDO.
 
-use crate::body::{set_ground, sweep_floors, sweep_walls, touch_refresh, Soup};
+use crate::body::{
+    assert_grounded_continuity, on_real_floor, set_ground, sweep_floors, sweep_walls,
+    touch_refresh, Soup,
+};
 use crate::geo;
 use crate::{
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, grab_ledge,
-    ink_floor_y_at, ink_floor_y_near, is_special, move_toward, nearest_pickup, out_of_bounds,
-    respawn, run_special, sign, try_special, Act, Action, Badge, CharState, Fighter, InkPath,
-    InputFrame, Item, Lane, ThrowDir, Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H,
-    ECB_HALF_W, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X,
-    MAX_DRAWN, MAX_ITEMS, MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
+    ink_floor_y_near, is_special, move_toward, nearest_pickup, out_of_bounds, respawn, run_special,
+    sign, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame, Item, Lane,
+    ThrowDir, Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
+    FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS,
+    MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
@@ -24,7 +27,7 @@ const SLOPE_SLIDE_ACCEL: f32 = 900.0;
 /// stroke (the ship hull). Bounding the step kills the ship-top teleport (plans/ac-ship-backlog.md
 /// item 2): a big DROP means you walked off the rim over the cockpit opening (fall in with gravity),
 /// a big RISE means the far dome/rim is beyond a wall (don't climb onto it — let the wall block x).
-const INK_STEP_MAX: f32 = 64.0;
+pub(crate) const INK_STEP_MAX: f32 = 64.0;
 
 /// Frames an airborne wall contact stays convertible into a walljump. Re-arms on every fresh
 /// touch, so hugging a wall keeps the window live; spent (zeroed) by the jump itself.
@@ -1213,6 +1216,10 @@ fn integrate_collide(
 ) {
     let soup = Soup::collect(paths); // platforms + stage walls + classified ink, ONE soup
     let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
+                             // for the continuity invariant below: "grounded" means a ground-pinning branch actually runs
+                             // this call -- `ground_plat`/`ground_ink` alone can be stale (e.g. a fresh jump leaves them
+                             // set until the next landing), so airborne/ledge states must win over the raw fields.
+    let grounded_before = !airborne(n.state) && !is_ledge(n.state) && n.ground_plat >= 0;
     if airborne(n.state) {
         n.pos += n.vel * DT;
 
@@ -1271,17 +1278,20 @@ fn integrate_collide(
             }
         } else if n.ground_ink >= 0 {
             // special launched while standing on ink: ground_plat reads 0 there (the "grounded"
-            // convention from the ink landing), so pin to the INK surface, not PLATFORMS[0] — the
-            // platform pin below teleported you to the stage floor and back. Ink gone mid-move:
-            // fall out as an aerial special.
+            // convention from the ink landing), so pin to the INK surface, not PLATFORMS[0]. Same
+            // discontinuity hazard as the WALK arm below: `ink_floor_y_at` always hands back the
+            // HIGHEST walkable point spanning x, so pressing B just under the ship hull's underside
+            // re-derived "the floor at my x" as the dome overhead and snapped there instantly (the
+            // B-under-the-hull teleport). Anchor on `prev_y` with the same INK_STEP_MAX continuity
+            // bound as the walk arm; past it (or the ink decayed out) fall out as an aerial special.
             let p = paths[n.ground_ink as usize];
             n.pos.x += n.vel.x * DT;
-            match ink_floor_y_at(&p, n.pos.x) {
-                Some(y) => {
+            match ink_floor_y_near(&p, n.pos.x, prev_y) {
+                Some(y) if (y - prev_y).abs() <= INK_STEP_MAX => {
                     n.pos.y = y;
                     n.vel.y = 0.0;
                 }
-                None => {
+                _ => {
                     n.ground_ink = -1;
                     n.ground_plat = -1;
                 }
@@ -1389,6 +1399,9 @@ fn integrate_collide(
             }
         }
     }
+    // snapshot for the on-real-floor invariant below: BEFORE the wall sweep's flush-clamp can nudge
+    // x a hair off the x the ground branch above actually resolved y for.
+    let pos_after_ground = n.pos;
 
     // walls: one swept pass over every Wall surf — the stage's side faces and drawn ink
     // are the same rows now. The leading ECB side vert pins flush; a launched (tumbling)
@@ -1416,6 +1429,20 @@ fn integrate_collide(
     if !airborne(n.state) {
         n.autohop_aerial = false;
     }
+
+    // teleport-class guarantee (see body::assert_grounded_continuity / on_real_floor docs).
+    let grounded_after = !airborne(n.state) && !is_ledge(n.state) && n.ground_plat >= 0;
+    assert_grounded_continuity(
+        grounded_before,
+        grounded_after,
+        n.pos.y - prev_y,
+        INK_STEP_MAX,
+    );
+    debug_assert!(
+        !grounded_after || on_real_floor(pos_after_ground, soup.surfs(), 1.5),
+        "grounded fighter at {:?} has no real floor surf under it (drift/float bug)",
+        n.pos
+    );
 }
 
 // ---- FSM-local helpers (relocated from lib: used only by reduce_next_state) ----
