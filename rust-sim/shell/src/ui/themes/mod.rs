@@ -10,8 +10,11 @@ pub trait Theme {
     /// Install a global egui stylesheet (run once at ctx setup). Default: keep egui's defaults.
     fn install(&self, _ctx: &egui::Context) {}
 
-    /// A titled top-level container, centered on screen. `add` fills the body below the title bar.
-    fn window(&self, ctx: &egui::Context, title: &str, add: impl FnOnce(&mut egui::Ui));
+    /// A titled top-level container, centered on screen and clamped to fit the viewport. `add` fills
+    /// the body below the title bar; its `egui::Vec2` argument is the room left for that body after
+    /// the clamp and the title bar are accounted for, so the caller can decide compact vs. roomy
+    /// layout and bound its own scroll areas without re-deriving the chrome's fixed costs.
+    fn window(&self, ctx: &egui::Context, title: &str, add: impl FnOnce(&mut egui::Ui, egui::Vec2));
 
     /// A modal dialog: scrim over the base, centered framed body. `add` fills it.
     fn dialog(&self, ctx: &egui::Context, title: &str, add: impl FnOnce(&mut egui::Ui));

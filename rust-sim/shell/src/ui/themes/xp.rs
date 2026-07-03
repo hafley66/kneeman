@@ -15,11 +15,29 @@ pub const BEVEL_LO: Color32 = Color32::from_rgb(0x91, 0x8E, 0x78); // button sha
 pub const RAIL_HOVER: Color32 = Color32::from_rgb(0xEF, 0xF3, 0xFF); // nav hover wash
 pub const RAIL_SEL: Color32 = Color32::from_rgb(0xFF, 0xE9, 0x9E); // current-page highlight
 
+/// Gap kept between the window and the viewport edge, in every clamp axis, so the beveled frame
+/// never touches the screen border even at the clamp's tightest.
+const VIEWPORT_MARGIN: f32 = 24.0;
+/// Fixed chrome height inside the frame that isn't the caller's body: the title bar (26px, see
+/// `title_bar`) plus the spacer drawn right after it in `frame_window`.
+const TITLE_CHROME_H: f32 = 26.0 + 8.0;
+/// The frame's own left+right inner margin (3px each, see `frame_window`'s `Margin`), subtracted
+/// from the clamped outer width to get the body's usable width.
+const FRAME_MARGIN_W: f32 = 3.0 + 3.0;
+/// The frame's own bottom inner margin (10px, see `frame_window`'s `Margin`), subtracted from the
+/// clamped outer height to get the body's usable height.
+const FRAME_MARGIN_BOTTOM: f32 = 10.0;
+
 /// The XP theme as a unit value. Carries no state.
 pub struct Xp;
 
 impl super::Theme for Xp {
-    fn window(&self, ctx: &egui::Context, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    fn window(
+        &self,
+        ctx: &egui::Context,
+        title: &str,
+        add: impl FnOnce(&mut egui::Ui, egui::Vec2),
+    ) {
         frame_window(ctx, "xp_win", title, Order::Middle, add);
     }
 
@@ -33,7 +51,14 @@ impl super::Theme for Xp {
                 ui.painter()
                     .rect_filled(screen, 0.0, Color32::from_black_alpha(120));
             });
-        frame_window(ctx, "xp_dialog", title, Order::Foreground, add);
+        // Dialog bodies don't need the body-size hint (they're small, fixed-shape confirms).
+        frame_window(
+            ctx,
+            "xp_dialog",
+            title,
+            Order::Foreground,
+            |ui, _body_max| add(ui),
+        );
     }
 
     fn button(&self, ui: &mut egui::Ui, label: &str) -> egui::Response {
@@ -50,17 +75,37 @@ impl super::Theme for Xp {
 ///
 /// `area_id` is a stable string key for the egui Area; it must NOT include the route title so
 /// that widget IDs remain stable across route changes (otherwise focus resets on every nav).
+///
+/// Clamped to the viewport: the whole frame's outer size is capped to `content_rect()` shrunk by
+/// [`VIEWPORT_MARGIN`] on every side, via `ui.set_max_width`/`set_max_height` on the Area's own ui
+/// *before* the `Frame::show` call, so the cap propagates into the frame's inner content ui (see
+/// `Frame::begin`, which derives its child's `max_rect` from `ui.available_rect_before_wrap()`).
+/// `.constrain_to` is a belt-and-suspenders backstop: egui's own Area constrain only re-clamps
+/// during the first invisible sizing pass, then trusts the previous frame's cached size, so it is
+/// not sufficient alone against a caller whose content ignores the max-width/height hint.
+/// `add` receives the room left for its body (below the title bar, inside the margins) so the
+/// caller can pick compact vs. roomy layout and bound its own `ScrollArea` -- overflowing page
+/// content should scroll in there, not grow this window past the clamp.
 fn frame_window(
     ctx: &egui::Context,
     area_id: &'static str,
     title: &str,
     order: Order,
-    add: impl FnOnce(&mut egui::Ui),
+    add: impl FnOnce(&mut egui::Ui, egui::Vec2),
 ) {
+    let screen = ctx.content_rect();
+    let max_outer = egui::vec2(
+        (screen.width() - VIEWPORT_MARGIN * 2.0).max(240.0),
+        (screen.height() - VIEWPORT_MARGIN * 2.0).max(160.0),
+    );
+
     egui::Area::new(egui::Id::new(area_id))
         .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .order(order)
+        .constrain_to(screen)
         .show(ctx, |ui| {
+            ui.set_max_width(max_outer.x);
+            ui.set_max_height(max_outer.y);
             egui::Frame::NONE
                 .fill(FACE)
                 .stroke(Stroke::new(1.0_f32, FRAME))
@@ -90,10 +135,16 @@ fn frame_window(
                     ui.visuals_mut().text_cursor.stroke.color = INK;
                     ui.visuals_mut().selection.bg_fill = TITLE_TOP;
                     ui.visuals_mut().selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
-                    ui.set_min_width(380.0);
+                    // Never demand more than the clamp allows -- on a tiny viewport this pin used
+                    // to force the frame wider than the screen (the overflow bug this all fixes).
+                    ui.set_min_width(380.0_f32.min(max_outer.x));
                     title_bar(ui, title);
                     ui.add_space(8.0);
-                    add(ui);
+                    let body_max = egui::vec2(
+                        (max_outer.x - FRAME_MARGIN_W).max(200.0),
+                        (max_outer.y - TITLE_CHROME_H - FRAME_MARGIN_BOTTOM).max(120.0),
+                    );
+                    add(ui, body_max);
                 });
         });
 }

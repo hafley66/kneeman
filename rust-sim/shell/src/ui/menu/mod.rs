@@ -15,6 +15,30 @@ mod rules;
 use crate::ui::themes::Theme;
 use router::{Dialog, DialogState, Intent, MenuCells, MenuCtx, Route, Router};
 
+/// One entry per page: shared by the roomy left rail and the compact breadcrumb's root "jump"
+/// combo, so the two nav surfaces can never drift out of sync with each other.
+const NAV: &[(Route, &str)] = &[
+    (Route::Items, "Items"),
+    (Route::Charss, "Characters"),
+    (Route::Rules, "Rules"),
+    (Route::Background, "Background"),
+    (Route::Feel, "Feel"),
+    (Route::Controls, "Controls"),
+    (Route::Network, "Network"),
+];
+
+/// Below this body width, drop the left rail for a breadcrumb: `132` (rail) + `248` (body
+/// `set_min_width`) + ~6px frame inner margin + ~16px inter-column spacing (two default 8px
+/// gaps either side of the separator) totals ~410px of unavoidable roomy-mode width, so anything
+/// tighter than this is already clipping the rail or squeezing the body under its own floor.
+/// The threshold sits ~50px above that floor for breathing room rather than an exact hair-trigger.
+const COMPACT_WIDTH: f32 = 460.0;
+/// Below this body height, prefer compact layout too: the roomy chrome alone (top bar row ~30px +
+/// separator + the 7-entry-plus-Debug-plus-Resume rail at ~22px/row) already runs ~230-260px
+/// before a single page widget is drawn, and a page needs real room beyond that to read as
+/// comfortable rather than "technically scrolls". 560px leaves ~300px for page content.
+const COMPACT_HEIGHT: f32 = 560.0;
+
 /// A page body. Generic over the theme so screens draw their buttons through it (still monomorphized).
 pub trait Screen {
     fn view<T: Theme>(&self, ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>);
@@ -78,12 +102,27 @@ pub fn menu<T: Theme>(
         local_handle,
     };
 
-    theme.window(ctx, title_of(loc.base), |ui| {
+    // Real (non-sentinel) history entries, paired with their true stack index so a breadcrumb
+    // click can report `Intent::PopTo(idx)` against the same slice `Router::history` returns. The
+    // very first entry is always the `Closed` base recorded before the menu was ever opened (see
+    // `Nav::push`) -- it has no title and isn't a page, so it never gets a crumb.
+    let real_crumbs: Vec<(usize, Route)> = router
+        .history()
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !matches!(r, Route::Closed))
+        .map(|(i, &r)| (i, r))
+        .collect();
+
+    theme.window(ctx, title_of(loc.base), |ui, body_max| {
+        let compact = body_max.x < COMPACT_WIDTH || body_max.y < COMPACT_HEIGHT;
+
         // Top bar: condensed netplay status + a Find/Leave shortcut + a jump to the lobby page on the
         // left; the tiny build stamp stays pinned right. Present on every page so match state and the
-        // quick-match button are one glance away without navigating to Network.
+        // quick-match button are one glance away without navigating to Network. In compact mode the
+        // pill and the button pair stack onto their own rows instead of fighting for one wide row.
         ui.horizontal(|ui| {
-            top_bar(ui, theme, &cx, out);
+            top_bar(ui, theme, &cx, out, compact);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                 ui.label(
                     egui::RichText::new(format!("build {}", env!("BUILD_HASH")))
@@ -92,18 +131,41 @@ pub fn menu<T: Theme>(
                 );
             });
         });
-        ui.separator();
-        ui.horizontal_top(|ui| {
-            ui.vertical(|ui| {
-                ui.set_width(132.0);
-                rail(ui, theme, &cx, out);
-            });
+
+        // Breadcrumb: the only nav in compact mode (so it always renders there), and a "how did I
+        // get here" strip once roomy mode's rail has actually been navigated away from the landing
+        // page (stack depth > 1, i.e. at least one real crumb).
+        if compact || !real_crumbs.is_empty() {
             ui.separator();
-            ui.vertical(|ui| {
-                ui.set_min_width(248.0);
-                render_base(loc.base, ui, theme, &cx, out);
+            breadcrumb(ui, theme, &real_crumbs, loc.base, out, compact);
+        }
+        ui.separator();
+
+        if compact {
+            egui::ScrollArea::vertical()
+                .id_salt("menu_body_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    render_base(loc.base, ui, theme, &cx, out);
+                });
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(132.0);
+                    rail(ui, theme, &cx, out);
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.set_min_width(248.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("menu_body_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            render_base(loc.base, ui, theme, &cx, out);
+                        });
+                });
             });
-        });
+        }
     });
 
     if let Some(ds) = loc.dialog {
@@ -115,7 +177,17 @@ pub fn menu<T: Theme>(
 /// offline, leading dot = live channel health) reads the same data as the Network page's chip, then a
 /// Find/Leave quick-match button and a jump to the Network page for lobby selection. `out`-only, so it
 /// routes through the same shell interception as the Network screen's buttons.
-fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
+///
+/// Roomy: pill + both buttons share one row (the original layout). Compact: the pill drops to its
+/// own row and the buttons pair stacks onto the next, so this strip never forces the window wider
+/// than the page body does -- a split pair rather than one ever-growing row.
+fn top_bar<T: Theme>(
+    ui: &mut egui::Ui,
+    theme: &T,
+    cx: &MenuCtx,
+    out: &mut Vec<Intent>,
+    compact: bool,
+) {
     let net = cx.net;
     let offline = net.phase == "offline";
     // Dot = channel health at a glance: green once the data channel is live, amber while it negotiates.
@@ -132,7 +204,7 @@ fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<I
         egui::Color32::from_rgb(40, 140, 80)
     };
 
-    ui.horizontal(|ui| {
+    let pill = |ui: &mut egui::Ui| {
         egui::Frame::NONE
             .fill(fill)
             .corner_radius(egui::CornerRadius::same(6))
@@ -158,7 +230,8 @@ fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<I
                         .color(egui::Color32::WHITE),
                 );
             });
-
+    };
+    let buttons = |ui: &mut egui::Ui, out: &mut Vec<Intent>| {
         // Quick-match shortcut: Find when offline, Leave once in a match.
         if offline {
             if theme.button(ui, "⚔ Find match").clicked() {
@@ -171,20 +244,23 @@ fn top_bar<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<I
         if !matches!(cx.route, Route::Network) && theme.button(ui, "🌐 Lobbies").clicked() {
             out.push(Intent::Nav(Route::Network));
         }
-    });
+    };
+
+    if compact {
+        ui.vertical(|ui| {
+            pill(ui);
+            ui.horizontal(|ui| buttons(ui, out));
+        });
+    } else {
+        ui.horizontal(|ui| {
+            pill(ui);
+            buttons(ui, out);
+        });
+    }
 }
 
 /// Left task-pane: one entry per page, the current one highlighted, plus a resume row.
 fn rail<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
-    const NAV: &[(Route, &str)] = &[
-        (Route::Items, "Items"),
-        (Route::Charss, "Characters"),
-        (Route::Rules, "Rules"),
-        (Route::Background, "Background"),
-        (Route::Feel, "Feel"),
-        (Route::Controls, "Controls"),
-        (Route::Network, "Network"),
-    ];
     let mut first_resp: Option<egui::Response> = None;
     let mut sel_resp: Option<egui::Response> = None;
     for &(r, label) in NAV {
@@ -223,6 +299,50 @@ fn rail<T: Theme>(ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Inte
 /// Whether `nav`'s rail entry should look active given the current route (CharEdit -> Characters).
 fn same_page(cur: Route, nav: Route) -> bool {
     cur == nav || matches!((cur, nav), (Route::CharEdit { .. }, Route::Charss))
+}
+
+/// Nav trail: "Menu › Characters › Edit P1". A root combo standing in for the rail (so compact
+/// mode, where this is the *only* nav, keeps full page-jump access without a second widget
+/// framework), then one clickable crumb per real history entry, then the current page as plain
+/// (non-clickable) text. `real_crumbs` is `(true stack index, route)` so a click reports
+/// `Intent::PopTo(idx)` straight against `Router::history`'s own indexing -- see `menu`'s
+/// `real_crumbs` computation, which already dropped the un-titled `Route::Closed` sentinel.
+///
+/// `compact` gates the focus bootstrap only: in roomy mode the rail (drawn right below this) is
+/// still the authoritative landing spot for arrow-key/gamepad focus (see its own bootstrap at the
+/// end of `rail`), so this must not steal it there. In compact mode `rail` never runs, so this is
+/// the only widget left to bootstrap onto.
+fn breadcrumb<T: Theme>(
+    ui: &mut egui::Ui,
+    theme: &T,
+    real_crumbs: &[(usize, Route)],
+    current: Route,
+    out: &mut Vec<Intent>,
+    compact: bool,
+) {
+    ui.horizontal_wrapped(|ui| {
+        let root = egui::ComboBox::from_id_salt("menu_breadcrumb_root")
+            .selected_text("Menu")
+            .show_ui(ui, |ui| {
+                for &(r, label) in NAV {
+                    if ui.selectable_label(same_page(current, r), label).clicked() {
+                        out.push(Intent::Nav(r));
+                    }
+                }
+            });
+        for &(idx, r) in real_crumbs {
+            ui.label("›");
+            if theme.button(ui, title_of(r)).clicked() {
+                out.push(Intent::PopTo(idx));
+            }
+        }
+        ui.label("›");
+        ui.label(egui::RichText::new(title_of(current)).strong());
+
+        if compact && ui.ctx().memory(|m| m.focused()).is_none() {
+            root.response.request_focus();
+        }
+    });
 }
 
 fn render_base<T: Theme>(

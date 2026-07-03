@@ -19,8 +19,20 @@ impl super::Theme for Dark {
         apply(ctx);
     }
 
-    fn window(&self, ctx: &egui::Context, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-        egui::Window::new(title).show(ctx, |ui| add(ui));
+    fn window(
+        &self,
+        ctx: &egui::Context,
+        title: &str,
+        add: impl FnOnce(&mut egui::Ui, egui::Vec2),
+    ) {
+        // egui::Window already clamps its max size against the viewport on every layout pass (not
+        // just a first invisible frame like Area's `constrain`), so it needs no extra clamp here.
+        // This impl is unused by the pause menu (which always draws through `Xp`) but is kept
+        // trait-complete; `ui.available_size()` stands in for `Xp`'s body-size hint.
+        egui::Window::new(title).show(ctx, |ui| {
+            let size = ui.available_size();
+            add(ui, size);
+        });
     }
 
     fn dialog(&self, ctx: &egui::Context, title: &str, add: impl FnOnce(&mut egui::Ui)) {

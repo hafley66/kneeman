@@ -18,7 +18,7 @@ use crate::sim::{self, ItemKind, SimState, StrokeId, ToolKind, Tune};
 // ============================ pure nav reducer (extractable crate) ============================
 
 /// The base page. `CharEdit` carries its slot the way a URL path carries a positional param.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Closed, // in game; the menu is not shown
     Items,
@@ -58,6 +58,11 @@ pub enum NavCmd {
     Esc, // context-sensitive: cancel dialog, else close the menu, else open it (to the last page)
     Push(Route),
     Back,
+    /// Pop straight to a given index in the history stack (a breadcrumb click): the route at
+    /// `history[idx]` becomes the new base, and the stack is truncated to `history[0..idx]`, same
+    /// as pressing `Back` `history.len() - idx` times but in one reducer step. A no-op if `idx` is
+    /// out of range (defensive; the UI never emits one -- the current page's crumb isn't clickable).
+    PopTo(usize),
     OpenDialog(Dialog),
     Confirm, // fire the open dialog
     CancelDialog,
@@ -101,6 +106,13 @@ impl Nav {
         self.loc
     }
 
+    /// The history stack below the current base, oldest first (index 0 is the earliest page still
+    /// on the stack). Read-only: a breadcrumb renders one crumb per entry and reports clicks back
+    /// as [`NavCmd::PopTo`] indices into this same slice, so the two stay in lockstep by construction.
+    pub fn history(&self) -> &[Route] {
+        &self.history
+    }
+
     /// Apply one nav command. Pure: mutates only `self`, returns any dialog that passed its gate.
     pub fn reduce(&mut self, cmd: NavCmd) -> NavOut {
         match cmd {
@@ -120,6 +132,10 @@ impl Nav {
             }
             NavCmd::Back => {
                 self.back();
+                NavOut::None
+            }
+            NavCmd::PopTo(idx) => {
+                self.pop_to(idx);
                 NavOut::None
             }
             NavCmd::OpenDialog(d) => {
@@ -151,6 +167,21 @@ impl Nav {
             Some(Route::Closed) | None => self.close(),
             Some(base) => self.loc = Location { base, dialog: None },
         }
+    }
+
+    /// Pop straight to `history[idx]`: it becomes the new base, the stack truncates to
+    /// `history[0..idx]` (dropping `idx` itself along with everything after it, mirroring how
+    /// `back` drops the popped entry), and any open dialog is dismissed. Out-of-range `idx` is a
+    /// no-op rather than a panic -- see [`NavCmd::PopTo`].
+    fn pop_to(&mut self, idx: usize) {
+        let Some(&target) = self.history.get(idx) else {
+            return;
+        };
+        self.history.truncate(idx);
+        self.loc = Location {
+            base: target,
+            dialog: None,
+        };
     }
 
     /// Dismiss the menu: remember the page for the next open, drop the history.
@@ -206,6 +237,8 @@ pub enum Intent {
     Esc,
     Nav(Route),
     Back,
+    /// A breadcrumb crumb click: pop straight to `history[idx]`. See [`NavCmd::PopTo`].
+    PopTo(usize),
     OpenDialog(Dialog),
     DialogConfirm,
     DialogCancel,
@@ -249,6 +282,11 @@ impl Router {
         self.nav.location()
     }
 
+    /// The nav history stack, for drawing a breadcrumb. See [`Nav::history`].
+    pub fn history(&self) -> &[Route] {
+        self.nav.history()
+    }
+
     /// Drain a frame's intents, after the egui pass.
     pub fn apply(&mut self, intents: Vec<Intent>, cells: &MenuCells) {
         for it in intents {
@@ -261,6 +299,7 @@ impl Router {
             Intent::Esc => self.dispatch(NavCmd::Esc, cells),
             Intent::Nav(r) => self.dispatch(NavCmd::Push(r), cells),
             Intent::Back => self.dispatch(NavCmd::Back, cells),
+            Intent::PopTo(idx) => self.dispatch(NavCmd::PopTo(idx), cells),
             Intent::OpenDialog(d) => self.dispatch(NavCmd::OpenDialog(d), cells),
             Intent::DialogCancel => self.dispatch(NavCmd::CancelDialog, cells),
             Intent::DialogConfirm => self.dispatch(NavCmd::Confirm, cells),
@@ -305,6 +344,85 @@ impl Router {
             Dialog::ConfirmReset => cells.tune.set(Tune::default()),
             Dialog::GifImport => { /* wired with the gif-background feature */ }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Push a chain of routes onto a fresh `Nav` via the public reducer, base -> ... -> last.
+    fn pushed(routes: &[Route]) -> Nav {
+        let mut nav = Nav::default();
+        for &r in routes {
+            nav.reduce(NavCmd::Push(r));
+        }
+        nav
+    }
+
+    #[test]
+    fn pop_to_truncates_history_and_lands_on_the_target_route() {
+        let mut nav = pushed(&[Route::Controls, Route::Items, Route::Charss, Route::Rules]);
+        // The first-ever push always records the pre-open `Closed` base, so history is one
+        // longer than the number of real pages visited.
+        assert_eq!(
+            nav.history(),
+            &[Route::Closed, Route::Controls, Route::Items, Route::Charss]
+        );
+        assert_eq!(nav.location().base, Route::Rules);
+
+        nav.reduce(NavCmd::PopTo(2)); // the "Items" crumb
+        assert_eq!(nav.location().base, Route::Items);
+        assert_eq!(nav.history(), &[Route::Closed, Route::Controls]);
+    }
+
+    #[test]
+    fn pop_to_index_zero_lands_on_the_closed_sentinel() {
+        // idx 0 is always the `Closed` base recorded by the very first push (before any real page
+        // was visited) -- a breadcrumb never renders a crumb for it (see `menu::breadcrumb`, which
+        // filters `Route::Closed`), but the reducer itself treats it like any other history entry.
+        let mut nav = pushed(&[Route::Items, Route::Charss]);
+        nav.reduce(NavCmd::PopTo(0));
+        assert_eq!(nav.location().base, Route::Closed);
+        assert!(nav.history().is_empty());
+    }
+
+    #[test]
+    fn pop_to_out_of_range_is_a_no_op() {
+        let mut nav = pushed(&[Route::Items, Route::Charss]);
+        let before_base = nav.location().base;
+        let before_history = nav.history().to_vec();
+
+        nav.reduce(NavCmd::PopTo(99));
+
+        assert_eq!(nav.location().base, before_base);
+        assert_eq!(nav.history(), before_history.as_slice());
+    }
+
+    #[test]
+    fn pop_to_dismisses_any_open_dialog() {
+        let mut nav = pushed(&[Route::Items, Route::Charss]);
+        nav.reduce(NavCmd::OpenDialog(Dialog::ConfirmReset));
+        assert!(nav.location().dialog.is_some());
+
+        nav.reduce(NavCmd::PopTo(0));
+
+        assert!(nav.location().dialog.is_none());
+    }
+
+    #[test]
+    fn pop_to_matches_repeated_back_to_the_same_depth() {
+        // PopTo(idx) should be equivalent to calling Back enough times to reach the same depth --
+        // it's offered as a single-step alternative to that loop, not a different destination.
+        let mut via_pop_to = pushed(&[Route::Items, Route::Charss, Route::Rules]);
+        via_pop_to.reduce(NavCmd::PopTo(1));
+
+        let mut via_back = pushed(&[Route::Items, Route::Charss, Route::Rules]);
+        via_back.reduce(NavCmd::Back);
+        via_back.reduce(NavCmd::Back);
+
+        assert_eq!(via_pop_to.location().base, via_back.location().base);
+        assert_eq!(via_pop_to.history(), via_back.history());
     }
 }
 
