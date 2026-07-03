@@ -15,8 +15,8 @@ mod rules;
 use crate::ui::themes::Theme;
 use router::{Dialog, DialogState, Intent, MenuCells, MenuCtx, Route, Router};
 
-/// One entry per page: shared by the roomy left rail and the compact breadcrumb's root "jump"
-/// combo, so the two nav surfaces can never drift out of sync with each other.
+/// One entry per page: shared by the roomy left rail and `menu_root_page` (the compact layout's
+/// root "Menu" page), so the two nav surfaces can never drift out of sync with each other.
 const NAV: &[(Route, &str)] = &[
     (Route::Items, "Items"),
     (Route::Charss, "Characters"),
@@ -301,17 +301,20 @@ fn same_page(cur: Route, nav: Route) -> bool {
     cur == nav || matches!((cur, nav), (Route::CharEdit { .. }, Route::Charss))
 }
 
-/// Nav trail: "Menu › Characters › Edit P1". A root combo standing in for the rail (so compact
-/// mode, where this is the *only* nav, keeps full page-jump access without a second widget
-/// framework), then one clickable crumb per real history entry, then the current page as plain
-/// (non-clickable) text. `real_crumbs` is `(true stack index, route)` so a click reports
-/// `Intent::PopTo(idx)` straight against `Router::history`'s own indexing -- see `menu`'s
-/// `real_crumbs` computation, which already dropped the un-titled `Route::Closed` sentinel.
+/// Nav trail: "Menu › Characters › Edit P1". One clickable link per real history entry, then the
+/// current page as plain (non-clickable) text. The root "Menu" link is nothing special here -- it
+/// is just the first `real_crumbs` entry, because `Nav::reduce`'s `Esc`-from-`Closed` arm always
+/// seeds `Route::Menu` into history right under whatever page a reopen lands on (see `router.rs`).
+/// `real_crumbs` is `(true stack index, route)` so a click reports `Intent::PopTo(idx)` straight
+/// against `Router::history`'s own indexing -- see `menu`'s `real_crumbs` computation, which
+/// already dropped the un-titled `Route::Closed` sentinel.
 ///
 /// `compact` gates the focus bootstrap only: in roomy mode the rail (drawn right below this) is
 /// still the authoritative landing spot for arrow-key/gamepad focus (see its own bootstrap at the
-/// end of `rail`), so this must not steal it there. In compact mode `rail` never runs, so this is
-/// the only widget left to bootstrap onto.
+/// end of `rail`), so this must not steal it there. In compact mode `rail` never runs, so the
+/// first crumb link is the landing spot -- unless `real_crumbs` is empty, which only happens when
+/// the current page IS the `Menu` root (see the module doc on `Route::Menu`), and that page
+/// bootstraps its own first entry in `menu_root_page`.
 fn breadcrumb<T: Theme>(
     ui: &mut egui::Ui,
     theme: &T,
@@ -321,28 +324,55 @@ fn breadcrumb<T: Theme>(
     compact: bool,
 ) {
     ui.horizontal_wrapped(|ui| {
-        let root = egui::ComboBox::from_id_salt("menu_breadcrumb_root")
-            .selected_text("Menu")
-            .show_ui(ui, |ui| {
-                for &(r, label) in NAV {
-                    if ui.selectable_label(same_page(current, r), label).clicked() {
-                        out.push(Intent::Nav(r));
-                    }
-                }
-            });
-        for &(idx, r) in real_crumbs {
-            ui.label("›");
-            if theme.button(ui, title_of(r)).clicked() {
+        let mut first_resp: Option<egui::Response> = None;
+        for (i, &(idx, r)) in real_crumbs.iter().enumerate() {
+            if i > 0 {
+                ui.label("›");
+            }
+            let resp = theme.button(ui, title_of(r));
+            if first_resp.is_none() {
+                first_resp = Some(resp.clone());
+            }
+            if resp.clicked() {
                 out.push(Intent::PopTo(idx));
             }
         }
-        ui.label("›");
+        if !real_crumbs.is_empty() {
+            ui.label("›");
+        }
         ui.label(egui::RichText::new(title_of(current)).strong());
 
-        if compact && ui.ctx().memory(|m| m.focused()).is_none() {
-            root.response.request_focus();
+        if compact && !real_crumbs.is_empty() && ui.ctx().memory(|m| m.focused()).is_none() {
+            if let Some(r) = first_resp {
+                r.request_focus();
+            }
         }
     });
+}
+
+/// The compact layout's root page: the section list itself, drawn as full-width entries (same
+/// look as the roomy rail's rows) instead of the rail or a floating combo. Reached at the bottom
+/// of the nav stack -- see the module doc on `Route::Menu` -- so it renders through `render_base`
+/// exactly like any other page, no special-casing needed in `menu`'s compact branch.
+fn menu_root_page<T: Theme>(ui: &mut egui::Ui, theme: &T, out: &mut Vec<Intent>) {
+    let mut first_resp: Option<egui::Response> = None;
+    for &(r, label) in NAV {
+        let resp = theme.nav_item(ui, label, false);
+        if first_resp.is_none() {
+            first_resp = Some(resp.clone());
+        }
+        if resp.clicked() {
+            out.push(Intent::Nav(r));
+        }
+    }
+    // Focus bootstrap: this page stands in for the rail in compact mode, so it needs the same
+    // "land on something" guarantee `rail`'s own bootstrap gives roomy mode -- otherwise arrow-key/
+    // gamepad nav has nothing focused to move from the first time the root page is shown.
+    if ui.ctx().memory(|m| m.focused()).is_none() {
+        if let Some(r) = first_resp {
+            r.request_focus();
+        }
+    }
 }
 
 fn render_base<T: Theme>(
@@ -353,6 +383,7 @@ fn render_base<T: Theme>(
     out: &mut Vec<Intent>,
 ) {
     match route {
+        Route::Menu => menu_root_page(ui, theme, out),
         Route::Items => items::Items.view(ui, theme, cx, out),
         Route::Charss => characters::Charss.view(ui, theme, cx, out),
         Route::CharEdit { .. } => characters::CharEdit.view(ui, theme, cx, out),
@@ -367,6 +398,7 @@ fn render_base<T: Theme>(
 
 fn title_of(route: Route) -> &'static str {
     match route {
+        Route::Menu => "Menu",
         Route::Items => "Items",
         Route::Charss => "Characters",
         Route::CharEdit { .. } => "Edit Fighter",

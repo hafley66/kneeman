@@ -3,6 +3,7 @@
 
 use super::router::{Intent, MenuCtx, Route};
 use super::Screen;
+use crate::identity::Identity;
 use crate::roster::roster_names;
 use crate::ui::themes::Theme;
 
@@ -61,6 +62,16 @@ impl Screen for CharEdit {
         );
         ui.add_space(6.0);
 
+        // Which charsel entry this page edits: offline hotseat maps slot -> charsel[slot] directly;
+        // in a net match charsel[0] is always the local pick (the remote slot's pick rides the
+        // handshake and isn't editable here). Hoisted above the identity block so the Clear button
+        // and the roster cycle below agree on the same target slot.
+        let sel = if cx.net.phase == "offline" {
+            (slot < 2).then_some(slot)
+        } else {
+            (slot == cx.local_handle).then_some(0)
+        };
+
         // Name: local slot only (the remote name arrives via the handshake, other slots are bots).
         // Each keystroke pushes SetName; the identity cell round-trips it back next frame.
         if slot == cx.local_handle {
@@ -89,17 +100,25 @@ impl Screen for CharEdit {
                 }
             });
             ui.add_space(6.0);
+
+            // Clear: reset this local player's presentation + roster pick back to defaults, through
+            // the same intents the name/color/fighter editors above already push -- no new effect
+            // path, so the router needs no reducer change or test for this button.
+            if theme.button(ui, "Clear").clicked() {
+                let d = Identity::default();
+                out.push(Intent::SetName(d.name));
+                out.push(Intent::SetColor([d.color.r, d.color.g, d.color.b]));
+                if let Some(slot) = sel {
+                    out.push(Intent::SetChar {
+                        slot,
+                        idx: default_char_idx(slot),
+                    });
+                }
+            }
+            ui.add_space(6.0);
         }
 
-        // Character: the same roster cycle as the Charss grid, scoped to this slot. Which charsel
-        // entry that is depends on the mode (mirrors sync_charsel): offline hotseat maps slot ->
-        // charsel[slot]; in a net match charsel[0] is ALWAYS the local pick and the remote slot's
-        // pick rides the handshake (not editable here).
-        let sel = if cx.net.phase == "offline" {
-            (slot < 2).then_some(slot)
-        } else {
-            (slot == cx.local_handle).then_some(0)
-        };
+        // Character: the same roster cycle as the Charss grid, scoped to this slot.
         if let Some(slot) = sel {
             let names = roster_names();
             let n = names.len().max(1) as i64;
@@ -127,5 +146,16 @@ impl Screen for CharEdit {
         if theme.button(ui, "Back").clicked() {
             out.push(Intent::Back);
         }
+    }
+}
+
+/// Default roster pick per hotseat slot, restored by the Clear button -- mirrors
+/// `identity::load_charsel`'s own fallback (`[0, 1]`) so clearing lands on the same fighters a
+/// fresh, never-saved profile would.
+fn default_char_idx(slot: usize) -> i64 {
+    if slot == 1 {
+        1
+    } else {
+        0
     }
 }

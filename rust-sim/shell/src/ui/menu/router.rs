@@ -21,9 +21,17 @@ use crate::sim::{self, ItemKind, SimState, StrokeId, ToolKind, Tune};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Closed, // in game; the menu is not shown
+    /// The nav root: a real page (not a synthesized combo/popover) listing every section as
+    /// full-width entries -- the compact layout's "main menu". Always seeded into the history
+    /// right under whatever page a reopen lands on (see `Nav::reduce`'s `Esc`-from-`Closed` arm),
+    /// so it is reachable by backing out (`Esc`/`Back`) or by clicking the root breadcrumb link,
+    /// same as any other page.
+    Menu,
     Items,
     Charss, // character select (never "css")
-    CharEdit { slot: u8 },
+    CharEdit {
+        slot: u8,
+    },
     Rules,
     Background,
     Feel,
@@ -120,9 +128,16 @@ impl Nav {
                 if self.loc.dialog.is_some() {
                     self.loc.dialog = None;
                 } else if matches!(self.loc.base, Route::Closed) {
-                    self.push(self.last_page); // in game -> reopen where the menu was left
+                    // In game -> reopen: seed the root `Menu` page under the landing page first,
+                    // so there is always a real root to back out to (skip the extra push if
+                    // `last_page` IS the root -- reopening should land there directly, not push
+                    // a duplicate history entry on top of itself).
+                    self.push(Route::Menu);
+                    if !matches!(self.last_page, Route::Menu) {
+                        self.push(self.last_page);
+                    }
                 } else {
-                    self.close(); // in a menu -> dismiss it entirely, remembering the page
+                    self.back(); // in a menu -> pop one level; popping the root dismisses (see `back`)
                 }
                 NavOut::None
             }
@@ -423,6 +438,60 @@ mod tests {
 
         assert_eq!(via_pop_to.location().base, via_back.location().base);
         assert_eq!(via_pop_to.history(), via_back.history());
+    }
+
+    #[test]
+    fn esc_from_closed_seeds_the_menu_root_under_the_landing_page() {
+        // `Nav::default()`'s `last_page` is `Route::Controls` -- a fresh open should land there
+        // directly (unchanged from before), but with `Route::Menu` seeded underneath it so the
+        // root is reachable by backing out, not just skipped straight past.
+        let mut nav = Nav::default();
+        nav.reduce(NavCmd::Esc);
+        assert_eq!(nav.location().base, Route::Controls);
+        assert_eq!(nav.history(), &[Route::Closed, Route::Menu]);
+    }
+
+    #[test]
+    fn esc_pops_one_level_at_a_time_down_to_the_menu_root_then_dismisses() {
+        let mut nav = Nav::default();
+        nav.reduce(NavCmd::Esc); // open: base Controls, history [Closed, Menu]
+        nav.reduce(NavCmd::Push(Route::Charss)); // drill in one more page
+
+        nav.reduce(NavCmd::Esc); // back one level, not a full dismiss
+        assert_eq!(nav.location().base, Route::Controls);
+        assert_eq!(nav.history(), &[Route::Closed, Route::Menu]);
+
+        nav.reduce(NavCmd::Esc); // back one more level: lands on the root itself
+        assert_eq!(nav.location().base, Route::Menu);
+        assert_eq!(nav.history(), &[Route::Closed]);
+
+        nav.reduce(NavCmd::Esc); // at the root -- Esc now dismisses (unchanged old behavior)
+        assert_eq!(nav.location().base, Route::Closed);
+        assert!(nav.history().is_empty());
+    }
+
+    #[test]
+    fn esc_reopens_directly_on_the_menu_root_if_that_is_where_it_was_left() {
+        let mut nav = Nav::default();
+        nav.reduce(NavCmd::Esc);
+        nav.reduce(NavCmd::Esc); // back to the root, history [Closed]
+        nav.reduce(NavCmd::Esc); // dismiss from the root
+        assert_eq!(nav.location().base, Route::Closed);
+
+        nav.reduce(NavCmd::Esc); // reopen: last_page was Menu, so no duplicate push
+        assert_eq!(nav.location().base, Route::Menu);
+        assert_eq!(nav.history(), &[Route::Closed]);
+    }
+
+    #[test]
+    fn esc_cancels_an_open_dialog_before_touching_navigation() {
+        let mut nav = pushed(&[Route::Feel]);
+        nav.reduce(NavCmd::OpenDialog(Dialog::ConfirmReset));
+
+        nav.reduce(NavCmd::Esc);
+
+        assert!(nav.location().dialog.is_none());
+        assert_eq!(nav.location().base, Route::Feel); // unchanged -- Esc only cancelled the dialog
     }
 }
 
