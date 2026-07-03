@@ -12,6 +12,14 @@
 
 export const AUTOFIND_PARAM = "autofind";
 export const SCRIPT_PARAM = "script";
+// ?join=<code> dials a private room directly (a product feature the invite link uses too, not a
+// test hook -- kneeman/session.rs boot_join_code). Non-"default" rooms batch to
+// smash_core::MAX_PLAYERS (or form 6s after the pool reaches 2), so k pages joining one code is
+// the party-formation test surface.
+export const JOIN_PARAM = "join";
+// THE cap: smash_core::MAX_PLAYERS (rust-sim/core/src/lib.rs). Mirrored because specs can't
+// import Rust; if the const moves past 4, this line and that one are the whole change.
+export const MAX_PLAYERS = 4;
 export const SMASH_GLOBAL = "__smash";
 export const MATCH_START_LOG = "rollback running";
 

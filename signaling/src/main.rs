@@ -142,6 +142,7 @@ enum FormReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RouteDecision {
     Forward(usize), // target handle; caller stamps "from" and forwards to senders[target]
+    Broadcast,      // no "to" in a >2 party: fan out to every OTHER member
     Drop,           // protocol error: caller logs `party_routing_error`
 }
 
@@ -150,7 +151,10 @@ fn route_decision(to: Option<usize>, self_handle: usize, count: usize) -> RouteD
         Some(target) if target < count => RouteDecision::Forward(target),
         Some(_) => RouteDecision::Drop, // handle out of range
         None if count == 2 => RouteDecision::Forward(1 - self_handle), // old-client back-compat
-        None => RouteDecision::Drop,    // >2 party, no "to": ambiguous, refuse to guess
+        // No "to" in a >2 party is the host's broadcast lane (room/resume/tune -- the client
+        // deliberately leaves fan-out to the relay; kneeman/mesh.rs `host_broadcast`). Pairwise
+        // frames (offer/answer/ice) always carry "to" at k>2, so they never land here.
+        None => RouteDecision::Broadcast,
     }
 }
 
@@ -533,6 +537,17 @@ async fn route_and_forward(
                 let _ = tx.send(val.to_string());
             }
         }
+        RouteDecision::Broadcast => {
+            if let Value::Object(map) = &mut val {
+                map.insert("from".into(), Value::from(handle));
+            }
+            let text = val.to_string();
+            for (i, tx) in senders.iter().enumerate() {
+                if i != handle {
+                    let _ = tx.send(text.clone());
+                }
+            }
+        }
         RouteDecision::Drop => {
             events::emit_relay(
                 server,
@@ -705,8 +720,12 @@ mod tests {
     }
 
     #[test]
-    fn missing_to_drops_in_larger_party() {
-        assert_eq!(route_decision(None, 0, 3), RouteDecision::Drop);
-        assert_eq!(route_decision(None, 2, 4), RouteDecision::Drop);
+    fn missing_to_broadcasts_in_larger_party() {
+        // The host's room/resume/tune frames carry no "to" (kneeman/mesh.rs host_broadcast) --
+        // the relay owns fan-out. Dropping these deadlocked 4P formation: guests never got the
+        // host's Tune, so begin_mesh_session's got_tune gate held every page at "matched" forever
+        // (caught by e2e/tests/party.spec.ts on its first run).
+        assert_eq!(route_decision(None, 0, 3), RouteDecision::Broadcast);
+        assert_eq!(route_decision(None, 2, 4), RouteDecision::Broadcast);
     }
 }

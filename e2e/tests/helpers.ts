@@ -68,3 +68,12 @@ export function newestCommonTick(
     .filter((t) => t >= minTick && b[t] !== undefined);
   return common.length ? Math.max(...common) : null;
 }
+
+/** k-way `newestCommonTick`: newest tick >= minTick present in EVERY map (party parity). */
+export function newestCommonTickAll(maps: Record<string, string>[], minTick: number): number | null {
+  if (maps.length === 0) return null;
+  const common = Object.keys(maps[0])
+    .map(Number)
+    .filter((t) => t >= minTick && maps.every((m) => m[t] !== undefined));
+  return common.length ? Math.max(...common) : null;
+}

@@ -64,7 +64,7 @@ unused locally.
   base64 `bincode(SimState)` every 60th Running tick for two-peer byte-diffing;
   `__smash.debug` carries handshake fields.
 
-### What the two specs prove
+### What the three specs prove
 1. `connect-and-run`: two browser CONTEXTS (separate storage/identity) load
    `/game/?autofind=1`, the relay pairs them, WebRTC opens, and BOTH pages log
    "rollback running". Proves the full production connect path: static serving,
@@ -74,6 +74,11 @@ unused locally.
    tick. This is the DESYNC CANARY: it proves the two machines simulate the same
    world across a real wire, which native SyncTest can never test (it never leaves
    the process).
+3. `party`: MAX_PLAYERS contexts join ONE private room via `?join=` (the invite
+   link path), the relay forms the party on its Full arm, the client opens a mesh
+   channel per pair, every page reaches "rollback running", and all k checksum
+   maps agree at a common tick — connect proof and k-way desync canary in one
+   trace. ~17s (6 pairwise ICE exchanges).
 
 ### Insights that make it deterministic (each learned the hard way)
 - **Script in tick-space, not wall-clock.** Playwright key events land on whatever
@@ -95,7 +100,19 @@ unused locally.
   probe finds the first differing byte; bincode is positional, so a native probe
   (mutate a field, re-serialize, diff) maps the offset to a field name in minutes.
 
-### The canary's first catch (2026-07-03)
+### The party spec's first catch (2026-07-03)
+First run: the relay formed the 4-party, then no page ever started a session.
+The relay's /ev log showed `party_routing_error {to:null, from:0}`: the host's
+`room`/`resume`/`tune` frames carry no "to" (the client delegates fan-out to the
+relay), but wire protocol v2's router DROPPED missing-"to" frames at k>2 — so
+guests never received the host's Tune and `begin_mesh_session`'s got_tune gate
+held everyone at "matched" forever. Two independently-built slices (relay,
+client) each self-consistent, disagreeing about one contract clause; only a test
+that runs BOTH sides catches that class. Fixed: missing "to" at k>2 broadcasts
+to every other member. Lesson: the relay's own /ev events (`sid:"relay"`) are
+first-class forensics — the diagnosis was one grep, no browser probe needed.
+
+### The parity canary's first catch (2026-07-03)
 On its first live run, checksum-parity failed at EVERY tick. Byte-diff pinned one
 byte: offset 595 = `fighters[1].char_id`. Two stacked production bugs:
 1. Godot's `Json.parse_string` types every JSON number as FLOAT, and the relay
