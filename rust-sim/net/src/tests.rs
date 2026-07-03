@@ -19,6 +19,44 @@ fn gen_input(seed: &mut u64) -> NetInput {
     }
 }
 
+/// Input-vector sizing: `Game::handle`'s `AdvanceFrame` folds `inputs.len()` (== ggrs's
+/// `num_players`) straight through `Smash::advance` unchanged. Pin that it works for k=4 fighters
+/// (the `smash_core::MAX_PLAYERS` cap), not just the historical 2p pair.
+#[test]
+fn advance_accepts_n_player_input_vector() {
+    let state = SimState::spawn_n(4);
+    assert_eq!(state.active, 4);
+    let inputs = vec![NetInput::default(); 4];
+    let next = Smash::advance(&state, &inputs, &Tune::default());
+    assert_eq!(next.tick, state.tick + 1);
+    assert_eq!(next.active, 4);
+}
+
+/// Same determinism gate as the 2p SyncTest below, but at the platform-fighter cap (k=4): proves
+/// the rollback plumbing (`synctest_session_n`, `Game`, ggrs's own session) generalizes past the
+/// historical pair, not just `smash_core::step` in isolation.
+#[test]
+fn synctest_runs_deterministic_for_4_players() {
+    let mut sess = synctest_session_n(4, 2);
+    let mut game = Game::from_state(SimState::spawn_n(4), Tune::default());
+    let mut seeds = [
+        0x1234_5678u64,
+        0x9abc_def0u64,
+        0x1111_2222u64,
+        0x3333_4444u64,
+    ];
+    for frame in 0..300 {
+        for (h, seed) in seeds.iter_mut().enumerate() {
+            sess.add_local_input(h, gen_input(seed))
+                .expect("local input");
+        }
+        let requests = sess
+            .advance_frame()
+            .unwrap_or_else(|e| panic!("desync at frame {frame}: {e:?}"));
+        game.handle(requests);
+    }
+}
+
 #[test]
 fn synctest_runs_deterministic() {
     let mut sess = synctest_session(2);

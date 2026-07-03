@@ -130,7 +130,7 @@ impl KneeMan {
     pub(super) fn player_name(&self, idx: usize) -> String {
         if idx == self.local_handle {
             self.identity.get_cloned().name
-        } else if idx == 1 - self.local_handle {
+        } else if idx + self.local_handle == 1 {
             self.peer_identity
                 .as_ref()
                 .map(|id| id.name.clone())
@@ -145,7 +145,7 @@ impl KneeMan {
     pub(super) fn slot_tint(&self, idx: usize) -> Color {
         if idx == self.local_handle {
             self.identity.get_cloned().color
-        } else if idx == 1 - self.local_handle {
+        } else if idx + self.local_handle == 1 {
             self.peer_identity
                 .as_ref()
                 .map(|id| id.color)

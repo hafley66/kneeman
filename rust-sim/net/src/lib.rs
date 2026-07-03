@@ -11,7 +11,10 @@ pub mod assets;
 pub mod lobby;
 
 use bitflags::bitflags;
-use ggrs::{Config, GgrsRequest, PlayerType, PredictRepeatLast, SessionBuilder, SyncTestSession};
+use ggrs::{
+    Config, DesyncDetection, GgrsRequest, PlayerType, PredictRepeatLast, SessionBuilder,
+    SyncTestSession,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use smash_core::{step, InputFrame, SimState, Tune};
@@ -357,6 +360,29 @@ pub enum Advance {
     PeerGone,
 }
 
+/// How often (in frames) a running session compares checksums with each remote peer. Ggrs requires
+/// an interval > 0 once detection is `On`; 10 @ 60hz is ~6 reports/sec per peer (the ratio ggrs's own
+/// docs use as the example), a fine granularity for production telemetry without spamming the wire.
+pub const DESYNC_CHECK_INTERVAL: u32 = 10;
+
+/// One event surfaced from a live session, transport/engine-agnostic (no godot types) so any shell
+/// turns it into a toast/analytics line however it likes. `PeerAddr` is this crate's transport
+/// address type — a plain `usize` handle tag for the default (non-`matchbox`) build every shell in
+/// this repo compiles against today.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NetplayEvent {
+    /// ggrs lost this peer (its packets stopped arriving).
+    PeerDisconnected(PeerAddr),
+    /// Ggrs's own desync detector found a checksum mismatch against this peer at `frame` — the
+    /// highest-value telemetry line this crate emits: a live, unstaged desync in production.
+    Desync {
+        frame: ggrs::Frame,
+        local_checksum: u128,
+        remote_checksum: u128,
+        addr: PeerAddr,
+    },
+}
+
 /// The shell-facing netplay seam: drive a networked match without knowing the model underneath.
 /// [`GgrsNetplay`] is the rollback-p2p impl used today; a future server-authoritative client would
 /// be a second impl, swapped in without touching the shell. The transport (mesh vs central relay)
@@ -374,6 +400,9 @@ pub trait Netplay {
     fn advance(&mut self, local: Self::Input) -> Advance;
     /// The latest authoritative state to render.
     fn state(&self) -> &Self::State;
+    /// Drain session-level events noticed since the last call (desync reports, peer drops already
+    /// folded into [`Advance::PeerGone`] too — see [`NetplayEvent`]). Call once per `poll()`.
+    fn drain_events(&mut self) -> Vec<NetplayEvent>;
 }
 
 /// Rollback-p2p netplay over ggrs, generic over the game. Owns the session + the authoritative
@@ -383,6 +412,7 @@ pub struct GgrsNetplay<S: RollbackSim> {
     game: Game<S>,
     local_handle: usize,
     peer_gone: bool,
+    events: Vec<NetplayEvent>,
 }
 
 impl<S: RollbackSim> GgrsNetplay<S> {
@@ -392,6 +422,7 @@ impl<S: RollbackSim> GgrsNetplay<S> {
             game,
             local_handle,
             peer_gone: false,
+            events: Vec::new(),
         }
     }
 }
@@ -403,10 +434,29 @@ impl<S: RollbackSim> Netplay for GgrsNetplay<S> {
     fn poll(&mut self) {
         self.session.poll_remote_clients();
         for ev in self.session.events() {
-            if matches!(ev, GgrsEvent::Disconnected { .. }) {
-                self.peer_gone = true;
+            match ev {
+                GgrsEvent::Disconnected { addr } => {
+                    self.peer_gone = true;
+                    self.events.push(NetplayEvent::PeerDisconnected(addr));
+                }
+                GgrsEvent::DesyncDetected {
+                    frame,
+                    local_checksum,
+                    remote_checksum,
+                    addr,
+                } => self.events.push(NetplayEvent::Desync {
+                    frame,
+                    local_checksum,
+                    remote_checksum,
+                    addr,
+                }),
+                _ => {}
             }
         }
+    }
+
+    fn drain_events(&mut self) -> Vec<NetplayEvent> {
+        std::mem::take(&mut self.events)
     }
 
     fn running(&self) -> bool {
@@ -481,7 +531,12 @@ where
 {
     let mut b = SessionBuilder::<GgrsConfig<Sim>>::new()
         .with_num_players(addrs.len())?
-        .with_input_delay(input_delay);
+        .with_input_delay(input_delay)
+        // Production desync telemetry: compare checksums with every remote peer on a cadence and
+        // surface any mismatch as `NetplayEvent::Desync` (see `Netplay::drain_events`).
+        .with_desync_detection_mode(DesyncDetection::On {
+            interval: DESYNC_CHECK_INTERVAL,
+        });
     for (handle, &addr) in addrs.iter().enumerate() {
         let player = if handle == local_handle {
             PlayerType::Local
@@ -573,19 +628,28 @@ pub mod transport {
     }
 }
 
-/// Build a 2-player SyncTest session (both players local, rolls back `check_distance` frames each
-/// step and checksums). This is the determinism harness, not real networking.
+/// Build a `num_players`-local SyncTest session (every player local, rolls back `check_distance`
+/// frames each step and checksums). This is the determinism harness, not real networking; `1..=
+/// smash_core::MAX_PLAYERS` all work since `step`/`checksum` are already player-count agnostic.
+pub fn synctest_session_n(
+    num_players: usize,
+    check_distance: usize,
+) -> SyncTestSession<SmashConfig> {
+    let mut b = SessionBuilder::<SmashConfig>::new()
+        .with_num_players(num_players)
+        .expect("valid player count")
+        .with_check_distance(check_distance);
+    for handle in 0..num_players {
+        b = b
+            .add_player(PlayerType::Local, handle)
+            .expect("add local player");
+    }
+    b.start_synctest_session().expect("synctest session")
+}
+
+/// 2-player convenience wrapper — today's only caller, kept so existing call sites don't churn.
 pub fn synctest_session(check_distance: usize) -> SyncTestSession<SmashConfig> {
-    SessionBuilder::<SmashConfig>::new()
-        .with_num_players(2)
-        .expect("2 players")
-        .with_check_distance(check_distance)
-        .add_player(PlayerType::Local, 0)
-        .expect("p0")
-        .add_player(PlayerType::Local, 1)
-        .expect("p1")
-        .start_synctest_session()
-        .expect("synctest session")
+    synctest_session_n(2, check_distance)
 }
 
 /// Input capture + deterministic replay. A live session dumps an `InputLog` (both peers' wire

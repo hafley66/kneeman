@@ -88,6 +88,7 @@ fn fx_jitter(tick: u64, salt: u64) -> f32 {
     ((h % 1000) as f32) / 1000.0
 }
 
+mod mesh;
 mod persist;
 mod render;
 mod session;
@@ -161,6 +162,8 @@ pub struct KneeMan {
     resume_snapshot: Option<SimState>, // sim state captured at a drop, to resume the rebuilt session from
     got_resume: bool,                  // guest: received the host's resume snapshot this reconnect
     got_tune: bool, // guest: adopted the host's authoritative ruleset (Tune) this match
+    party_count: usize, // k: this match's player count (matched.count; back-compat default 2)
+    mesh: Option<Box<mesh::MeshSession>>, // k>2 per-peer state; None on the untouched k<=2 path
 
     // --- version compatibility (build-hash ping; see rtc::BUILD_HASH) ---
     http: Option<Gd<HttpRequest>>, // refetches the relay /status on refocus to spot a stale build
@@ -242,6 +245,8 @@ impl INode2D for KneeMan {
             resume_snapshot: None,
             got_resume: false,
             got_tune: false,
+            party_count: 2,
+            mesh: None,
             http: None,
             peer_build: None,
             stale_build: false,
@@ -1347,36 +1352,12 @@ impl KneeMan {
 
 #[godot_api]
 impl KneeMan {
-    /// WebRTC fired our local description (offer for host, answer for guest). Set it locally and
-    /// relay it to the peer through the signaling socket.
+    /// WebRTC fired a local description (offer/answer) for the connection bound to `peer` (host's
+    /// own handle for the k<=2 path; see `mesh::on_sdp_created` for the full k>2 story). Set it
+    /// locally and relay it to the peer through the signaling socket.
     #[func]
-    fn on_sdp_created(&mut self, sdp_type: GString, sdp: GString) {
-        if let Some(mut pc) = self.pc.clone() {
-            pc.set_local_description(&sdp_type, &sdp);
-        }
-        if sdp_type == GString::from("offer") {
-            self.sig.offer_out += 1;
-        } else {
-            self.sig.answer_out += 1;
-        }
-        let mut d = VarDictionary::new();
-        d.set("kind", sdp_type); // "offer" | "answer"
-        d.set("sdp", sdp);
-        d.set("hash", rtc::BUILD_HASH); // peer flags a version mismatch from this
-        let id = self.identity.get_cloned();
-        d.set("pname", GString::from(&id.name));
-        d.set("pcolor", id.color.to_html()); // "#rrggbbaa" hex; parsed in note_peer_identity
-
-        // Local player's roster pick, RESOLVED (unset -1 -> 0, roster-capped) before it rides the
-        // wire: begin_session stamps our slot with exactly this resolution, so the peer must stamp
-        // the same value. Sending raw -1 made the peer keep ITS spawn default for our slot (slot 1
-        // defaults to char 1) while we stamped 0 -- a real frame-0 desync with per-char physics,
-        // caught by the E2E checksum-parity canary (e2e/tests/checksum-parity.spec.ts).
-        let cap = crate::roster::roster().len() as i64 - 1;
-        d.set("pchar", self.charsel.get_cloned()[0].clamp(0, cap));
-        if let Some(mut ws) = self.ws.clone() {
-            ws.send_text(&rtc::to_json(&d));
-        }
+    fn on_sdp_created(&mut self, sdp_type: GString, sdp: GString, peer: i64) {
+        mesh::on_sdp_created(self, sdp_type, sdp, peer);
     }
 
     /// Status-chip tap handler: find a match. Guarded to Offline (a no-op once connecting/connected).
@@ -1396,40 +1377,10 @@ impl KneeMan {
         }
     }
 
-    /// WebRTC found a local ICE candidate. Relay it to the peer.
+    /// WebRTC found a local ICE candidate for the connection bound to `peer`. Relay it to the peer.
     #[func]
-    fn on_ice_created(&mut self, media: GString, index: i32, name: GString) {
-        self.sig.ice_out += 1;
-        // Firehose the candidate TYPE (host/srflx/relay/prflx) once each, so the tail shows whether the
-        // browser actually gathered a *relay* candidate -- i.e. whether the TURN server is being used.
-        let cand = name.to_string();
-        let typ = cand
-            .split(" typ ")
-            .nth(1)
-            .and_then(|s| s.split(' ').next())
-            .unwrap_or("?");
-        let bit = match typ {
-            "host" => 1u8,
-            "srflx" => 2,
-            "relay" => 4,
-            "prflx" => 8,
-            _ => 0,
-        };
-        if bit != 0 && self.ice_typ_seen & bit == 0 {
-            self.ice_typ_seen |= bit;
-            crate::analytics::log(
-                "cand",
-                &format!(r#","typ":"{typ}","h":{}"#, self.local_handle),
-            );
-        }
-        let mut d = VarDictionary::new();
-        d.set("kind", "ice");
-        d.set("media", media);
-        d.set("index", index);
-        d.set("name", name);
-        if let Some(mut ws) = self.ws.clone() {
-            ws.send_text(&rtc::to_json(&d));
-        }
+    fn on_ice_created(&mut self, media: GString, index: i32, name: GString, peer: i64) {
+        mesh::on_ice_created(self, media, index, name, peer);
     }
 
     /// Relay /status fetched (on focus-in / startup): compare the live server's `build_hash` to ours.

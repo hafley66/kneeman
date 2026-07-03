@@ -4,20 +4,16 @@
 use godot::classes::web_rtc_data_channel::ChannelState;
 use godot::classes::web_rtc_peer_connection::ConnectionState;
 use godot::classes::web_socket_peer::State as WsState;
-use godot::classes::{WebRtcPeerConnection, WebSocketPeer};
+use godot::classes::WebSocketPeer;
 use godot::prelude::*;
 
-use crate::identity::{slot_color, Identity};
-use crate::net::{
-    chan_name, conn_name, decode_state, decode_tune, encode_state, encode_tune, gather_name,
-    mint_room_code, now_ms, signal_name, ws_name, NetDebug,
-};
-use crate::rtc::{self, Role, RtcSocket};
+use crate::net::{chan_name, conn_name, gather_name, now_ms, signal_name, ws_name, NetDebug};
+use crate::rtc::{self, Role};
 use crate::sim::{self, InputFrame, SimState};
-use smash_net::{encode, start_p2p, Advance, GgrsNetplay, Smash, SmashGame};
+use smash_net::{encode, Advance};
 
 use super::touch::TOUCH_STICK;
-use super::{gv, KneeMan, Phase, Room, SigCounts, RECONNECT_WINDOW_MS};
+use super::{gv, mesh, KneeMan, Phase, Room, SigCounts, RECONNECT_WINDOW_MS};
 
 /// Percent-encode the few characters that would break a query string. Names are short + tame, so
 /// anything outside the unreserved set becomes %XX (the relay's `url_decode` reverses it).
@@ -63,26 +59,6 @@ impl KneeMan {
         if !hash.is_empty() && hash != "unknown" {
             self.peer_build = Some(hash);
         }
-    }
-
-    /// Record the opponent's chosen name+color+char from the SDP handshake dict ("pname"/"pcolor"/
-    /// "pchar"). Name/color stay cosmetic (never in the checksum). `pchar` is the peer's roster pick:
-    /// `begin_session` stamps it into the remote fighter's `char_id` at frame 0 — both peers stamp
-    /// the same values, so it's IN the checksum but can't desync. -1 = old client (ignored).
-    pub(super) fn note_peer_identity(&mut self, name: String, color_html: String, pchar: i64) {
-        if pchar >= 0 {
-            self.peer_char = Some(pchar as usize);
-        }
-        if name.is_empty() {
-            return; // old client didn't send identity; leave peer_identity None
-        }
-        let color = Color::from_html(color_html.as_str())
-            .unwrap_or_else(|| slot_color(1 - self.local_handle.min(1)));
-        self.peer_identity = Some(Identity {
-            name,
-            color,
-            font_px: 32,
-        });
     }
 
     /// Once per frame: heartbeat the live phase/channel while connected (so a stall shows as repeated
@@ -358,23 +334,33 @@ impl KneeMan {
         if let Some(mut pc) = self.pc.clone() {
             pc.poll();
         }
-        // Transport-level drop: ICE failed or the data channel closed. ggrs also reports the peer
-        // gone (its packets stopped) via a Disconnected event. Either one opens the reconnect window.
+        mesh::poll_peers(self); // k>2: pump every OTHER pair's connection (the one above is k<=2's)
+                                // Transport-level drop: ICE failed or the data channel closed. ggrs also reports the peer
+                                // gone (its packets stopped) via a Disconnected event. Either one opens the reconnect window.
         let mut peer_gone = self.transport_dropped();
         let sampled = Self::sample_input(self.state.get().tick);
         self.last_aim = sim::Vector2::new(sampled.cx, sampled.cy);
-        {
+        let events = {
             let Some(net) = self.net.as_mut() else { return };
             net.poll(); // pump transport + drain session events (may flag a peer drop)
+            let events = net.drain_events(); // desync reports; peer-gone already folds into Advance
             if !peer_gone {
                 let local = encode(&sampled);
                 if net.advance(local) == Advance::PeerGone {
                     peer_gone = true;
                 }
             }
-        }
+            events
+        };
+        mesh::log_events(&events);
         if peer_gone {
-            self.begin_reconnect();
+            // k>2 has no per-peer resume yet (WIRE PROTOCOL v2 #4's documented punt): any drop ends
+            // the whole party instead of opening the k==2 reconnect window.
+            if self.party_count > 2 {
+                mesh::abort_party(self, "peer_dropped", mesh::dropped_peer_handle(self));
+            } else {
+                self.begin_reconnect();
+            }
             return;
         }
         if let Some(net) = self.net.as_ref() {
@@ -487,7 +473,11 @@ impl KneeMan {
         if let Some(mut pc) = self.pc.clone() {
             pc.poll();
         }
-        if let Some(ch) = self.channel.clone() {
+        if self.party_count > 2 {
+            // No single `self.channel` to gate on (see `mesh::MeshSession::links`); the mesh gate
+            // (every pair open + tune + picks, or the pick timeout) lives in `begin_session` itself.
+            mesh::maybe_begin_session(self);
+        } else if let Some(ch) = self.channel.clone() {
             if ch.get_ready_state() == ChannelState::OPEN && self.net.is_none() {
                 // On reconnect the guest must hold until the host's resume snapshot lands, or the two
                 // rebuilt sessions would start from different states. First match (or host) has nothing
@@ -506,242 +496,17 @@ impl KneeMan {
         }
     }
 
-    /// Dispatch one signaling frame from the relay (already JSON-parsed by key).
+    /// Dispatch one signaling frame from the relay (already JSON-parsed by key). The full match
+    /// lives in `mesh::handle_signal` (k<=2 byte-for-byte the original single-peer flow, k>2 the new
+    /// mesh routing) — see that module's doc for why this is a thin wrapper, not a signature change.
     pub(super) fn handle_signal(&mut self, text: &GString) {
-        let d = rtc::parse_json(text);
-        match rtc::dget_str(&d, "kind").as_str() {
-            "matched" => {
-                if let Some(role) = Role::from_str(&rtc::dget_str(&d, "role")) {
-                    self.setup_peer(role);
-                }
-            }
-            // Guest receives the host's offer. Setting it auto-generates the answer, which fires
-            // session_description_created -> on_sdp_created -> relayed back. No explicit create_answer.
-            "offer" => {
-                self.sig.offer_in += 1;
-                self.note_peer_build(rtc::dget_str(&d, "hash"));
-                self.note_peer_identity(
-                    rtc::dget_str(&d, "pname"),
-                    rtc::dget_str(&d, "pcolor"),
-                    rtc::dget_int_or(&d, "pchar", -1),
-                );
-                let sdp = rtc::dget_str(&d, "sdp");
-                if let Some(mut pc) = self.pc.clone() {
-                    pc.set_remote_description("offer", &sdp);
-                }
-            }
-            // Host receives the guest's answer.
-            "answer" => {
-                self.sig.answer_in += 1;
-                self.note_peer_build(rtc::dget_str(&d, "hash"));
-                self.note_peer_identity(
-                    rtc::dget_str(&d, "pname"),
-                    rtc::dget_str(&d, "pcolor"),
-                    rtc::dget_int_or(&d, "pchar", -1),
-                );
-                let sdp = rtc::dget_str(&d, "sdp");
-                if let Some(mut pc) = self.pc.clone() {
-                    pc.set_remote_description("answer", &sdp);
-                }
-            }
-            "ice" => {
-                self.sig.ice_in += 1;
-                let media = rtc::dget_str(&d, "media");
-                let index = rtc::dget_int(&d, "index") as i32;
-                let name = rtc::dget_str(&d, "name");
-                if let Some(mut pc) = self.pc.clone() {
-                    pc.add_ice_candidate(&media, index, &name);
-                }
-            }
-            // Host mints the private reconnect room and relays the code; guest stores it so both
-            // sides re-dial the SAME room if the transport drops later. Ignore once we already have one.
-            "room" => {
-                let code = rtc::dget_str(&d, "code");
-                if !code.is_empty() && self.room.is_none() {
-                    self.room = Some(Room {
-                        code,
-                        deadline_ms: None,
-                    });
-                }
-            }
-            // Reconnect resume: the host ships the sim state to start the rebuilt session from. The
-            // host's snapshot is authoritative, so it overwrites ours; `got_resume` releases the
-            // guest's `begin_session` gate.
-            "resume" => {
-                let b64 = rtc::dget_str(&d, "state");
-                if let Some(snap) = decode_state(&b64) {
-                    self.resume_snapshot = Some(snap);
-                    self.got_resume = true;
-                }
-            }
-            // Host's authoritative ruleset: adopt it for this match so both reducers run identical
-            // physics. Overwrites our local (possibly Feel-edited) Tune; `got_tune` releases the
-            // guest's begin_session gate.
-            "tune" => {
-                let b64 = rtc::dget_str(&d, "tune");
-                if let Some(t) = decode_tune(&b64) {
-                    self.tune.set(t);
-                    self.got_tune = true;
-                }
-            }
-            "bye" => self.reset_offline(),
-            _ => {}
-        }
+        mesh::handle_signal(self, text);
     }
 
-    /// Build the peer connection + negotiated data channel, wire the SDP/ICE signals back to our
-    /// `#[func]` handlers. The host additionally creates the offer to start the exchange.
-    pub(super) fn setup_peer(&mut self, role: Role) {
-        self.role = Some(role);
-        self.local_handle = role.handles().0;
-        self.ice_typ_seen = 0;
-        // Log whether TURN is armed for THIS peer session (creds fetched by now?) so the tail correlates
-        // a relay fallback with a successful connect. 0 => STUN-only (boot fetch missed / TURN disabled).
-        crate::analytics::log(
-            "peer_setup",
-            &format!(r#","role":"{role:?}","turn":{}"#, rtc::turn_url_count()),
-        );
-
-        let cfg = rtc::ice_config();
-        // DEBUG: log the exact JSON Godot will hand to `new RTCPeerConnection(JSON.parse(...))`, so the
-        // tail shows whether the TURN entries (with creds) actually reach the browser or get dropped.
-        crate::analytics::log(
-            "ice_cfg",
-            &format!(
-                r#","json":{}"#,
-                crate::analytics::jstr(&rtc::to_json(&cfg).to_string())
-            ),
-        );
-        let mut pc = WebRtcPeerConnection::new_gd();
-        pc.initialize_ex().configuration(&cfg).done();
-
-        let gd = self.to_gd();
-        pc.connect(
-            "session_description_created",
-            &Callable::from_object_method(&gd, "on_sdp_created"),
-        );
-        pc.connect(
-            "ice_candidate_created",
-            &Callable::from_object_method(&gd, "on_ice_created"),
-        );
-
-        let mut channel = pc
-            .create_data_channel_ex("ggrs")
-            .options(&rtc::data_channel_options())
-            .done()
-            .expect("create negotiated data channel");
-        rtc::set_binary(&mut channel);
-        self.channel = Some(channel);
-        self.pc = Some(pc);
-
-        if role == Role::Host {
-            // First time as host: mint the private reconnect room and ship the code to the guest
-            // over the relay (it forwards unknown frames verbatim). On a reconnect the room already
-            // exists, so don't re-mint — both sides keep the original code.
-            if self.room.is_none() {
-                let code = mint_room_code(&self.identity.get_cloned().name);
-                let mut d = VarDictionary::new();
-                d.set("kind", "room");
-                d.set("code", code.clone());
-                if let Some(mut ws) = self.ws.clone() {
-                    ws.send_text(&rtc::to_json(&d));
-                }
-                self.room = Some(Room {
-                    code,
-                    deadline_ms: None,
-                });
-            } else if let Some(snap) = self.resume_snapshot {
-                // Reconnect: ship our snapshot so both peers rebuild the session from the same state.
-                let mut d = VarDictionary::new();
-                d.set("kind", "resume");
-                d.set("state", encode_state(&snap));
-                if let Some(mut ws) = self.ws.clone() {
-                    ws.send_text(&rtc::to_json(&d));
-                }
-            }
-            // Host is authoritative on the ruleset: ship our Tune so the guest's reducer runs identical
-            // physics. This is what makes custom rulesets survive netplay instead of each side silently
-            // using its own Feel-edited Tune (same inputs + different Tune = desync).
-            {
-                let mut d = VarDictionary::new();
-                d.set("kind", "tune");
-                d.set("tune", encode_tune(&self.tune.get()));
-                if let Some(mut ws) = self.ws.clone() {
-                    ws.send_text(&rtc::to_json(&d));
-                }
-            }
-            if let Some(mut pc) = self.pc.clone() {
-                pc.create_offer();
-            }
-        }
-        godot_print!("netplay: matched as {role:?}");
-    }
-
-    /// Channel is open: hand it to a fresh ggrs session and flip to Running. Both peers build from the
-    /// SAME Tune — the host's, which the guest adopted over the "tune" handshake before this gate
-    /// opened — so the reducers run identical physics. Editing Tune mid-match would still desync.
+    /// Channel(s) open: hand off to a fresh ggrs session and flip to Running. See
+    /// `mesh::begin_session` (k<=2 branch is byte-for-byte the original single-peer flow).
     pub(super) fn begin_session(&mut self) {
-        let Some(role) = self.role else { return };
-        let (local_handle, remote) = role.handles();
-        let Some(channel) = self.channel.clone() else {
-            return;
-        };
-        let socket = RtcSocket { channel, remote };
-        match start_p2p::<Smash, _>(local_handle, remote, socket, rtc::INPUT_DELAY) {
-            Ok(session) => {
-                // Resume from the agreed snapshot on a reconnect; spawn fresh on a first match. Both
-                // peers reach this with the SAME snapshot (the host's), so frame 0 of the rebuilt
-                // session is identical and ggrs stays in sync.
-                let mut state = self.resume_snapshot.unwrap_or_else(SimState::spawn);
-                if self.resume_snapshot.is_none() {
-                    // stamp the agreed picks into the SIM: char_id is world state (rolls back,
-                    // checksums, drives the sprites), and both peers compute the same stamps
-                    // from the same handshake — own charsel[0] on the local slot, `pchar` on
-                    // the remote — so frame 0 stays identical. A resumed snapshot keeps its
-                    // own char_ids: a mid-match character switch must survive the reconnect.
-                    let cap = crate::roster::roster().len() - 1;
-                    let pick = (self.charsel.get_cloned()[0].max(0) as usize).min(cap);
-                    state.fighters[local_handle].char_id = pick as u8;
-                    if let Some(pc) = self.peer_char {
-                        state.fighters[remote].char_id = pc.min(cap) as u8;
-                    }
-                }
-                let game = SmashGame::from_state(state, self.tune.get());
-                self.net = Some(Box::new(GgrsNetplay::new(session, game, local_handle)));
-                self.state.set(state);
-                self.local_handle = local_handle;
-                // ggrs handle assignment + build compat, the moment the session is born: this is where
-                // "world init'd but not playing" is decided (mode A never reaches here, mode B does).
-                let room = self
-                    .room
-                    .as_ref()
-                    .map(|r| r.code.clone())
-                    .unwrap_or_default();
-                let peer_build = self.peer_build.clone().unwrap_or_default();
-                crate::analytics::log(
-                    "session_begin",
-                    &format!(
-                        r#","handle":{local_handle},"remote":{remote},"resumed":{},"room":"{room}","build":"{}","peer_build":"{}""#,
-                        self.resume_snapshot.is_some(),
-                        rtc::BUILD_HASH,
-                        peer_build,
-                    ),
-                );
-                self.set_phase(Phase::Running);
-                if let Some(r) = self.room.as_mut() {
-                    r.deadline_ms = None; // back in a match; close the reconnect window
-                }
-                godot_print!("netplay: channel open, rollback running (handle {local_handle})");
-            }
-            Err(e) => {
-                crate::analytics::log(
-                    "session_fail",
-                    &format!(r#","err":{}"#, crate::analytics::jstr(&format!("{e:?}"))),
-                );
-                godot_error!("netplay: session start failed: {e:?}");
-                self.reset_offline();
-            }
-        }
+        mesh::begin_session(self);
     }
 
     /// Tear down all networking and return to single-player. Frees the room ("turn off").
@@ -757,14 +522,20 @@ impl KneeMan {
         self.resume_snapshot = None;
         self.got_resume = false;
         self.got_tune = false;
+        self.party_count = 2;
+        self.mesh = None;
         self.set_phase(Phase::Offline);
         godot_print!("netplay: offline");
     }
 
     /// Has the live transport died? ICE went to `failed`, or the ggrs data channel closed. (A merely
     /// `disconnected` connection can still recover ICE on its own, so it does NOT count here — only a
-    /// definitive failure triggers the heavier room reconnect.)
+    /// definitive failure triggers the heavier room reconnect.) k>2 has no single `self.pc`/`channel`
+    /// to check — see `mesh::any_peer_dropped`.
     pub(super) fn transport_dropped(&self) -> bool {
+        if self.party_count > 2 {
+            return mesh::any_peer_dropped(self);
+        }
         let chan_closed = self
             .channel
             .as_ref()

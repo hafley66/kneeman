@@ -271,6 +271,45 @@ pub fn dget_int_or(d: &Dictionary, key: &str, default: i64) -> i64 {
     d.get(key).as_ref().and_then(variant_int).unwrap_or(default)
 }
 
+// --- WIRE PROTOCOL v2 (mesh netplay): pure parse/decision helpers -------------------------------
+// Kept here (not in `kneeman/mesh.rs`, which owns the Godot-typed orchestration) so they're plain
+// `cargo test`-able without a live engine: no `Gd<>`/`Dictionary` in their signatures, only the
+// already-extracted primitives. `kneeman/mod.rs` and `kneeman/session.rs` are at their
+// `.dl/lint-file-budget.dl` ratchet caps; this file (rtc.rs) has the room.
+
+/// Resolve this peer's `(handle, party size)` from a parsed "matched" frame's optional `handle`/
+/// `count` fields (pass `None` when the relay omitted them, e.g. via `dget_int_or(d, key, -1)` then
+/// filtering `< 0` to `None` at the call site). An old (pre-mesh) relay never sends them at all —
+/// that's a party of 2, and the handle is exactly what `role.handles().0` already gave: this
+/// reproduces that byte-for-byte instead of introducing a second source of truth for it.
+pub fn resolve_matched(handle: Option<i64>, count: Option<i64>, role: Role) -> (usize, usize) {
+    let fallback_handle = role.handles().0;
+    let h = handle
+        .filter(|&h| h >= 0)
+        .map(|h| h as usize)
+        .unwrap_or(fallback_handle);
+    let k = count.filter(|&c| c > 0).map(|c| c as usize).unwrap_or(2);
+    (h, k)
+}
+
+/// Pair initiator rule (WIRE PROTOCOL v2 #3): for the unordered pair `(local, peer)`, the LOWER
+/// handle creates the offer; the higher one waits for it. Callers never invoke this with
+/// `local == peer` (no self-connection), so a tie can't arise in practice.
+pub fn is_initiator(local: usize, peer: usize) -> bool {
+    local < peer
+}
+
+/// Resolve the peer handle an inbound offer/answer/ice frame concerns from its optional "to"/"from"
+/// field. `fallback` is "the other one" (`role.handles().1`) — the ONLY valid reading of a frame
+/// that omits the field, which only ever happens on a party of 2 talking to a not-yet-upgraded
+/// relay (WIRE PROTOCOL v2 #2).
+pub fn resolve_peer_field(field: Option<i64>, fallback: usize) -> usize {
+    field
+        .filter(|&h| h >= 0)
+        .map(|h| h as usize)
+        .unwrap_or(fallback)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +344,44 @@ mod tests {
             invite_link("https://hafley.codes", "knee-a1b2c"),
             "https://hafley.codes/game/?join=knee-a1b2c"
         );
+    }
+
+    // --- WIRE PROTOCOL v2 pure helpers ---------------------------------------------------------
+
+    #[test]
+    fn resolve_matched_prefers_explicit_handle_and_count() {
+        assert_eq!(resolve_matched(Some(2), Some(4), Role::Guest), (2, 4));
+    }
+
+    #[test]
+    fn resolve_matched_falls_back_to_role_and_a_party_of_two() {
+        // Old relay: no handle/count fields at all -- role alone decides, party of 2.
+        assert_eq!(resolve_matched(None, None, Role::Host), (0, 2));
+        assert_eq!(resolve_matched(None, None, Role::Guest), (1, 2));
+    }
+
+    #[test]
+    fn resolve_matched_negative_sentinel_also_falls_back() {
+        // Call sites read absent fields via `dget_int_or(d, key, -1)`; -1 must mean "absent" too.
+        assert_eq!(resolve_matched(Some(-1), Some(-1), Role::Guest), (1, 2));
+    }
+
+    #[test]
+    fn initiator_is_the_lower_handle() {
+        assert!(is_initiator(0, 1));
+        assert!(is_initiator(1, 3));
+        assert!(!is_initiator(2, 1));
+        assert!(!is_initiator(1, 1)); // never invoked this way, but stays false, not true
+    }
+
+    #[test]
+    fn resolve_peer_field_prefers_the_explicit_handle() {
+        assert_eq!(resolve_peer_field(Some(3), 1), 3);
+    }
+
+    #[test]
+    fn resolve_peer_field_falls_back_to_the_other_one_when_absent() {
+        assert_eq!(resolve_peer_field(None, 1), 1);
+        assert_eq!(resolve_peer_field(Some(-1), 0), 0);
     }
 }
