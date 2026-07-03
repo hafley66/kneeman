@@ -522,3 +522,220 @@ fn badge_survives_respawn() {
         "the badge attached to the player, not the stock"
     );
 }
+
+// ── dash-stop (Skid) ─────────────────────────────────────────────────────────
+// Pins the previously-untested Skid arm: releasing mid-dash/run brakes at dashstop_friction
+// (grippier than ground_friction), the brake always runs velocity through 0 before a reversal is
+// allowed to fire a fresh dash, and dash-dancing inside the dash window flips facing without ever
+// touching Skid.
+
+#[test]
+fn dash_release_skids_to_a_monotonic_stop() {
+    let (s, t) = duo(400.0);
+    let mut c = s;
+    c.fighters[0].state = CharState::Dash;
+    c.fighters[0].facing = 1.0;
+    c.fighters[0].vel = Vector2::new(t.run_speed, 0.0);
+
+    // release the stick: Dash's `mag < WALK_THRESH` arm fires immediately, no dash_window wait.
+    c = step(&c, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::Skid,
+        "release mid-dash enters Skid"
+    );
+    assert_eq!(c.fighters[0].facing, 1.0, "no facing change on Skid entry");
+
+    let mut prev = c.fighters[0].vel.x;
+    assert!(prev > 0.0, "still carrying dash speed into the brake");
+    let mut frames = 0;
+    while c.fighters[0].state == CharState::Skid {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+        let v = c.fighters[0].vel.x;
+        assert!(
+            v <= prev + 1e-3,
+            "Skid must decelerate monotonically, never speed back up"
+        );
+        assert!(v >= 0.0, "neutral stick: brake must not run past 0");
+        prev = v;
+        frames += 1;
+        assert!(frames < 60, "Skid never reached rest");
+    }
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::Stand,
+        "brake finishes in neutral Stand"
+    );
+    assert_eq!(c.fighters[0].vel.x, 0.0, "at rest");
+    assert_eq!(
+        c.fighters[0].facing, 1.0,
+        "facing survives the whole brake untouched"
+    );
+}
+
+#[test]
+fn run_release_skids_the_same_way() {
+    let (s, t) = duo(400.0);
+    let mut c = s;
+    c.fighters[0].state = CharState::Run;
+    c.fighters[0].facing = -1.0;
+    c.fighters[0].vel = Vector2::new(-t.run_speed, 0.0);
+
+    c = step(&c, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::Skid,
+        "release mid-run enters Skid"
+    );
+
+    let mut prev = c.fighters[0].vel.x;
+    let mut frames = 0;
+    while c.fighters[0].state == CharState::Skid {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+        let v = c.fighters[0].vel.x;
+        assert!(
+            v >= prev - 1e-3,
+            "monotonic toward 0 from the negative side"
+        );
+        assert!(v <= 0.0, "neutral stick: brake must not run past 0");
+        prev = v;
+        frames += 1;
+        assert!(frames < 60, "Skid never reached rest");
+    }
+    assert_eq!(c.fighters[0].state, CharState::Stand);
+    assert_eq!(c.fighters[0].vel.x, 0.0);
+    assert_eq!(
+        c.fighters[0].facing, -1.0,
+        "no facing change from a run brake"
+    );
+}
+
+// NOTE on the discrepancy this test surfaces: the doc comment on `CharState::Skid` reads like the
+// brake settles AT 0 for an observable frame and only THEN launches the reversal dash. What the
+// code actually does is fold both steps into the same tick: the frame whose *previous* stored
+// velocity was already within one friction step of 0 is the same frame that clamps to 0.0 and,
+// in that same match arm, immediately overwrites vel with the dash_init kick. So the recorded
+// per-frame trajectory has exactly one frame where |delta| blows past the friction-step bound
+// (prev -> -dash_init); there is no separate externally-visible frame holding vel == 0. The test
+// below asserts the actual shape (bounded deltas for every frame except the kick frame, and the
+// kick frame's *input* to that tick was already within one friction step of 0) rather than a
+// literal every-frame delta bound.
+#[test]
+fn skid_reversal_crosses_zero_before_the_fresh_dash_kicks() {
+    let (s, t) = duo(400.0);
+    let mut c = s;
+    c.fighters[0].state = CharState::Skid;
+    c.fighters[0].facing = 1.0;
+    c.fighters[0].vel = Vector2::new(t.run_speed, 0.0);
+    let left = InputFrame { dir: -1.0, ..IDLE };
+
+    let friction_step = t.dashstop_friction * DT;
+    let mut prev = c.fighters[0].vel.x;
+    let mut kicked = false;
+    for _ in 0..60 {
+        c = step(&c, &[&left, &IDLE], &t);
+        let v = c.fighters[0].vel.x;
+        if c.fighters[0].state == CharState::Dash {
+            // the reversal tick: Skid clamped to 0 and launched the fresh opposite dash in the
+            // SAME step (dash_init kick) -- see the discrepancy note above this test.
+            assert_eq!(
+                c.fighters[0].facing, -1.0,
+                "fresh dash faces the held reverse direction"
+            );
+            assert!(
+                (v - (-t.dash_init)).abs() < 1e-3,
+                "fresh dash gets the full dash_init burst, not a partial one"
+            );
+            assert!(
+                (0.0..=friction_step + 1e-3).contains(&prev),
+                "the tick's incoming velocity ({prev}) must already be within one friction step \
+                 of 0 -- the brake ran velocity through 0 before the kick, never a positive ->\
+                 negative teleport from further out"
+            );
+            kicked = true;
+            break;
+        }
+        assert_eq!(c.fighters[0].state, CharState::Skid, "still braking");
+        let delta = v - prev;
+        assert!(delta <= 1e-3, "still braking: velocity must not increase");
+        assert!(
+            delta >= -(friction_step + 1e-3),
+            "per-frame delta bounded by the dashstop_friction step while still in Skid"
+        );
+        assert!(
+            v >= -1e-3,
+            "no sign flip while still braking -- Skid holds at/above 0 until the kick tick"
+        );
+        prev = v;
+    }
+    assert!(
+        kicked,
+        "held reverse past DASH_THRESH must eventually fire the opposite dash"
+    );
+}
+
+#[test]
+fn dash_dance_flips_facing_without_entering_skid() {
+    let (s, t) = duo(400.0);
+    let mut c = s;
+    c.fighters[0].state = CharState::Dash;
+    c.fighters[0].facing = 1.0;
+    c.fighters[0].frame = 3; // well inside dash_window (12), no dash-to-run rollover yet
+    c.fighters[0].vel = Vector2::new(t.dash_init, 0.0);
+    let left = InputFrame { dir: -1.0, ..IDLE };
+
+    let before = c.fighters[0].vel.x;
+    c = step(&c, &[&left, &IDLE], &t);
+    let f = c.fighters[0];
+    assert_eq!(
+        f.state,
+        CharState::Dash,
+        "dash-dance stays in Dash, never Skid"
+    );
+    assert_eq!(f.facing, -1.0, "facing flips to the new deflection");
+    assert_eq!(f.vel.x, before, "no velocity teleport on the flip frame");
+    assert_eq!(
+        f.frame, 0,
+        "force_reset restarts the dash window on the flip"
+    );
+}
+
+#[test]
+fn skid_brakes_harder_than_a_plain_ground_friction_coast() {
+    let (s, t) = duo(400.0);
+
+    let mut skid = s;
+    skid.fighters[0].state = CharState::Skid;
+    skid.fighters[0].vel = Vector2::new(t.run_speed, 0.0);
+    let mut skid_frames = 0;
+    while skid.fighters[0].vel.x != 0.0 {
+        skid = step(&skid, &[&IDLE, &IDLE], &t);
+        skid_frames += 1;
+        assert!(skid_frames < 60, "Skid never reached rest");
+    }
+
+    let mut coast = s;
+    coast.fighters[0].state = CharState::Stand;
+    coast.fighters[0].vel = Vector2::new(t.run_speed, 0.0);
+    let mut coast_frames = 0;
+    while coast.fighters[0].vel.x != 0.0 {
+        coast = step(&coast, &[&IDLE, &IDLE], &t);
+        coast_frames += 1;
+        assert!(
+            coast_frames < 60,
+            "ground_friction coast never reached rest"
+        );
+    }
+
+    assert!(
+        t.dashstop_friction > t.ground_friction,
+        "tune sanity: dashstop_friction ({}) must exceed ground_friction ({})",
+        t.dashstop_friction,
+        t.ground_friction
+    );
+    assert!(
+        skid_frames < coast_frames,
+        "Skid ({skid_frames} frames) must stop faster than a plain ground_friction coast \
+         ({coast_frames} frames) from the same starting speed"
+    );
+}
