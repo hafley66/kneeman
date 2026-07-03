@@ -7,8 +7,8 @@ use crate::combat::{blast_falloff, strike, Aim, Swing};
 use crate::items::behavior;
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
-    Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT, FLOOR_LEFT,
-    FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
+    CharState, Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT,
+    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETROMINO_SHAPES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -350,6 +350,14 @@ const BOLT_R: f32 = 12.0; // laser bolt collision radius
 pub(crate) const ITEM_R: f32 = 30.0; // pickup reach: ground item within this of the body is grabbable
 const DROP_TOSS_X: f32 = 180.0; // forward velocity given to a dropped item
 const DROP_TOSS_Y: f32 = -120.0; // small upward pop on drop (negative = up); gravity arcs it down
+/// Vertical half-height of the pickup box: on the order of one platform-drop height (STAGE0's
+/// main floor -> side platform gap is 185px) so an item resting on a thin platform slightly
+/// above/below the body is still reachable, while the top platform (350px up) is not.
+pub(crate) const PICKUP_VERT_TOL: f32 = 200.0;
+/// Catching a thrown item in flight is HARDER than picking one off the ground: the catch pass
+/// shrinks the throw's contact circle (`throw_item.hit.r`) by this scale, so a graze that would
+/// still damage sails past an open hand -- only a near-center arrival is snatchable.
+pub(crate) const CATCH_R_SCALE: f32 = 0.6;
 
 /// Deterministic LCG step (same constants as the SyncTest's generator). Advances `state` and
 /// returns the high bits. Pure + integer, so both peers stay in lockstep.
@@ -469,21 +477,36 @@ pub fn clear_items(n: &mut SimState) {
     }
 }
 
-/// Nearest unowned ground pickup (gun OR pen) reachable by a grounded, actionable fighter via a
-/// forward capsule (PM/Ultimate feel: generous cone ahead of the body, not just a tight circle at
-/// the feet). None in the air / during hitstun so attack stays an aerial.
+/// Nearest unowned ground pickup (gun OR pen) reachable by a grounded, actionable fighter.
+/// None in the air / during hitstun so attack stays an aerial -- pickup triggers off ATTACK
+/// near an item, and this grounded gate is the ONLY reason an airborne attack still reads
+/// as an aerial instead of a grab. The air-grab pickup path (za_warudo's item-intents block)
+/// does NOT go through this gate -- it calls `nearest_pickup_reach` directly.
 pub fn nearest_pickup(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -> Option<usize> {
     if airborne(f.state) || f.hitstun != 0 || f.hitlag != 0 {
         return None;
     }
+    nearest_pickup_reach(f, items, t)
+}
+
+/// The reach geometry only, no grounded/airborne gate: shared by `nearest_pickup` (grounded
+/// attack-pickup, above) and the airborne GRAB-pickup intent. The reach is a box centered on
+/// the hurtbox/ECB anchor -- symmetric front/back (`|dx| <= t.pickup_reach`; facing plays no
+/// part, an item just behind the heels is as claimable as one ahead) and one platform-drop
+/// tall each way (`|dy| <= PICKUP_VERT_TOL`), so thin-platform height differences are in
+/// reach without any occlusion check (platforms never block a pickup).
+pub(crate) fn nearest_pickup_reach(
+    f: &Fighter,
+    items: &[Item; MAX_ITEMS],
+    t: &Tune,
+) -> Option<usize> {
     let (bc, _br) = hurtbox(f);
-    let facing = Vector2::new(f.facing, 0.0);
-    let end = bc + facing * t.pickup_reach;
     items.iter().position(|it| {
         it.active()
             && it.owner < 0
             && (it.kind.is_held_tool() || it.kind.badge().is_some())
-            && geo::seg_circle_hit(bc, end, it.pos, t.pickup_r + ITEM_R)
+            && (it.pos.x - bc.x).abs() <= t.pickup_reach
+            && (it.pos.y - bc.y).abs() <= PICKUP_VERT_TOL
     })
 }
 
@@ -659,9 +682,13 @@ fn apply_item_throw_hit(b: &mut Fighter, vel: Vector2, facing: f32, t: &Tune) {
 /// Pickup intent: claim the nearest reachable unowned ground item. A badge attaches
 /// instead of being held: the item is consumed on the spot and the fighter's badge bit
 /// turns on — no hand slot, so it can never be dropped, thrown, or knocked loose.
+/// Uses the ungated reach test: `Act::Pickup` only ever comes from a caller (za_warudo's
+/// item-intents block) that already checked the right gate for its path -- grounded for an
+/// ATTACK-triggered pickup, airborne-allowed for a GRAB-triggered one -- so re-applying the
+/// grounded-only `nearest_pickup` gate here would silently drop the airborne case.
 pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
     let f = n.fighters[idx];
-    if let Some(k) = nearest_pickup(&f, &n.items, t) {
+    if let Some(k) = nearest_pickup_reach(&f, &n.items, t) {
         if let Some(b) = n.items[k].kind.badge() {
             behavior::attach_badge(n, idx, b);
             n.items[k] = Item::EMPTY;
@@ -744,6 +771,52 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             n.items[k].pos = p;
             n.items[k].vel = v;
             let landing = item_landing(&it, p, v, &soup);
+
+            // catch precedence: a free-handed fighter whose grab is live catches the item INSTEAD
+            // of taking the throw hit -- checked before the damage sweep below, for every fighter
+            // the item's contact circle touches (including the thrower: their own boomeranging
+            // throw is catchable too, same as anyone else with a free hand). "Grab is live" is
+            // EITHER CharState::Grab's active window (grounded, the same catchable window
+            // `resolve_grab` uses for a fighter-grab catch) OR the airborne GRAB press's
+            // `catch_win` latch (za_warudo's CATCH_WINDOW). Respects the same hitstun/hitlag/
+            // intangible ghost gates AcCore's touch-attach does, plus the one-item-at-a-time
+            // hand check. The contact circle is TIGHTER than the throw hit's (CATCH_R_SCALE):
+            // a graze that damages is not close enough to snatch. Per-kind opt-out via
+            // `ItemSpec.catchable` (the TetrisGun ships uncatchable).
+            let mut claimed: Option<usize> = None;
+            if behavior::spec_for(it.kind).catchable {
+                for fi in 0..np {
+                    let (bc, br) = hurtbox(&n.fighters[fi]);
+                    if !geo::circles_touch(p, t.throw_item.hit.r * CATCH_R_SCALE, bc, br) {
+                        continue;
+                    }
+                    let f = &n.fighters[fi];
+                    let active = (f.state == CharState::Grab
+                        && f.frame >= t.grab_startup
+                        && f.frame < t.grab_startup + t.grab_active)
+                        || f.catch_win > 0;
+                    if f.holding < 0
+                        && f.invuln == 0
+                        && !f.intangible
+                        && f.hitstun == 0
+                        && f.hitlag == 0
+                        && active
+                    {
+                        claimed = Some(fi);
+                        break; // first in slot order (deterministic); only one fighter can catch it
+                    }
+                }
+            }
+            if let Some(fi) = claimed {
+                n.items[k].thrown = false;
+                n.items[k].owner = fi as i8;
+                n.items[k].vel = Vector2::ZERO;
+                n.fighters[fi].holding = k as i8;
+                n.fighters[fi].pickup_hold = true; // same release-before-fire latch as a ground pickup
+                n.fighters[fi].catch_win = 0; // latch spent: one press can't catch twice
+                continue; // claimed: no damage, no ink billiard, no landing resolution this frame
+            }
+
             let mut hit_someone = false;
             for fi in 0..np {
                 if fi as i8 == it.owner {

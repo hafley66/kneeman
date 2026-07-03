@@ -20,6 +20,9 @@ impl ItemBehavior for TetrisGunKind {
             is_projectile: false,
             attach: Attach::Hand,
             despawn_when_spent: false, // a spent gun vanishes instantly in `fire_gun`, no idle unload
+            // the one uncatchable hand-tool today: a flying tetromino gun reads awkward to
+            // snatch, and it doubles as the proof the per-kind gate works (grab_tests).
+            catchable: false,
         }
     }
 }

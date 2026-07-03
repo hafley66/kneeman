@@ -20,6 +20,7 @@ impl ItemBehavior for WingsBadgeKind {
             is_projectile: false,
             attach: Attach::Badge(Badge::Wings),
             despawn_when_spent: false,
+            catchable: false,
         }
     }
 }

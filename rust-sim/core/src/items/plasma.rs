@@ -21,6 +21,7 @@ impl ItemBehavior for PlasmaBallKind {
             is_projectile: true,
             attach: Attach::None,
             despawn_when_spent: false,
+            catchable: false,
         }
     }
 

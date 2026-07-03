@@ -22,6 +22,12 @@ const SLOPE_SLIDE_ACCEL: f32 = 900.0;
 /// touch, so hugging a wall keeps the window live; spent (zeroed) by the jump itself.
 const WALLJUMP_WINDOW: u8 = 8;
 
+/// Frames an airborne, empty-handed GRAB press stays live as an item-catch latch
+/// (`Fighter.catch_win`): a thrown in-flight item arriving within this many frames of the press
+/// is caught (update_items' catch pass) instead of hitting. Same forgiving order as the
+/// walljump window -- a latch, not a buffered action; spent (zeroed) by the catch itself.
+const CATCH_WINDOW: i64 = 8;
+
 /// Footstool feet band around the victim's head: feet at most this far ABOVE the head crown...
 const FOOTSTOOL_ABOVE: f32 = 40.0;
 /// ...and at most this far below it (sunk into the skull mid-overlap) still count as "on the head".
@@ -151,6 +157,9 @@ pub(crate) fn reduce_next_state(
     if n.qb_cd > 0 {
         n.qb_cd -= 1; // AC quick-boost cooldown
     }
+    if n.catch_win > 0 {
+        n.catch_win -= 1; // air-catch latch (armed on the grab record below)
+    }
     // shield regenerates whenever the guard is down. Never during ShieldBreak's dizzy — that
     // restores in one piece when the stagger ends (the ShieldBreak arm).
     if !matches!(n.state, CharState::Shield | CharState::ShieldBreak) {
@@ -169,6 +178,10 @@ pub(crate) fn reduce_next_state(
             // throw press stays live for the plat-drop window so a direction flicked just
             // after the button still reads as a directional throw (see the intents block).
             n.buf[Lane::Grab as usize].timer = t.plat_drop_window.max(1) + 1;
+        } else if airborne(n.state) {
+            // airborne + empty-handed: the same press arms the item-catch latch, whether or
+            // not a ground pickup was also in reach (the intents block decides that part).
+            n.catch_win = CATCH_WINDOW;
         }
     }
     if i.special {
@@ -227,11 +240,20 @@ pub(crate) fn reduce_next_state(
     // (to know if an attack should grab vs jab); `apply_act` does the mutation. ──
     //   holding: grab=drop, attack(held)=fire (full-auto, weaker when held not freshly tapped)
     //   empty + grounded over an item: attack=pickup; else attack=jab/aerial as normal
+    //   empty + airborne over an item: GRAB (not attack) picks it up -- attack must stay the
+    //   aerial (nearest_pickup's own grounded gate is the reason; see its doc comment), so the
+    //   airborne case gets its own ungated reach probe and its own act-arm below, keyed on the
+    //   GRAB button only.
     let holding = n.holding >= 0;
     let pickup_target = if holding {
         None
     } else {
         nearest_pickup(&n, items, t)
+    };
+    let air_pickup_target = if holding || !airborne(n.state) {
+        None
+    } else {
+        crate::item::nearest_pickup_reach(&n, items, t)
     };
     let grab = n.live(Lane::Grab) == Action::Grab;
     let mut act = Act::None;
@@ -286,6 +308,12 @@ pub(crate) fn reduce_next_state(
         // The grab press routes here instead of a fighter-grab whenever there's an item to take.
         // A running DashAttack scoops hands-free (Melee): an attack pressed a beat before the item
         // is in reach starts the dash attack, and the slide claims it on the pass-over frame.
+        act = Act::Pickup;
+    } else if air_pickup_target.is_some() && grab {
+        // airborne item grab: GRAB only -- ATTACK stays the aerial (that's the whole point of
+        // nearest_pickup's grounded gate; pickup_target is None here so this arm can't fire on
+        // an attack press no matter what). No fighter-grab exists in the air today, so this can't
+        // collide with one; `grabbing` (below) still keys off `Act::Pickup` either way.
         act = Act::Pickup;
     }
     // footstool: an airborne jump press directly above another body converts to a head-hop.

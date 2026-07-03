@@ -21,6 +21,7 @@ impl ItemBehavior for InkGunKind {
             is_projectile: false,
             attach: Attach::Hand,
             despawn_when_spent: true, // an idle empty ink gun unloads, same as the pen
+            catchable: true,
         }
     }
 }

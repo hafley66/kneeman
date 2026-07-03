@@ -323,6 +323,12 @@ pub struct Fighter {
     /// (never the other way), so in-map character-switch mechanics just mutate it here.
     /// Menu picks enter via the state cell offline / a session-start stamp in netplay.
     pub char_id: u8,
+    /// Air-catch latch: frames left in which a thrown in-flight item touching this fighter is
+    /// caught instead of hitting. Armed by an airborne, empty-handed GRAB press (za_warudo's
+    /// input scan, `CATCH_WINDOW` frames) so the catch isn't frame-perfect; ticked with the
+    /// other per-frame timers; zeroed by a successful catch so one press can't catch twice.
+    /// Appended at the struct's END: bincode is positional (never reorder).
+    pub catch_win: i64,
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -444,6 +450,7 @@ impl Fighter {
             arm: 0,
             arm_cd: 0,
             qb_cd: 0,
+            catch_win: 0,
         }
     }
 
@@ -1093,5 +1100,7 @@ mod di_tests;
 mod foundations_tests;
 #[cfg(test)]
 mod geo_wiring_tests;
+#[cfg(test)]
+mod grab_tests;
 #[cfg(test)]
 mod ship_tests;

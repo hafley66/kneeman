@@ -20,6 +20,7 @@ impl ItemBehavior for PenKind {
             is_projectile: false,
             attach: Attach::Hand,
             despawn_when_spent: true, // an idle empty pen unloads (unlike a spent gun)
+            catchable: true,
         }
     }
 }

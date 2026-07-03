@@ -22,6 +22,7 @@ impl ItemBehavior for BobGunKind {
             is_projectile: false,
             attach: Attach::Hand,
             despawn_when_spent: false,
+            catchable: true,
         }
     }
 }
@@ -40,6 +41,7 @@ impl ItemBehavior for BombKind {
             is_projectile: true,
             attach: Attach::None,
             despawn_when_spent: false,
+            catchable: false,
         }
     }
 

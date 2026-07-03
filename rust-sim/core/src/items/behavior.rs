@@ -56,6 +56,11 @@ pub(crate) struct ItemSpec {
     pub is_projectile: bool,
     pub attach: Attach,
     pub despawn_when_spent: bool,
+    /// A thrown one in flight can be snatched out of the air by a live grab
+    /// (`update_items`' catch pass) instead of hitting. Only meaningful for throwable
+    /// hand-tools; projectiles/badges leave it false. Appended at the struct's END
+    /// (field-order discipline, same as the sim's serialized structs).
+    pub catchable: bool,
 }
 
 /// What an `on_tick` hook decided beyond its own returned `Item`; `update_items` is the
@@ -146,6 +151,7 @@ impl ItemBehavior for NoneKind {
             is_projectile: false,
             attach: Attach::None,
             despawn_when_spent: false,
+            catchable: false,
         }
     }
 }

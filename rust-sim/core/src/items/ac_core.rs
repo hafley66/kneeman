@@ -22,6 +22,7 @@ impl ItemBehavior for AcCoreKind {
             // touch-attach, not `pickup_item` reach -- see `Attach::Badge`'s doc comment.
             attach: Attach::None,
             despawn_when_spent: false,
+            catchable: false,
         }
     }
 

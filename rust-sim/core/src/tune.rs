@@ -260,9 +260,9 @@ pub struct MatchTune {
     pub items_on: bool,           // master switch for item spawns
     pub item_spawn_interval: i64, // frames between spawn attempts (0 = off)
     pub one_item_at_a_time: bool, // only ever one pickup on the field (projectiles don't count)
-    pub pickup_reach: f32,        // forward cone length: capsule extends this far ahead of the body
-    pub pickup_r: f32,            // capsule radius for the pickup zone (adds to the item's ITEM_R)
-    pub spawn_iframes: i64,       // respawn invulnerability window (frames)
+    pub pickup_reach: f32,        // pickup-box half-width: |dx| from the ECB anchor, front AND back
+    pub pickup_r: f32, // legacy capsule radius: unused since the reach became an ECB box (kept for layout)
+    pub spawn_iframes: i64, // respawn invulnerability window (frames)
     // knockback model (community / Project-M formula; see `knockback_units`). NOT the Melee decomp.
     pub knockback_mult: f32, // global launch-speed multiplier (>1 = everything flies further)
     pub kb_speed: f32,       // px/s per KB unit (turns formula units into launch velocity)
@@ -316,8 +316,8 @@ impl Default for MatchTune {
             items_on: true,
             item_spawn_interval: 1200, // ~20s between spawns (one item at a time, so keep it rare)
             one_item_at_a_time: true,
-            pickup_reach: 100.0, // forward cone: capsule extends ~100px ahead (PM/Ult generous feel)
-            pickup_r: 50.0, // capsule radius: items within ~50px of the line segment are grabbed
+            pickup_reach: 100.0, // pickup box: ~100px each way from the body (PM/Ult generous feel)
+            pickup_r: 50.0, // legacy capsule radius (unused by the ECB-box reach; kept for layout)
             spawn_iframes: 120, // ~2s of respawn invulnerability
             knockback_mult: 1.4, // everything flies ~40% further (kills happen, kill moves matter)
             kb_speed: 6.0,  // KB units -> px/s (tuned so kill moves send ~kill distance)
@@ -436,8 +436,8 @@ pub struct Tune {
     pub items_on: bool,           // master switch for item spawns
     pub item_spawn_interval: i64, // frames between spawn attempts (0 = off)
     pub one_item_at_a_time: bool, // only ever one pickup on the field (projectiles don't count)
-    pub pickup_reach: f32,        // forward cone length: capsule extends this far ahead of the body
-    pub pickup_r: f32, // capsule radius for the pickup zone (in addition to the item's ITEM_R)
+    pub pickup_reach: f32,        // pickup-box half-width: |dx| from the ECB anchor, front AND back
+    pub pickup_r: f32, // legacy capsule radius: unused since the reach became an ECB box (kept for layout)
     pub spawn_iframes: i64, // respawn invulnerability window (frames)
     pub knockback_mult: f32, // global launch-speed multiplier (>1 = everything flies further)
     // knockback model (community / Project-M formula; see `knockback_units`). NOT the Melee decomp.
