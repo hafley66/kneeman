@@ -258,3 +258,44 @@ Runner shapes for the Vfx step (the one new piece of shell machinery):
 - offline: every frame is instantly confirmed; drain the effect Vec each tick.
 - netplay: ring buffer keyed by tick; drain up to the confirmed frame, truncate the
   speculative tail on rollback. Same discipline as the world bridge (bridge.rs).
+
+## Intent lanes as a combined reducer tree (captured 2026-07-02, not started)
+
+The pressure that makes this real: the c-stick now has FOUR claimants written as
+bespoke gates threaded through `reduce_next_state`'s open-air locals (`aims_held`,
+`at_helm`, `ac_armed`, `c_deflected` — computed once, read by blocks pages apart).
+Priority is encoded by if-ordering: held item > ship helm > AC arm gun > Strong/Aerial
+macro. Every new interceptor (stations are next) re-touches the same function. That is
+the "bespoke logic closure every time" the user is done writing.
+
+The combineReducers shape for it:
+
+```rust
+/// Props, not floating scope: everything the intent tree reads, derived ONCE from
+/// (Fighter, InputFrame, snapshots) at the top of the fighter's scan. Pure derivation,
+/// Copy, no ordering hazards — the JSX props object.
+pub struct Reads {
+    pub c: Vector2, pub c_deflected: bool, pub c_edge: bool,
+    pub aims_held: bool, pub at_helm: bool, pub ac_armed: bool,
+    pub sgn: f32, pub mag: f32, pub aim: Vector2, // ... the current locals, reified
+}
+
+/// One lane claimant = one ZST Slice: reduce(&mut Fighter, &Reads) -> Option<Act>.
+/// The tree is an ordered list; first Some wins the lane. Priority becomes DATA
+/// (an array literal you can read), not if-nesting:
+const CSTICK_LANE: /* Then-chain or slice list */ =
+    [HeldItem, Helm, AcArm, SmashMacro];
+```
+
+- Answers "do we need the open-air floating scoped variables": no — they are props.
+  Reify them into `Reads`, computed once, passed down. A slice declares what it reads
+  by field access; nothing reaches back into scan-local scope.
+- Rule-of-three status (reducer-trait.md): the c-stick lane alone has 4 claimants
+  (held item / helm / AC / macro), the jump lane has 4 (walljump / coyote / AC quick
+  boost / double jump), and stations will add more of each. The abstraction is earned.
+- This is step-slices applied one level deeper: `Fsm` stays a slice of `step()`, and
+  the INSIDE of the FSM's intent phase becomes a slice list over `Reads`. Same trait,
+  `State = Fighter`, `Context = (&Reads, &Tune)`, `Effect = Never`, `Output = Option<Act>`.
+- Migration is mechanical and diffable: introduce `Reads` first (pure move, zero
+  behavior change, kills the floating locals), then lift gates one at a time into the
+  list. Each lift keeps the whole suite green.

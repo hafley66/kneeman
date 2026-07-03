@@ -70,6 +70,23 @@ that already exists; the additions are rows and one new field each, not new syst
 - Ship destruction: hull hp + segment chipping already exist (`strike_ink`); a dead hull
   stroke despawns like drawn ink. Stations on a dead ship unmount to free items.
 
+### Rotation button (captured 2026-07-02, not started)
+
+A button INSIDE the hull that arms nothing — pressing it (the station interact, or a
+plain touch pad on the bowl floor) spins the OUTER wall: `paths[SHIP_SLOT].omega != 0`,
+so the hatch opening travels around the rim. Entry/exit becomes a timing read.
+
+- Geometry is already rotation-ready: `world_seg`/`world_pt` apply `rot`, and the soup
+  is re-collected every frame, so a spinning hull collides correctly with zero new
+  collision code. The one rule to relax: `rot` is currently "nonzero ONLY in flight;
+  settle bakes it" — the hull needs a standing exemption (owner -1 keeps rot/omega).
+- Riders on a rotating floor need the tangential surface velocity: `Surf.vel =
+  omega × r` at the segment (the same rider-inherit hook the flying ship needs; one
+  implementation serves both).
+- The button itself is the station primitive's degenerate case: a mount whose
+  "occupy" is instantaneous (a toggle, no lock, no lane claim). Build it as the FIRST
+  station so the mount/interact/tooltip path is proven before the complicated ones.
+
 ### Type deltas (signatures first)
 
 ```rust
