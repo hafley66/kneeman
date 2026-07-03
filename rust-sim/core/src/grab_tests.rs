@@ -353,3 +353,145 @@ fn a_stale_airborne_grab_press_does_not_catch() {
     );
     assert!(!c.items[0].active(), "spent on impact");
 }
+
+// ── grab-hold: a stick deflection alone picks + fires the throw ─────────────
+// (item 5, ac-ship-backlog.md: direction alone selects fthrow/bthrow/uthrow/dthrow -- no
+// direction+attack chord, no grab re-press. `resolve_grab`'s hold-maintenance arm.)
+
+/// P0 already holding P1 (`GrabHold`/`Grabbed`, linked), `hold_frame` frames into the hold --
+/// the state `resolve_grab`'s catch arm leaves behind, built directly so each test can place
+/// `g.frame` on either side of the grace without stepping through the catch window first.
+fn holding_pair(t: &Tune, hold_frame: i64) -> SimState {
+    let mut s = SimState::spawn();
+    s.fighters[0].state = CharState::GrabHold;
+    s.fighters[0].frame = hold_frame;
+    s.fighters[0].pos = Vector2::new(600.0, GROUND_Y);
+    s.fighters[0].ground_plat = 0;
+    s.fighters[0].facing = 1.0;
+    s.fighters[0].grab_link = 1;
+    s.fighters[0].grab_timer = t.grab_hold;
+    s.fighters[1].state = CharState::Grabbed;
+    s.fighters[1].pos = Vector2::new(600.0 + GRAB_HELD_X, GROUND_Y);
+    s.fighters[1].ground_plat = 0;
+    s.fighters[1].facing = -1.0;
+    s.fighters[1].grab_link = 0;
+    s.fighters[1].grab_timer = t.grab_hold;
+    s
+}
+
+#[test]
+fn forward_stick_past_the_grace_fires_fthrow() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    // seed at the grace boundary: `reduce_next_state` ticks `frame` to GRAB_HOLD_GRACE + 1
+    // before `resolve_grab` reads it this step, landing just past the grace.
+    let s = holding_pair(&t, GRAB_HOLD_GRACE);
+    let fwd = InputFrame {
+        dir: 1.0, // same side as P0's facing (1.0) -> forward
+        ..IDLE
+    };
+    let c = step(&s, &[&fwd, &IDLE], &t);
+    assert_eq!(c.fighters[0].grab_link, -1, "grabber released on the throw");
+    assert_eq!(c.fighters[1].grab_link, -1, "victim released on the throw");
+    assert!(c.fighters[1].hitstun > 0, "victim launched with hitstun");
+    assert_eq!(
+        c.fighters[1].damage,
+        ThrowData::FWD.damage,
+        "fthrow's damage, not bthrow/uthrow/dthrow"
+    );
+    assert!(
+        c.fighters[1].vel.x > 0.0,
+        "fthrow fires the way the grabber faces"
+    );
+}
+
+#[test]
+fn back_stick_past_the_grace_fires_bthrow() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let s = holding_pair(&t, GRAB_HOLD_GRACE);
+    let back = InputFrame {
+        dir: -1.0, // opposite P0's facing (1.0) -> back
+        ..IDLE
+    };
+    let c = step(&s, &[&back, &IDLE], &t);
+    assert_eq!(c.fighters[0].grab_link, -1, "grabber released on the throw");
+    assert_eq!(
+        c.fighters[1].damage,
+        ThrowData::BACK.damage,
+        "bthrow's damage"
+    );
+    assert!(
+        c.fighters[1].vel.x < 0.0,
+        "bthrow fires behind the grabber, opposite fthrow"
+    );
+}
+
+#[test]
+fn up_stick_past_the_grace_fires_uthrow() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let s = holding_pair(&t, GRAB_HOLD_GRACE);
+    let up = InputFrame {
+        aim_y: -1.0, // up
+        ..IDLE
+    };
+    let c = step(&s, &[&up, &IDLE], &t);
+    assert_eq!(c.fighters[0].grab_link, -1, "grabber released on the throw");
+    assert_eq!(
+        c.fighters[1].damage,
+        ThrowData::UP.damage,
+        "uthrow's damage"
+    );
+    assert!(c.fighters[1].vel.y < 0.0, "uthrow launches upward");
+}
+
+#[test]
+fn a_stick_carried_in_from_the_run_in_does_not_instant_throw() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    // fresh hold (frame 0, exactly what the catch arm leaves behind) with the stick still
+    // hard over from running in for the grab -- must NOT read as a throw pick until the
+    // grace elapses.
+    let mut s = holding_pair(&t, 0);
+    let held_over = InputFrame { dir: 1.0, ..IDLE };
+    for n in 0..GRAB_HOLD_GRACE {
+        s = step(&s, &[&held_over, &IDLE], &t);
+        assert_eq!(
+            s.fighters[0].state,
+            CharState::GrabHold,
+            "frame {n}: still held inside the grace despite the carried-in stick"
+        );
+        assert_eq!(s.fighters[0].grab_link, 1, "frame {n}: no throw fired yet");
+    }
+    // one frame later the grace has elapsed; the still-held stick now fires the throw.
+    s = step(&s, &[&held_over, &IDLE], &t);
+    assert_eq!(
+        s.fighters[0].grab_link, -1,
+        "past the grace the same deflection throws"
+    );
+}
+
+#[test]
+fn pummel_deals_damage_without_throwing_then_shield_releases() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = holding_pair(&t, GRAB_HOLD_GRACE);
+    let pummel = InputFrame {
+        attack: true,
+        ..IDLE
+    };
+    let before = s.fighters[1].damage;
+    s = step(&s, &[&pummel, &IDLE], &t);
+    assert!(s.fighters[1].damage > before, "pummel deals damage");
+    assert_eq!(
+        s.fighters[0].state,
+        CharState::GrabHold,
+        "attack alone pummels -- it does not throw"
+    );
+    assert_eq!(s.fighters[0].grab_link, 1, "still linked after the pummel");
+
+    let shield = InputFrame {
+        shield_pressed: true,
+        ..IDLE
+    };
+    s = step(&s, &[&shield, &IDLE], &t);
+    assert_eq!(s.fighters[0].state, CharState::Stand, "shield lets go");
+    assert_eq!(s.fighters[0].grab_link, -1, "grabber released");
+    assert_eq!(s.fighters[1].state, CharState::Stand, "victim released too");
+}

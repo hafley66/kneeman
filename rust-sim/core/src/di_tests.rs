@@ -325,8 +325,23 @@ fn grab_catches_holds_and_throws() {
         "still holding after pummel"
     );
 
-    // re-press grab = throw: victim launched, both unlinked.
-    c = step(&c, &[&grab, &idle], &t);
+    // clear the grab-hold-grace window (idle stick, so nothing throws yet) before checking that
+    // a bare stick deflection -- no button -- is what fires the throw now.
+    for _ in 0..=GRAB_HOLD_GRACE {
+        c = step(&c, &[&idle, &idle], &t);
+    }
+    assert_eq!(
+        c.fighters[0].state,
+        CharState::GrabHold,
+        "idle stick past the grace still doesn't throw"
+    );
+
+    // forward stick deflection alone = throw: victim launched, both unlinked.
+    let fwd = InputFrame {
+        dir: 1.0, // same side as the grabber's facing -> fthrow
+        ..Default::default()
+    };
+    c = step(&c, &[&fwd, &idle], &t);
     assert_eq!(c.fighters[0].grab_link, -1, "grabber released on throw");
     assert!(c.fighters[1].hitstun > 0, "victim launched with hitstun");
     assert_ne!(

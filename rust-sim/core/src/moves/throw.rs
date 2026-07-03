@@ -49,6 +49,11 @@ pub(crate) const GRAB_HELD_X: f32 = 64.0; // how far in front of the grabber the
 pub(crate) const GRAB_CATCH_R: f32 = 36.0; // slop added to the reach-vs-hurtbox catch test
 pub(crate) const KNOCKDOWN_LOCK: i64 = 6; // floored frames before any getup option is allowed
 
+// Direction-only throw select: the grabber's stick alone picks + fires the throw, no button.
+pub(crate) const THROW_DEFLECT_THRESH: f32 = 0.4; // stick magnitude that counts as a throw pick
+pub(crate) const GRAB_HOLD_GRACE: i64 = 3; // frames of a fresh hold where the stick is ignored --
+                                           // covers the run-in stick still deflected at the catch
+
 /// Count fresh button edges this frame — the victim "mashes" these to shorten the hold.
 fn mash_count(i: &InputFrame) -> i64 {
     (i.attack as i64)
@@ -61,15 +66,20 @@ fn mash_count(i: &InputFrame) -> i64 {
 
 /// Throw direction from the grabber's stick at release: up / down / back / forward (default).
 fn throw_dir(i: &InputFrame, facing: f32) -> usize {
-    if i.aim_y <= -0.4 {
+    if i.aim_y <= -THROW_DEFLECT_THRESH {
         2 // up
-    } else if i.aim_y >= 0.4 {
+    } else if i.aim_y >= THROW_DEFLECT_THRESH {
         3 // down
-    } else if sign(i.dir) == -facing && i.dir.abs() >= 0.4 {
+    } else if sign(i.dir) == -facing && i.dir.abs() >= THROW_DEFLECT_THRESH {
         1 // back
     } else {
         0 // forward
     }
+}
+
+/// Has the grabber's stick crossed the throw-pick threshold on either axis this frame?
+fn stick_deflected(i: &InputFrame) -> bool {
+    i.dir.abs() >= THROW_DEFLECT_THRESH || i.aim_y.abs() >= THROW_DEFLECT_THRESH
 }
 
 /// Cut both fighters loose from a hold and stand them up (victim mashed out, or the grabber let go).
@@ -158,8 +168,11 @@ pub(crate) fn resolve_grab(
         // victim mashes out: every fresh input chips the hold down faster.
         g.grab_timer -= 1 + mash_count(v_in) * t.grab_mash;
 
-        // grabber intents: re-press grab = throw; tap attack = pummel; shield = let go.
-        if g_in.grab {
+        // grabber intents: a fresh stick deflection past the grace throws (direction alone picks
+        // fthrow/bthrow/uthrow/dthrow, no button); tap attack = pummel; shield = let go. The grace
+        // ignores the stick for GRAB_HOLD_GRACE frames after the catch so the run-in stick that was
+        // still held at the moment of the grab can't instant-fire a throw.
+        if g.frame > GRAB_HOLD_GRACE && stick_deflected(g_in) {
             do_throw(g, v, g_in, t);
         } else if g_in.shield_pressed {
             release_grab(g, v);
