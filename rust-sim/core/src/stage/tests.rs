@@ -647,3 +647,70 @@ fn flying_piece_detonates_a_bomb() {
     crate::item::ink_hits_items(&mut s, &t);
     assert!(!s.items[0].active(), "bomb pops on ink slam");
 }
+
+// ── StageSpec (plans/turnkey-extension.md S1): STAGE0-derived consts must equal the pinned
+// legacy literals, so the extraction is provably behavior-preserving. ──
+
+#[test]
+fn stage0_floor_and_blast_consts_match_legacy_literals() {
+    assert_eq!(GROUND_Y, 760.0);
+    assert_eq!(STAGE_BOTTOM, 900.0);
+    assert_eq!(FLOOR_LEFT, 150.0);
+    assert_eq!(FLOOR_RIGHT, 1050.0);
+    assert_eq!(BLAST_Y, 1600.0);
+    assert_eq!(BLAST_TOP, -520.0);
+    assert_eq!(BLAST_LEFT, -420.0);
+    assert_eq!(BLAST_RIGHT, 1620.0);
+
+    assert_eq!(STAGE0.ground_y, 760.0);
+    assert_eq!(STAGE0.stage_bottom, 900.0);
+    assert_eq!(STAGE0.floor_left, 150.0);
+    assert_eq!(STAGE0.floor_right, 1050.0);
+    assert_eq!(STAGE0.blast_y, 1600.0);
+    assert_eq!(STAGE0.blast_top, -520.0);
+    assert_eq!(STAGE0.blast_left, -420.0);
+    assert_eq!(STAGE0.blast_right, 1620.0);
+}
+
+#[test]
+fn stage0_platform_table_matches_legacy_literals() {
+    let expect = [
+        (150.0, 1050.0, 760.0, true), // solid main stage
+        (280.0, 540.0, 575.0, false), // left soft platform
+        (660.0, 920.0, 575.0, false), // right soft platform
+        (470.0, 730.0, 410.0, false), // top-center soft platform
+    ];
+    assert_eq!(PLATFORMS.len(), expect.len());
+    for (p, (left, right, y, solid)) in PLATFORMS.iter().zip(expect) {
+        assert_eq!(p.left, left);
+        assert_eq!(p.right, right);
+        assert_eq!(p.y, y);
+        assert_eq!(p.solid, solid);
+    }
+    // PLATFORMS is a direct re-derivation of STAGE0.platforms, not a second literal table.
+    for (a, b) in PLATFORMS.iter().zip(STAGE0.platforms.iter()) {
+        assert_eq!(a.left, b.left);
+        assert_eq!(a.right, b.right);
+        assert_eq!(a.y, b.y);
+        assert_eq!(a.solid, b.solid);
+    }
+}
+
+#[test]
+fn stage0_ship_geometry_matches_legacy_literals() {
+    assert_eq!(SHIP_SLOT, MAX_DRAWN - 1);
+    assert_eq!(SHIP_R, 170.0);
+    assert_eq!(SHIP_HOME, Vector2::new(-80.0, 560.0));
+    assert_eq!(SHIP_SEGS, 20);
+    assert_eq!(SHIP_RIM.len(), 20);
+    assert_eq!(SHIP_RIM[0], Vector2::new(1.0, 0.0));
+    assert_eq!(SHIP_RIM[5], Vector2::new(0.0, 1.0));
+    assert_eq!(SHIP_RIM[10], Vector2::new(-1.0, 0.0));
+    assert_eq!(SHIP_RIM[15], Vector2::new(0.0, -1.0));
+
+    assert_eq!(STAGE0.ship_slot, SHIP_SLOT);
+    assert_eq!(STAGE0.ship_r, SHIP_R);
+    assert_eq!(STAGE0.ship_home, SHIP_HOME);
+    assert_eq!(STAGE0.ship_segs, SHIP_SEGS);
+    assert_eq!(STAGE0.ship_rim, SHIP_RIM);
+}

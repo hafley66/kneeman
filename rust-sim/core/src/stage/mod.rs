@@ -10,26 +10,6 @@ use serde::{Deserialize, Serialize};
 
 // Battlefield-style stage: one solid main platform (with grabbable ledges) + soft platforms
 // above that you land on from the top and drop through with down. All in pixel space.
-pub(crate) const GROUND_Y: f32 = 760.0; // main platform top (resting feet-y)
-pub(crate) const STAGE_BOTTOM: f32 = 900.0; // main platform underside (matches the Stage Main ColorRect)
-pub(crate) const FLOOR_LEFT: f32 = 150.0;
-pub(crate) const FLOOR_RIGHT: f32 = 1050.0; // main platform = 900 wide, centered on x=600
-
-pub(crate) const LEDGE_REACH_X: f32 = 70.0; // how far past an edge the snap zone extends
-pub(crate) const LEDGE_HANG_DY: f32 = 44.0; // hang this far below the lip while holding
-                                            // Blast zones: cross any edge = KO -> respawn. Side/top sit well outside the stage so only a
-                                            // launched (knocked-back) fighter reaches them; this is what makes horizontal/vertical knockback
-                                            // actually kill (kill moves). Bottom is the classic fall-off death.
-pub const BLAST_Y: f32 = 1600.0; // below this = death (fall off the bottom)
-pub const BLAST_TOP: f32 = -520.0; // above this = death (launched off the top)
-pub const BLAST_LEFT: f32 = -420.0; // left of this = death
-pub const BLAST_RIGHT: f32 = 1620.0; // right of this = death
-
-/// True when a fighter has crossed any blast zone (all four edges = a real KO surface).
-#[inline]
-pub(crate) fn out_of_bounds(p: Vector2) -> bool {
-    p.y > BLAST_Y || p.y < BLAST_TOP || p.x < BLAST_LEFT || p.x > BLAST_RIGHT
-}
 
 /// A stage platform. `solid` = the main stage (blocks, has ledges); else a soft platform
 /// (land from above, drop through with down).
@@ -41,33 +21,137 @@ pub struct Platform {
     pub solid: bool,
 }
 
+/// One arena's static geometry, gathered into a single `Copy`, const-constructible value: floor
+/// bounds, the platform table, the blast zone, and the parked ship hull. Mirrors
+/// `CharData::KNEEMAN`'s preset-row pattern (tune.rs) — `STAGE0` below is preset row 0, and every
+/// scattered top-level const this module used to export (`GROUND_Y`, `PLATFORMS`, `BLAST_Y`,
+/// `SHIP_R`, ...) is now a thin re-derivation of one of its fields, so no caller-facing
+/// name/type/visibility changes. Threading `&StageSpec` through `step` to make stages
+/// runtime-selectable is a separate later task (plans/turnkey-extension.md S1 phase B) — today
+/// there is exactly one arena.
+#[derive(Copy, Clone)]
+pub struct StageSpec {
+    // ── main platform (solid, has ledges) ──
+    pub ground_y: f32,     // main platform top (resting feet-y)
+    pub stage_bottom: f32, // main platform underside (matches the Stage Main ColorRect)
+    pub floor_left: f32,
+    pub floor_right: f32, // main platform width = floor_right - floor_left, centered on x=600
+    // ── platform table: index 0 is always the solid main stage (ledges live on it), rest soft ──
+    pub platforms: [Platform; 4],
+    // ── blast zones: cross any edge = KO -> respawn (see `out_of_bounds`). Side/top sit well
+    // outside the stage so only a launched (knocked-back) fighter reaches them; this is what makes
+    // horizontal/vertical knockback actually kill (kill moves). Bottom is the classic fall-off
+    // death. ──
+    pub blast_y: f32,
+    pub blast_top: f32,
+    pub blast_left: f32,
+    pub blast_right: f32,
+    // ── the ship (plans/lovers-ship.md): `SimState.paths[ship_slot]` is the parked hull ──
+    pub ship_slot: usize,
+    pub ship_r: f32,
+    pub ship_home: Vector2,
+    pub ship_segs: usize,
+    pub ship_rim: [Vector2; 20], // unit `ship_segs`-gon; array size pinned at 20 (see SHIP_RIM)
+}
+
+/// The current (only) arena. Preset row 0 — the literal legacy numbers, pinned by a test in
+/// `stage/tests.rs`.
+pub const STAGE0: StageSpec = {
+    let ground_y = 760.0;
+    let stage_bottom = 900.0;
+    let floor_left = 150.0;
+    let floor_right = 1050.0;
+    StageSpec {
+        ground_y,
+        stage_bottom,
+        floor_left,
+        floor_right,
+        platforms: [
+            Platform {
+                left: floor_left,
+                right: floor_right,
+                y: ground_y,
+                solid: true,
+            },
+            Platform {
+                left: 280.0,
+                right: 540.0,
+                y: 575.0,
+                solid: false,
+            }, // left
+            Platform {
+                left: 660.0,
+                right: 920.0,
+                y: 575.0,
+                solid: false,
+            }, // right
+            Platform {
+                left: 470.0,
+                right: 730.0,
+                y: 410.0,
+                solid: false,
+            }, // top center
+        ],
+        blast_y: 1600.0,     // below this = death (fall off the bottom)
+        blast_top: -520.0,   // above this = death (launched off the top)
+        blast_left: -420.0,  // left of this = death
+        blast_right: 1620.0, // right of this = death
+        // Reserved by occupancy, not by code: the slot is never EMPTY (len > 0 from spawn), so the
+        // drawn-ink free-slot scan skips it naturally.
+        ship_slot: MAX_DRAWN - 1,
+        ship_r: 170.0,
+        // Hull center. Off-stage left: dome top at y=390, right edge 60px shy of the stage's left
+        // wall — a hop across, or a gimp gap to get blasted down.
+        ship_home: Vector2::new(-80.0, 560.0),
+        ship_segs: 20,
+        // Unit 20-gon, CCW from angle 0, one vertex exactly at top and bottom. Literals because the
+        // sim allows no runtime trig (cos/sin are not bit-identical across platforms; these are).
+        ship_rim: [
+            Vector2::new(1.0, 0.0),
+            Vector2::new(0.951_056_5, 0.309_017_0),
+            Vector2::new(0.809_017_0, 0.587_785_25),
+            Vector2::new(0.587_785_25, 0.809_017_0),
+            Vector2::new(0.309_017_0, 0.951_056_5),
+            Vector2::new(0.0, 1.0),
+            Vector2::new(-0.309_017_0, 0.951_056_5),
+            Vector2::new(-0.587_785_25, 0.809_017_0),
+            Vector2::new(-0.809_017_0, 0.587_785_25),
+            Vector2::new(-0.951_056_5, 0.309_017_0),
+            Vector2::new(-1.0, 0.0),
+            Vector2::new(-0.951_056_5, -0.309_017_0),
+            Vector2::new(-0.809_017_0, -0.587_785_25),
+            Vector2::new(-0.587_785_25, -0.809_017_0),
+            Vector2::new(-0.309_017_0, -0.951_056_5),
+            Vector2::new(0.0, -1.0),
+            Vector2::new(0.309_017_0, -0.951_056_5),
+            Vector2::new(0.587_785_25, -0.809_017_0),
+            Vector2::new(0.809_017_0, -0.587_785_25),
+            Vector2::new(0.951_056_5, -0.309_017_0),
+        ],
+    }
+};
+
+pub(crate) const GROUND_Y: f32 = STAGE0.ground_y;
+pub(crate) const STAGE_BOTTOM: f32 = STAGE0.stage_bottom;
+pub(crate) const FLOOR_LEFT: f32 = STAGE0.floor_left;
+pub(crate) const FLOOR_RIGHT: f32 = STAGE0.floor_right;
+
+pub(crate) const LEDGE_REACH_X: f32 = 70.0; // how far past an edge the snap zone extends
+pub(crate) const LEDGE_HANG_DY: f32 = 44.0; // hang this far below the lip while holding
+
+pub const BLAST_Y: f32 = STAGE0.blast_y;
+pub const BLAST_TOP: f32 = STAGE0.blast_top;
+pub const BLAST_LEFT: f32 = STAGE0.blast_left;
+pub const BLAST_RIGHT: f32 = STAGE0.blast_right;
+
+/// True when a fighter has crossed any blast zone (all four edges = a real KO surface).
+#[inline]
+pub(crate) fn out_of_bounds(p: Vector2) -> bool {
+    p.y > BLAST_Y || p.y < BLAST_TOP || p.x < BLAST_LEFT || p.x > BLAST_RIGHT
+}
+
 /// Index 0 is always the solid main stage (ledges live on it). The rest are soft platforms.
-pub const PLATFORMS: [Platform; 4] = [
-    Platform {
-        left: FLOOR_LEFT,
-        right: FLOOR_RIGHT,
-        y: GROUND_Y,
-        solid: true,
-    },
-    Platform {
-        left: 280.0,
-        right: 540.0,
-        y: 575.0,
-        solid: false,
-    }, // left
-    Platform {
-        left: 660.0,
-        right: 920.0,
-        y: 575.0,
-        solid: false,
-    }, // right
-    Platform {
-        left: 470.0,
-        right: 730.0,
-        y: 410.0,
-        solid: false,
-    }, // top center
-];
+pub const PLATFORMS: [Platform; 4] = STAGE0.platforms;
 
 /// A platform's top face as a `geo` segment (left..right at its y), in world space. The landing
 /// path is still the closed-form AABB crossing test today; this is the same surface expressed as the
@@ -115,37 +199,16 @@ pub fn stage_walls() -> [(geo::Iso, geo::Shape); 2] {
 
 /// `SimState.paths[SHIP_SLOT]` is the hull. Reserved by occupancy, not by code: the slot is never
 /// EMPTY (len > 0 from spawn), so the drawn-ink free-slot scan skips it naturally.
-pub const SHIP_SLOT: usize = MAX_DRAWN - 1;
-pub const SHIP_R: f32 = 170.0;
+pub const SHIP_SLOT: usize = STAGE0.ship_slot;
+pub const SHIP_R: f32 = STAGE0.ship_r;
 /// Hull center. Off-stage left: dome top at y=390, right edge 60px shy of the stage's left wall —
 /// a hop across, or a gimp gap to get blasted down.
-pub const SHIP_HOME: Vector2 = Vector2::new(-80.0, 560.0);
-pub const SHIP_SEGS: usize = 20;
+pub const SHIP_HOME: Vector2 = STAGE0.ship_home;
+pub const SHIP_SEGS: usize = STAGE0.ship_segs;
 
 /// Unit 20-gon, CCW from angle 0, one vertex exactly at top and bottom. Literals because the sim
 /// allows no runtime trig (cos/sin are not bit-identical across platforms; these are).
-pub const SHIP_RIM: [Vector2; SHIP_SEGS] = [
-    Vector2::new(1.0, 0.0),
-    Vector2::new(0.951_056_5, 0.309_017_0),
-    Vector2::new(0.809_017_0, 0.587_785_25),
-    Vector2::new(0.587_785_25, 0.809_017_0),
-    Vector2::new(0.309_017_0, 0.951_056_5),
-    Vector2::new(0.0, 1.0),
-    Vector2::new(-0.309_017_0, 0.951_056_5),
-    Vector2::new(-0.587_785_25, 0.809_017_0),
-    Vector2::new(-0.809_017_0, 0.587_785_25),
-    Vector2::new(-0.951_056_5, 0.309_017_0),
-    Vector2::new(-1.0, 0.0),
-    Vector2::new(-0.951_056_5, -0.309_017_0),
-    Vector2::new(-0.809_017_0, -0.587_785_25),
-    Vector2::new(-0.587_785_25, -0.809_017_0),
-    Vector2::new(-0.309_017_0, -0.951_056_5),
-    Vector2::new(0.0, -1.0),
-    Vector2::new(0.309_017_0, -0.951_056_5),
-    Vector2::new(0.587_785_25, -0.809_017_0),
-    Vector2::new(0.809_017_0, -0.587_785_25),
-    Vector2::new(0.951_056_5, -0.309_017_0),
-];
+pub const SHIP_RIM: [Vector2; SHIP_SEGS] = STAGE0.ship_rim;
 
 /// The engine, steered from the deck. `aim` is the DESIRED TRAVEL direction (unit vector — never an
 /// angle, no atan2 in the sim); the flame sits on the opposite rim and blows outward along `-aim`.
