@@ -459,6 +459,13 @@ impl INode2D for KneeMan {
         self.build_touch_ui();
         self.update_status();
         self.update_hud();
+
+        // E2E test hook (web builds, gated behind `?autofind=1`/`?script=`; see `crate::webtest`):
+        // fire the same find_match the status chip's tap does, since the chip is canvas-drawn and
+        // has no DOM selector for a headless harness to click.
+        if crate::webtest::boot() {
+            self.on_connect();
+        }
     }
 
     fn physics_process(&mut self, delta: f64) {
@@ -518,6 +525,7 @@ impl INode2D for KneeMan {
         self.pump_analytics();
         self.persist_ink();
         self.tick_autosave(delta as f32);
+        self.publish_webtest();
     }
 
     /// Window/tab regained focus (desktop WM focus or browser tab focus on web). Re-ping the relay

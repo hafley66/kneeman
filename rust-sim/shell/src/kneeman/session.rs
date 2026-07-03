@@ -121,6 +121,16 @@ impl KneeMan {
         }
     }
 
+    /// Refresh `window.__smash` for the E2E/replay test harness (no-op unless `?autofind`/`?script`
+    /// armed it at boot -- see `crate::webtest`). Runs once per physics tick so a Playwright poll
+    /// always reads the tick/checksum/phase the sim just settled on.
+    pub(super) fn publish_webtest(&mut self) {
+        if crate::webtest::test_mode() {
+            let s = self.state.get();
+            crate::webtest::refresh(s.tick, Self::phase_name(self.phase), &s);
+        }
+    }
+
     /// Stable string name for a phase (shared by the NetDebug DTO and the event firehose).
     pub(super) fn phase_name(p: Phase) -> &'static str {
         match p {
@@ -275,16 +285,21 @@ impl KneeMan {
 
     // --- frame loop (local + netplay) -----------------------------------------------------------
 
-    /// Sample the local player's controls into the engine-agnostic `InputFrame`. Delegates to the
-    /// `controls` boundary (the only raw-device site); the touch stick is merged in from our widget.
-    pub(super) fn sample_input() -> InputFrame {
-        crate::controls::poll(TOUCH_STICK.get())
+    /// Sample the local player's controls into the engine-agnostic `InputFrame`. A `ScriptedDevice`
+    /// entry covering `tick` (see `crate::webtest`, the E2E/replay test hook) wins over the live
+    /// device poll -- scripted input rides this exact call site, so it goes through ggrs exactly
+    /// like a human press. `tick` is `SimState.tick`, the same counter `window.__smash.tick` reports.
+    /// Falls back to the `controls` boundary (the only raw-device site); the touch stick is merged
+    /// in from our widget.
+    pub(super) fn sample_input(tick: u64) -> InputFrame {
+        crate::webtest::scripted_frame(tick)
+            .unwrap_or_else(|| crate::controls::poll(TOUCH_STICK.get()))
     }
 
     /// Local play: step the pure sim with both players' frames and render. P1 is this machine's main
     /// controls; P2 is couch co-op (second gamepad / WASD), neutral until someone grabs it.
     pub(super) fn step_local(&mut self) {
-        let frame = Self::sample_input();
+        let frame = Self::sample_input(self.state.get().tick);
         self.last_aim = sim::Vector2::new(frame.cx, frame.cy);
         let p2 = crate::controls::poll_p2();
         let mut next = sim::step(&self.state.get(), &[&frame, &p2], &self.tune.get()); // pure scan
@@ -318,7 +333,7 @@ impl KneeMan {
         // Transport-level drop: ICE failed or the data channel closed. ggrs also reports the peer
         // gone (its packets stopped) via a Disconnected event. Either one opens the reconnect window.
         let mut peer_gone = self.transport_dropped();
-        let sampled = Self::sample_input();
+        let sampled = Self::sample_input(self.state.get().tick);
         self.last_aim = sim::Vector2::new(sampled.cx, sampled.cy);
         {
             let Some(net) = self.net.as_mut() else { return };

@@ -70,9 +70,10 @@ fn js_bridge() -> Option<Gd<Object>> {
 }
 
 /// `JavaScriptBridge.eval(code, /*use_global_execution_context=*/true)` via dynamic dispatch, or Nil
-/// when the singleton is absent.
+/// when the singleton is absent. `pub(crate)` so `webtest` can reuse it for query-param reads and
+/// the `window.__smash` refresh instead of duplicating the singleton dance.
 #[cfg(target_arch = "wasm32")]
-fn js_eval(code: &str) -> Variant {
+pub(crate) fn js_eval(code: &str) -> Variant {
     match js_bridge() {
         Some(mut js) => js.call("eval", &[code.to_variant(), true.to_variant()]),
         None => Variant::nil(),

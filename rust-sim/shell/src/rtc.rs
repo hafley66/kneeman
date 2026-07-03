@@ -33,13 +33,22 @@ pub fn relay_base() -> String {
     })
 }
 
+/// Derive the ws(s) scheme from an http(s) origin: `https://` -> `wss://`, `http://` -> `ws://`.
+/// Pure string transform, factored out of `signaling_url` so it's unit-testable without dragging in
+/// `relay_base`'s thread-local/JS-eval plumbing. Matters for local/E2E testing: `location.origin` on
+/// a plain `http://localhost` dev server must NOT come out `wss://` (that origin has no TLS to
+/// upgrade to, so a `wss://` dial would just fail) -- the https branch is tried first so an
+/// already-http origin can't accidentally match it.
+fn ws_scheme(origin: &str) -> String {
+    origin
+        .replacen("https://", "wss://", 1)
+        .replacen("http://", "ws://", 1)
+}
+
 /// WebSocket signaling endpoint (`/rtc`); scheme follows the origin (https->wss, http->ws). The relay
 /// pairs two dialers and forwards their SDP/ICE.
 pub fn signaling_url() -> String {
-    let ws = relay_base()
-        .replacen("https://", "wss://", 1)
-        .replacen("http://", "ws://", 1);
-    format!("{ws}/rtc")
+    format!("{}/rtc", ws_scheme(&relay_base()))
 }
 
 /// The relay's plain-HTTP status/JSON page (same host+route as signaling; it answers JSON without the
@@ -243,4 +252,33 @@ pub fn dget_int_or(d: &Dictionary, key: &str, default: i64) -> i64 {
     d.get(key)
         .and_then(|v| v.try_to::<i64>().ok())
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn https_becomes_wss() {
+        assert_eq!(ws_scheme("https://hafley.codes"), "wss://hafley.codes");
+    }
+
+    #[test]
+    fn http_becomes_ws() {
+        // The E2E/local-dev case: an http:// origin must dial ws://, never wss:// (there is no TLS
+        // to upgrade to on plain localhost).
+        assert_eq!(ws_scheme("http://localhost:8080"), "ws://localhost:8080");
+    }
+
+    #[test]
+    fn scheme_replaced_once_each_no_cascade() {
+        // Pathological input shouldn't cascade a second replacement through the first one's output.
+        assert_eq!(ws_scheme("http://http://nested"), "ws://http://nested");
+        assert_eq!(ws_scheme("https://https://nested"), "wss://https://nested");
+    }
+
+    #[test]
+    fn scheme_missing_passes_through() {
+        assert_eq!(ws_scheme("localhost:8080"), "localhost:8080");
+    }
 }
