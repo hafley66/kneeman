@@ -15,11 +15,11 @@ use crate::sim::{self, CharState, SimState, Tune};
 use crate::sprite::{apply_character, make_edge_tag, make_hud_label, make_tag};
 use smash_net::{NetInput, Netplay};
 
-/// Optional PNG override for the Armored Core mech body (`draw_mech`). `repo-root/assets/` is
+/// Optional texture override for the Armored Core mech body (`draw_mech`). `repo-root/assets/` is
 /// mounted as `res://assets/` (see `roster::load_roster_json`'s use of the same prefix). Loaded
-/// once in `ready()` via `try_load`, which yields `None` for a missing file instead of erroring --
-/// no asset shipped yet, so today's painted rectangles are the default until one lands here.
-const MECH_PNG: &str = "res://assets/ac/mech.png";
+/// once in `ready()` via `try_load`, which yields `None` for a missing file instead of erroring.
+/// The kit-model source art FACES LEFT, so the draw mirrors it when the fighter faces right.
+const MECH_TEX: &str = "res://assets/armored-core-kit-model.jpg";
 
 /// Netplay lifecycle. Offline = local single-player (default). Signaling = dialing the relay +
 /// doing the WebRTC handshake; still renders local play so the page isn't frozen. Running = ggrs
@@ -97,7 +97,7 @@ pub struct KneeMan {
     // (positioned via the node); `sprites[1..]` are world-space siblings positioned each frame.
     sprites: [Option<Gd<AnimatedSprite2D>>; sim::MAX_PLAYERS], // driven by CharState per fighter
     dummy: Option<Gd<ColorRect>>, // legacy P2 block (hidden once the P2 sprite exists)
-    mech_tex: Option<Gd<Texture2D>>, // cached AC mech-body PNG (MECH_PNG); None paints today's boxy body
+    mech_tex: Option<Gd<Texture2D>>, // cached AC mech-body texture (MECH_TEX); None paints today's boxy body
     tags: [Option<Gd<Label>>; sim::MAX_PLAYERS], // world-space nametags hovering over each head
     edge_tags: [Option<Gd<Label>>; sim::MAX_PLAYERS], // screen-space "off-stage" chips: name+arrow+dist
     prev_pos: [sim::Vector2; sim::MAX_PLAYERS], // last frame's feet pos, for KO teleport detection (bangs)
@@ -287,7 +287,7 @@ impl INode2D for KneeMan {
 
         // Armored Core mech-body art, loaded once (not per-draw): a missing file is the expected
         // default today, so `try_load` -> `.ok()` yields None quietly rather than a warning spam.
-        self.mech_tex = try_load::<Texture2D>(MECH_PNG).ok();
+        self.mech_tex = try_load::<Texture2D>(MECH_TEX).ok();
 
         // Legacy P2 block: hide it, the per-fighter sprites replace it.
         self.dummy = self
@@ -1538,7 +1538,7 @@ impl KneeMan {
         self.local_handle
     }
 
-    /// Armored Core mech body: `mech_tex` (a PNG dropped at `MECH_PNG`) if one loaded, else the
+    /// Armored Core mech body: `mech_tex` (the kit-model image at `MECH_TEX`) if one loaded, else the
     /// legacy painted boxes. Feet-anchored at `f.pos`, ~140px tall to fill the same silhouette the
     /// hidden AnimatedSprite2D would have. `tint` is the player's slot color (modulated onto the
     /// body only, so everyone keeps their color even body-swapped); `origin` is the node position
@@ -1563,11 +1563,12 @@ impl KneeMan {
             // One stretched sprite covers legs+torso+head -- the mech's whole silhouette, scaled
             // to fit that same box (crusty stretching is fine). Flip via a negated rect width
             // (this gdext build's draw_texture_rect has no flip_h param); tint via modulate.
+            // The source art faces LEFT, so face==-1 draws it natural and face==1 mirrors.
             let body_w = torso_w;
             let body_h = -head_top; // head-top down to the feet line (c.y == 0)
             let rect = Rect2::new(
-                c + Vector2::new(-face * body_w * 0.5, head_top),
-                Vector2::new(face * body_w, body_h),
+                c + Vector2::new(face * body_w * 0.5, head_top),
+                Vector2::new(-face * body_w, body_h),
             );
             self.base_mut()
                 .draw_texture_rect_ex(&tex, rect, false)
