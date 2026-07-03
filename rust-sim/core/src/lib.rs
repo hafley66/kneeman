@@ -119,6 +119,8 @@ impl SimState {
         }
         let mut paths = [InkPath::EMPTY; MAX_DRAWN];
         paths[stage::SHIP_SLOT] = stage::bake_ship(); // the parked hull, terrain from frame 0
+        paths[stage::PILLAR_SLOT] = stage::bake_pillar(); // walljump-on-ink wall fixture
+        paths[stage::MOVER_SLOT] = stage::bake_mover(); // the triangle-wave moving platform
         Self {
             fighters,
             active: count as u8,
@@ -157,6 +159,10 @@ fn spawn_slot(p: usize, count: usize) -> (f32, f32) {
 pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     let mut n = *s;
     n.tick = n.tick.wrapping_add(1);
+    // The mover's body is a PURE function of the new tick, re-derived before anything reads
+    // terrain this frame (the ink snapshot below, every Soup::collect). Never integrated, so
+    // rollback re-simulation can't drift it.
+    stage::fixtures::drive_mover(&mut n);
     // Per-fighter view of the config: physics + moveset resolve through each fighter's `char_id`
     // (its `CharSpec` roster row); the match knobs are shared. `char_id` is sim state and can only
     // change on respawn (which preserves it), so a frame-start snapshot stays valid all frame. With
@@ -305,5 +311,7 @@ mod foundations_tests;
 mod geo_wiring_tests;
 #[cfg(test)]
 mod grab_tests;
+#[cfg(test)]
+mod mover_tests;
 #[cfg(test)]
 mod ship_tests;

@@ -46,6 +46,9 @@ pub struct StageSpec {
     pub blast_top: f32,
     pub blast_left: f32,
     pub blast_right: f32,
+    // ── baked test fixtures (stage/fixtures.rs): the wall pillar + the triangle-wave mover ──
+    pub pillar_slot: usize,
+    pub mover_slot: usize,
     // ── the ship (plans/lovers-ship.md): `SimState.paths[ship_slot]` is the parked hull ──
     pub ship_slot: usize,
     pub ship_r: f32,
@@ -99,7 +102,9 @@ pub const STAGE0: StageSpec = {
         blast_left: -560.0,
         blast_right: 1620.0, // right of this = death
         // Reserved by occupancy, not by code: the slot is never EMPTY (len > 0 from spawn), so the
-        // drawn-ink free-slot scan skips it naturally.
+        // drawn-ink free-slot scan skips it naturally. Same deal for the two fixture slots.
+        pillar_slot: MAX_DRAWN - 2,
+        mover_slot: MAX_DRAWN - 3,
         ship_slot: MAX_DRAWN - 1,
         // ~1.8x the original 170px hull (plans/ac-ship-backlog.md item 3): a big hangout off-left.
         ship_r: 306.0,
@@ -1458,6 +1463,12 @@ fn finalize_path(p: &mut InkPath) {
         * p.props.density;
     classify(p);
 }
+
+pub mod fixtures; // baked test fixtures: the wall pillar + the triangle-wave mover
+pub use fixtures::{
+    bake_mover, bake_pillar, mover_pos, mover_step, MOVER_AMP, MOVER_HOME, MOVER_PERIOD,
+    MOVER_SLOT, MOVER_W, PILLAR_BOT, PILLAR_SLOT, PILLAR_TOP, PILLAR_X,
+};
 
 #[cfg(test)]
 mod tests;

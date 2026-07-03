@@ -698,6 +698,36 @@ fn stage0_platform_table_matches_legacy_literals() {
 }
 
 #[test]
+fn stage0_fixture_slots_and_geometry_match_pinned_literals() {
+    assert_eq!(PILLAR_SLOT, MAX_DRAWN - 2);
+    assert_eq!(MOVER_SLOT, MAX_DRAWN - 3);
+    assert_eq!(STAGE0.pillar_slot, PILLAR_SLOT);
+    assert_eq!(STAGE0.mover_slot, MOVER_SLOT);
+
+    assert_eq!(PILLAR_X, 980.0); // right of the right soft platform (920), inside the lip (1050)
+    assert_eq!(PILLAR_TOP, 560.0);
+    assert_eq!(PILLAR_BOT, 685.0); // stops short of a grounded ECB center (690): floor traffic passes
+    assert_eq!(MOVER_W, 180.0);
+    assert_eq!(MOVER_AMP, 220.0);
+    assert_eq!(MOVER_PERIOD, 360);
+    // upper right: the sweep (730..1350) clears every spawn column, and 220 sits above the
+    // y=250 spawn drop-in height — fighters falling in never cross the mover's face.
+    assert_eq!(MOVER_HOME, Vector2::new(1040.0, 220.0));
+
+    // the pillar's one segment classifies as a Wall (plumb beats every wall_tol) and both
+    // fixtures carry the baked-stage sentinel (mass 0 = immovable/unstrikeable/prune-exempt).
+    let pillar = bake_pillar();
+    assert_eq!(pillar.class[0], SegClass::Wall);
+    assert_eq!(pillar.mass, 0.0);
+    assert!(pillar.owner < 0);
+    let mover = bake_mover();
+    assert!(matches!(mover.class[0], SegClass::Floor | SegClass::Ledge));
+    assert_eq!(mover.mass, 0.0);
+    assert!(mover.owner < 0);
+    assert_eq!(mover.pos, mover_pos(0));
+}
+
+#[test]
 fn stage0_ship_geometry_matches_legacy_literals() {
     assert_eq!(SHIP_SLOT, MAX_DRAWN - 1);
     assert_eq!(SHIP_R, 306.0); // ~1.8x the original 170px hull

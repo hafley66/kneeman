@@ -11,7 +11,7 @@ use crate::stage::{
     InkPath, Platform, SegClass, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_DRAWN, PLATFORMS,
     STAGE_BOTTOM,
 };
-use crate::{Fighter, Tune, Vector2};
+use crate::{Fighter, Tune, Vector2, FPS};
 
 /// Who a surface belongs to: who to stand on, what to credit the contact to.
 /// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
@@ -85,6 +85,17 @@ impl Randall for InkPath {
         if !self.active() || self.drawing {
             return;
         }
+        // Surface velocity (the Randall hook, px/s): only a KINEMATIC baked stroke — mass 0,
+        // driven by writing `pos`/`vel` from the tick (the mover fixture) — puts its `vel`
+        // (px/frame native) on its Floor rows, so a rider inherits it at landing. Traveling
+        // player ink stays ZERO on purpose: its `vel` flips through bounces/settles and
+        // billiard knocks, and the grounded re-pin already tracks a rider vertically —
+        // inheriting that churn at landing would jerk the rider, not carry them.
+        let vel = if self.mass <= 0.0 {
+            self.vel * FPS
+        } else {
+            Vector2::ZERO
+        };
         for s in 0..(self.len as usize).saturating_sub(1) {
             let (wa, wb) = self.world_seg(s);
             match self.class[s] {
@@ -94,7 +105,7 @@ impl Randall for InkPath {
                         a,
                         b,
                         solid: self.props.solid,
-                        vel: Vector2::ZERO,
+                        vel,
                         kind: SurfKind::Floor,
                         owner,
                     });

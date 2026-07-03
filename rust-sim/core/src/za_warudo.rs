@@ -1300,6 +1300,14 @@ fn integrate_collide(
         // from under us (no spanning segment), fall.
         let p = paths[n.ground_ink as usize];
         n.pos.x += n.vel.x * DT;
+        // ride carry: a KINEMATIC baked stroke (mass 0, driven from the tick — the mover
+        // fixture) drags its stander with it each frame (`p.vel` is px/frame; the parked
+        // hull's is ZERO so this is a no-op there). Composes with the walk above. Traveling
+        // player ink is excluded, matching the Randall vel emit: its billiard/bounce vel is
+        // not a conveyor, and the y re-pin below already follows it.
+        if p.mass <= 0.0 {
+            n.pos.x += p.vel.x;
+        }
         // soft ink drops through via the same tilt-window buffer as a soft platform.
         let dropped = drop_through(n, i, t, !p.props.solid);
         // The pin follows the floor we're ALREADY STANDING ON, not the highest Floor anywhere above
