@@ -1,0 +1,52 @@
+# lint-file-confinement-r5.dl — INERT template for the R5 destination fence.
+#
+# Everything below is commented out on purpose. Confinement lint (see the
+# `dl-confinement-lint` memory recipe / .dl/lint-input-device.dl for a live
+# example of the same shape) confines a symbol class to an allowlisted file
+# and flags it anywhere else. Today ALL of these symbols live in
+# core/src/lib.rs (confirmed 2026-07-02):
+#
+#   struct Fighter        lib.rs:263
+#   fn respawn            lib.rs:883
+#   fn resolve_combat     lib.rs:897
+#   fn resolve_clank      lib.rs:974
+#   fn rebound            lib.rs:1016
+#
+# R5's planned destinations: {resolve_combat, resolve_clank, rebound} ->
+# combat.rs (already exists, 215 lines, currently holds none of these);
+# {Fighter, respawn} -> fighter.rs (does not exist yet). Activating the rule
+# below BEFORE that move lands would immediately red-line --check (every one
+# of these symbols is currently "outside" its future home), so it stays
+# commented until R5 actually moves the code.
+#
+# R5 ACTIVATION: once the move lands, uncomment everything from `rel
+# combat_sym` down to the second `diag` rule. No other edit should be needed
+# -- the regexes already name the five real symbols and the two real target
+# files. Re-run `dl --check --root .` once uncommented; it should be clean
+# immediately if the move was complete, and red if anything got left behind
+# in lib.rs (or a stray copy shows up somewhere else).
+#
+# rel combat_sym(name: text).
+# combat_sym("resolve_combat").
+# combat_sym("resolve_clank").
+# combat_sym("rebound").
+#
+# rel fighter_sym(name: text).
+# fighter_sym("Fighter").
+# fighter_sym("respawn").
+#
+# rel combat_ref(path: file, line: int, sym: text).
+# combat_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
+#     match(p, rev, /\b(?<sym>resolve_combat|resolve_clank|rebound)\b/, line).
+#
+# rel fighter_ref(path: file, line: int, sym: text).
+# fighter_ref(p, line, sym) <- scan("rust-sim/core/src/**/*.rs", p, rev),
+#     match(p, rev, /\b(?<sym>Fighter|respawn)\b/, line).
+#
+# diag(path: p, line: line, severity: "error", code: "combat-outside-combat-rs",
+#      msg: "`${sym}` outside combat.rs -- R5 confines resolve_combat/resolve_clank/rebound to combat.rs") <-
+#   combat_ref(p, line, sym), p != "rust-sim/core/src/combat.rs".
+#
+# diag(path: p, line: line, severity: "error", code: "fighter-outside-fighter-rs",
+#      msg: "`${sym}` outside fighter.rs -- R5 confines Fighter/respawn to fighter.rs") <-
+#   fighter_ref(p, line, sym), p != "rust-sim/core/src/fighter.rs".

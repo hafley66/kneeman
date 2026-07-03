@@ -1,0 +1,65 @@
+# lint-file-budget.dl — R5 ratchet: line-count budget for rust-sim core/src
+# and shell/src Rust files.
+#
+# Why this exists: core/src/lib.rs (1116 lines) and core/src/za_warudo.rs
+# (1614 lines) keep getting pulled in as a SHARED FENCE across parallel agent
+# tasks -- two unrelated agent turns both need to touch "the big file" for
+# unrelated reasons, and now they collide. R5 (see PLANS.md) is the planned
+# decomposition. This rail is the ratchet: it keeps today's offenders from
+# regrowing while R5 is pending, and it puts a TIGHT budget on every other
+# file (old or new) starting now, so nothing else joins the offender list
+# while R5 is still in flight.
+#
+# Two-tier budget:
+#   - `budget_default` (900 lines) applies to every .rs file in the two
+#     trees that is NOT on the ratchet list below.
+#   - `budget_allow(path, cap)` is the ratchet list: today's known offenders,
+#     each capped at ITS OWN current line count. The file can shrink freely;
+#     growing past its pinned cap is an error. This is what makes it a
+#     ratchet and not just a raised ceiling -- R5 must make these files
+#     smaller, not just hold the line.
+#
+#   R5 INSTRUCTIONS: when a listed file drops under `budget_default` (900),
+#   delete its row from `budget_allow` below -- it then falls under the tight
+#   default automatically. When the whole decomposition lands, this list
+#   should be empty; an empty list is the signal R5 is done from this rail's
+#   point of view. Do not raise a cap to make a growing file pass; shrink the
+#   file or split it instead.
+#
+#   dl .dl/lint-file-budget.dl --root . --check      # this rail alone
+#   dl --check --root .                              # with the other rails
+
+rel budget_default(n: int).
+budget_default(900).
+
+# Ratchet list: (path, cap = line count on 2026-07-02 + ~50 lines of headroom
+# so a bugfix or an in-flight task's comments don't red-line a commit; the
+# ratchet is directional, not frozen. Re-pin a cap DOWNWARD (current count
+# + headroom) whenever an R5 slice shrinks its file. Six files sit above the
+# 900-line default today.
+rel budget_allow(path: file, cap: int).
+budget_allow("rust-sim/core/src/lib.rs", 1170).
+budget_allow("rust-sim/core/src/za_warudo.rs", 1670).
+budget_allow("rust-sim/core/src/item.rs", 1120).
+budget_allow("rust-sim/core/src/stage/mod.rs", 1480).
+budget_allow("rust-sim/shell/src/kneeman/mod.rs", 1750).
+budget_allow("rust-sim/shell/src/ui/debug.rs", 1300).
+
+# Line count per .rs file in the two trees, via `cmd` + awk NR (same shape as
+# sprefa's own dogfood rail, examples/coupling-metrics.dl's file_lines rule).
+# `int(lines)` casts the cmd stdout text to a comparable int in the head.
+rel file_lines(path: file, lines: int).
+file_lines(path, int(lines)) <- scan("rust-sim/core/src/**/*.rs", path, rev),
+    cmd(path, rev, "awk 'END{print NR}' {file}", line, lines).
+file_lines(path, int(lines)) <- scan("rust-sim/shell/src/**/*.rs", path, rev),
+    cmd(path, rev, "awk 'END{print NR}' {file}", line, lines).
+
+# Rail A: a ratchet-listed file that grew past its own pinned cap.
+diag(path: p, line: 1, severity: "error", code: "file-line-ratchet",
+     msg: "${n} lines -- past the R5 ratchet cap ${cap} pinned in .dl/lint-file-budget.dl; shrink toward the R5 decomposition, don't regrow") <-
+  file_lines(p, n), budget_allow(p, cap), n > cap.
+
+# Rail B: any other file (old or new) past the tight default budget.
+diag(path: p, line: 1, severity: "error", code: "file-line-budget",
+     msg: "${n} lines exceeds the ${d}-line default file budget for rust-sim core/src and shell/src -- split before this becomes the next shared-fence collision") <-
+  file_lines(p, n), !budget_allow(p, _), budget_default(d), n > d.

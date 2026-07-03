@@ -1,0 +1,68 @@
+# lint-file-clustering.dl — R5 ratchet: top-level fn/method-count budget for
+# rust-sim core/src and shell/src Rust files.
+#
+# Sibling rail to lint-file-budget.dl (same ratchet shape), but a different
+# smell: line count alone doesn't tell you WHY a file is big. za_warudo.rs is
+# 1614 lines across only 15 fns (a few huge state-machine bodies -- the
+# line-budget rail is the right signal there). Other files are big because
+# they've become a dumping ground for many small, unrelated fns/methods --
+# that's a CLUSTERING smell (one file, N loosely-related responsibilities),
+# and the fix is usually "move a group of these to their own module" rather
+# than "shrink this one function." This rail catches that second shape.
+#
+# Metric: call_def rows (every callable -- kind `function` or `method`) per
+# file. There's no direct "top-level item count" relation in the built-in
+# surface (see docs/reference/relations.md); call_def's per-fn/method
+# granularity is the closest fit and is what "N top-level fn definitions"
+# means below.
+#
+# Two-tier budget, same shape as lint-file-budget.dl:
+#   - `item_budget_default` (30 defs) applies to every .rs file in the two
+#     trees not on the ratchet list.
+#   - `item_budget_allow(path, cap)` ratchets today's five offenders at their
+#     own current fn/method count. Delete a row once its file drops under 30;
+#     an empty list means R5's clustering cleanup is done.
+#
+#   Note on test files: `_tests.rs` files naturally carry many independent
+#   #[test] fns (e.g. stage/tests.rs at 27, grab_tests.rs at 23) -- that's
+#   many SMALL fns, not clustering, and 30 was chosen high enough to leave
+#   every test file alone today while still catching the five real
+#   dumping-ground files.
+#
+#   dl .dl/lint-file-clustering.dl --root . --check
+#   dl --check --root .                              # with the other rails
+
+rel item_budget_default(n: int).
+item_budget_default(30).
+
+# Ratchet list: (path, cap = call_def count on 2026-07-02 + a few defs of
+# headroom, same directional-ratchet policy as lint-file-budget.dl: re-pin
+# downward when an R5 slice lands, never raise). Note this is a
+# DIFFERENT set of files than lint-file-budget.dl's ratchet list -- item.rs
+# and za_warudo.rs are big by LINE count but not by fn/method count, so they
+# don't appear here.
+rel item_budget_allow(path: file, cap: int).
+item_budget_allow("rust-sim/core/src/lib.rs", 34).
+item_budget_allow("rust-sim/core/src/stage/mod.rs", 50).
+item_budget_allow("rust-sim/shell/src/kneeman/mod.rs", 44).
+item_budget_allow("rust-sim/shell/src/ui/debug.rs", 36).
+item_budget_allow("rust-sim/core/src/world/store.rs", 39).
+
+rel src_tree(path: file, rev: text).
+src_tree(p, r) <- scan("rust-sim/core/src/**/*.rs", p, r).
+src_tree(p, r) <- scan("rust-sim/shell/src/**/*.rs", p, r).
+
+# Callables (fn + method defs) per file, restricted to the two trees via the
+# src_tree join.
+rel fn_count(path: file, n: int).
+fn_count(f, count(s)) <- call_def(_, s, _, f, _, _), src_tree(f, _).
+
+# Rail A: a ratchet-listed file with more callables than its own pinned cap.
+diag(path: p, line: 1, severity: "error", code: "file-item-ratchet",
+     msg: "${n} top-level fns/methods -- past the R5 ratchet cap ${cap} pinned in .dl/lint-file-clustering.dl; split out a cohesive group instead of adding another one") <-
+  fn_count(p, n), item_budget_allow(p, cap), n > cap.
+
+# Rail B: any other file past the tight default budget.
+diag(path: p, line: 1, severity: "error", code: "file-item-budget",
+     msg: "${n} top-level fns/methods exceeds the ${d}-def default budget for rust-sim core/src and shell/src -- this file is turning into a dumping ground, split it before it becomes a shared fence") <-
+  fn_count(p, n), !item_budget_allow(p, _), item_budget_default(d), n > d.
