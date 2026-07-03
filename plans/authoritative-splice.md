@@ -66,6 +66,42 @@ only (docs/game-architecture), zero code. Gap ladder in dependency order:
 First concrete slice when active: server sim host with a trivial world reducer
 (lobby-space positions) fed by the existing ws path, sqlite event log.
 
+## Bubble membership + partition rules (2026-07-03, second pass)
+
+Chris: bubble = the involved players' causal effects (functional dependencies);
+members = players within viewport-buffer/min-distance; the rest stays in the true
+world event stream. Formalized: the bubble is a TRANSACTION with snapshot
+isolation; "causal effects" is the write-set. Four rules:
+
+1. **Write-closure**: anything members can causally affect during the bubble's
+   life is in the slice.
+2. **Read-closure**: bubble reduce never reads world state mid-flight; all reads
+   are snapshotted into s0 at spawn (terrain, ink, items in zone). Required by
+   resim: a rollback at tick t must see the same world as the first pass.
+   SimState already IS this closure -- the new code is `crop(world, zone) ->
+   SimState`, not a new state shape.
+3. **Symmetric membership from the world scan**: world-coords distance, not
+   viewport (viewport is per-client + asymmetric). Membership is a connected
+   component of the proximity graph (near(A,B) + near(B,C) => one bubble), with
+   hysteresis (enter radius < exit radius) to stop boundary thrash.
+4. **Sealed region + atomic commit**: zone is write-locked in the world scan
+   while the bubble lives; boundary-crossing effects queue into the commit event.
+   Outside sees the fight once, atomically; nobody outside mutates the
+   snapshotted region under the bubble.
+
+```ts
+components$  = world$.pipe(map(proximityComponents), distinctUntilChanged);
+bubbleSpawn$ = components$.pipe(pairwise(), map(newlyFormed), map(z => crop(world, z)));
+world$       = merge(clientEvents$, bubbleCommit$).pipe(scan(reduceWorld, w0));
+```
+
+Snapshot isolation decouples tick rates: world scan 10Hz, bubbles 60Hz.
+
+Open: mid-fight walk-in. ggrs sessions are fixed-membership, so options are
+(a) bounce off the lock (fights are private), (b) queue joiner until commit,
+(c) kill-and-respawn the bubble with N+1 members from a fresh crop (visible
+hitch, preserves jump-ins). Pick when tier-1 becomes active.
+
 ## Status
 Framing + gap ladder only, nothing dispatched. Re-evaluate SpacetimeDB 2.x
 against this before building tier-1 (their client-side wasm execution +
