@@ -3,6 +3,7 @@ use godot::prelude::*;
 mod analytics; // netcode event firehose: buffer -> POST /ev (rotating log on the relay)
 mod controls; // sole device->InputFrame boundary (GameAction universe)
 mod gif; // gif background: pure decode + game-time frame clock (plans/gif-background-library.md, G1)
+mod gif_lib; // gif library storage over an injected root dir (plans/gif-background-library.md, G2)
 mod godot_store; // WorldStore over user:// (disk native / IndexedDB web); the client's durable backend
 mod grid; // training-room grid backdrop
 mod identity; // local player identity: name/color + per-slot defaults + user://identity.cfg persistence

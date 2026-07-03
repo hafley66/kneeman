@@ -26,6 +26,19 @@ pub const CACHE_WARN_BYTES: u64 = 32 * 1024 * 1024;
 /// (fold.rs), and an all-zero id is the None-parent sentinel — never a real event id, so always "unknown".
 const GENESIS: EventId = EventId([0u8; 32]);
 
+/// Where a rendered background's pixels come from, right now. Three states because "set" and
+/// "held locally" are independent: a rejoining peer folds a `SetBackground` naming an `AssetId`
+/// before the P2P pull (task W2) has landed the blob.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BgSource {
+    /// No background ever set (or cleared back to it) — render the stage's own backdrop.
+    None,
+    /// Set, and the blob is held locally — render these pixels.
+    Bytes(Vec<u8>),
+    /// Set, but the blob isn't held locally yet. Carries the id so the caller can queue a Want.
+    Missing(AssetId),
+}
+
 /// Generic over the storage backend so the client mounts `GodotStore` (user:// = disk/IndexedDB) and
 /// the server mounts `SqliteStore`, with everything above the store unchanged.
 pub struct WorldRuntime<S: WorldStore> {
@@ -92,7 +105,24 @@ impl<S: WorldStore> WorldRuntime<S> {
 
     /// Background pixels for the current world (fold -> `AssetId` -> blob). `None` = stage default.
     pub fn background_bytes(&self) -> Option<Vec<u8>> {
-        self.world().bg.and_then(|a| self.store.get_asset(a))
+        match self.background() {
+            BgSource::Bytes(bytes) => Some(bytes),
+            BgSource::None | BgSource::Missing(_) => None,
+        }
+    }
+
+    /// The render source for the current background, distinguishing "no background set" from
+    /// "one is set but the blob isn't held locally" (a rejoining peer: folded state names an
+    /// `AssetId` before the P2P pull lands it). The shell renders `Bytes`, shows the stage default
+    /// on `None`, and queues a Want on `Missing` (W2's job, not this fn's).
+    pub fn background(&self) -> BgSource {
+        match self.world().bg {
+            None => BgSource::None,
+            Some(id) => match self.store.get_asset(id) {
+                Some(bytes) => BgSource::Bytes(bytes),
+                None => BgSource::Missing(id),
+            },
+        }
     }
 
     // --- save slots (bookmarks) + reset. Restore reuses the frozen `Reset` event; nothing is deleted ---
@@ -184,5 +214,84 @@ fn home_seed(owner: PlayerId) -> Seed {
             color: 0,
             char_pick: 0,
         }],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BgSource, WorldRuntime};
+    use smash_core::world::store::{MemStore, WorldStore};
+    use smash_core::world::{asset_id, PlayerId, WorldEvent};
+
+    fn runtime() -> WorldRuntime<MemStore> {
+        WorldRuntime::boot(MemStore::new(), PlayerId([3u8; 32]))
+    }
+
+    // Task G2, item 3 (pick flow): picking a gif stages `SetBackground { bg: Some(asset_id(bytes)) }`.
+    // Asserted on the raw staged event (not just the fold), matching the contract's wording exactly.
+    #[test]
+    fn set_background_stages_the_bytes_asset_event() {
+        let mut rt = runtime();
+        let bytes = b"a gif's worth of bytes".as_slice();
+
+        let id = rt.set_background(bytes).expect("under ASSET_MAX");
+        assert_eq!(id, asset_id(bytes)); // the returned id IS the content hash
+
+        let log = rt.store.since(rt.world_id(), None);
+        assert_eq!(
+            log.last().map(|n| n.ev.clone()),
+            Some(WorldEvent::SetBackground { bg: Some(id) })
+        );
+        assert_eq!(rt.world().bg, Some(id)); // and it folds to the same pointer
+    }
+
+    // Picking "none" stages `SetBackground { bg: None }`.
+    #[test]
+    fn clear_background_stages_a_none_event() {
+        let mut rt = runtime();
+        rt.set_background(b"something").unwrap();
+
+        rt.clear_background();
+
+        let log = rt.store.since(rt.world_id(), None);
+        assert_eq!(
+            log.last().map(|n| n.ev.clone()),
+            Some(WorldEvent::SetBackground { bg: None })
+        );
+        assert_eq!(rt.world().bg, None);
+    }
+
+    // Task G2, item 5: bg never set -> `BgSource::None`.
+    #[test]
+    fn background_is_none_when_never_set() {
+        let rt = runtime();
+        assert_eq!(rt.background(), BgSource::None);
+        assert_eq!(rt.background_bytes(), None);
+    }
+
+    // bg = Some(id) and the blob IS held -> `BgSource::Bytes` with the pixels.
+    #[test]
+    fn background_resolves_bytes_when_the_blob_is_held() {
+        let mut rt = runtime();
+        let bytes = b"held gif bytes".as_slice();
+        rt.set_background(bytes).unwrap();
+
+        assert_eq!(rt.background(), BgSource::Bytes(bytes.to_vec()));
+        assert_eq!(rt.background_bytes(), Some(bytes.to_vec()));
+    }
+
+    // bg = Some(id) but the blob is missing locally (a rejoining peer before the P2P pull) ->
+    // `BgSource::Missing(id)`, distinct from `None` — the shell still knows to queue a Want.
+    #[test]
+    fn background_reports_missing_when_the_blob_is_absent() {
+        let mut rt = runtime();
+        let bytes = b"never actually stored".as_slice();
+        let id = asset_id(bytes);
+        // append the pointer directly, bypassing `set_background` (which would `put_asset` first) —
+        // this is exactly the rejoin shape: the fold names an id the local store never received.
+        rt.append(&WorldEvent::SetBackground { bg: Some(id) });
+
+        assert_eq!(rt.background(), BgSource::Missing(id));
+        assert_eq!(rt.background_bytes(), None); // resolver still distinguishes it from "unset"
     }
 }
