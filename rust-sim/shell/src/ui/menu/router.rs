@@ -219,6 +219,9 @@ pub enum Intent {
     /// Rename the local player. Writes the identity cell; KneeMan's `sync_identity` persists the
     /// change and refreshes the nametag. Cap applied here, trim/empty fallback at `sanitize_name`.
     SetName(String),
+    /// Recolor the local player (rgb 0..1; the godot Color is built at apply). Same identity
+    /// cell + persistence path as `SetName`.
+    SetColor([f32; 3]),
     /// Signal to the shell (`DebugUi::process`) to open the egui debug panel. The pure Router
     /// treats this as a no-op; the shell intercepts and drains it before calling `Router::apply`.
     OpenDebugPanel,
@@ -273,6 +276,11 @@ impl Router {
             Intent::SetName(name) => {
                 let mut id = cells.identity.get_cloned();
                 id.name = name.chars().take(16).collect();
+                cells.identity.set(id);
+            }
+            Intent::SetColor([r, g, b]) => {
+                let mut id = cells.identity.get_cloned();
+                id.color = godot::builtin::Color::from_rgb(r, g, b);
                 cells.identity.set(id);
             }
             // Intercepted by the shell before Router::apply is called; pure Router ignores them.

@@ -83,6 +83,13 @@ fn frame_window(
                     // global dark Visuals paint them near-white on the beige face. Pin both dark.
                     ui.visuals_mut().widgets.active.fg_stroke.color = INK;
                     ui.visuals_mut().widgets.noninteractive.fg_stroke.color = INK;
+                    // Text fields keep the global dark extreme_bg_color unless pinned, which
+                    // renders the forced-INK text black-on-black. Sunken XP field: white well,
+                    // dark caret, Luna-blue selection.
+                    ui.visuals_mut().text_edit_bg_color = Some(Color32::WHITE);
+                    ui.visuals_mut().text_cursor.stroke.color = INK;
+                    ui.visuals_mut().selection.bg_fill = TITLE_TOP;
+                    ui.visuals_mut().selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
                     ui.set_min_width(380.0);
                     title_bar(ui, title);
                     ui.add_space(8.0);

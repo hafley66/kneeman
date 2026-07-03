@@ -77,6 +77,18 @@ impl Screen for CharEdit {
                 }
             });
             ui.add_space(6.0);
+            // Color: the nametag + sprite tint. Same debounce-free cell round-trip as the name;
+            // the debug panel's identity card edits the same cell (they never fight -- one writer
+            // per frame, whichever widget changed).
+            ui.horizontal(|ui| {
+                ui.label("Color");
+                let c = cx.identity.color;
+                let mut rgb = [c.r, c.g, c.b];
+                if ui.color_edit_button_rgb(&mut rgb).changed() {
+                    out.push(Intent::SetColor(rgb));
+                }
+            });
+            ui.add_space(6.0);
         }
 
         // Character: the same roster cycle as the Charss grid, scoped to this slot. Which charsel
