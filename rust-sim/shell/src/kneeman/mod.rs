@@ -20,6 +20,9 @@ use smash_net::{NetInput, Netplay};
 /// once in `ready()` via `try_load`, which yields `None` for a missing file instead of erroring.
 /// The kit-model source art FACES LEFT, so the draw mirrors it when the fighter faces right.
 const MECH_TEX: &str = "res://assets/armored-core-kit-model.jpg";
+/// Fit scale for `MECH_TEX` over the painted mech's head-to-feet span (1.0 == same height as the
+/// painted fallback); bump/drop this to hand-tune the PNG's on-screen size.
+const MECH_SCALE: f32 = 1.15;
 
 /// Netplay lifecycle. Offline = local single-player (default). Signaling = dialing the relay +
 /// doing the WebRTC handshake; still renders local play so the page isn't frozen. Running = ggrs
@@ -1560,20 +1563,46 @@ impl KneeMan {
         let head_top = torso_top - head_h;
 
         if let Some(tex) = self.mech_tex.clone() {
-            // One stretched sprite covers legs+torso+head -- the mech's whole silhouette, scaled
-            // to fit that same box (crusty stretching is fine). Flip via a negated rect width
-            // (this gdext build's draw_texture_rect has no flip_h param); tint via modulate.
-            // The source art faces LEFT, so face==-1 draws it natural and face==1 mirrors.
-            let body_w = torso_w;
-            let body_h = -head_top; // head-top down to the feet line (c.y == 0)
+            // Fit the sprite to its own aspect ratio instead of stretching it into the torso box:
+            // height tracks the same head-to-feet span the painted fallback fills (times
+            // MECH_SCALE -- hand-tune that constant, not this math), width follows tex_w/tex_h so
+            // nothing squashes. Feet-anchored: the box's bottom edge stays pinned at `c.y == 0`
+            // (same line the painted legs bottom out on) regardless of how tall MECH_SCALE makes it.
+            let tex_w = tex.get_width() as f32;
+            let tex_h = tex.get_height() as f32;
+            let unscaled_h = -head_top; // legs+torso+head span, same box the painted fallback fills
+            let body_h = unscaled_h * MECH_SCALE;
+            let body_w = if tex_h > 0.0 {
+                body_h * (tex_w / tex_h)
+            } else {
+                torso_w // degenerate (0-height) texture: fall back to the torso width
+            };
+
+            // Flip via a mirror transform, not a negated rect width: Godot's draw_texture_rect
+            // takes the source art's negative-size axis as a "flip this way" flag but keeps
+            // `rect.position` exactly as given rather than re-centering the box, so the drawn
+            // rect's screen-space position (not just its texture sampling) shifted with `face` in
+            // the old `-face * body_w`-width version -- that was the origin bug. A transform
+            // sidesteps that: draw a fixed, positive-size rect centered on `c` in local space,
+            // and mirror it with the canvas transform's x-axis instead (gdext has no flip_h param
+            // on draw_texture_rect_ex, so this is the available lever). The source art faces LEFT,
+            // so face==-1 (already left-facing) is unmirrored and face==1 mirrors, both about `c`.
             let rect = Rect2::new(
-                c + Vector2::new(face * body_w * 0.5, head_top),
-                Vector2::new(-face * body_w, body_h),
+                Vector2::new(-body_w * 0.5, -body_h),
+                Vector2::new(body_w, body_h),
             );
+            self.base_mut()
+                .draw_set_transform_matrix(Transform2D::from_cols(
+                    Vector2::new(-face, 0.0),
+                    Vector2::new(0.0, 1.0),
+                    c,
+                ));
             self.base_mut()
                 .draw_texture_rect_ex(&tex, rect, false)
                 .modulate(tint)
                 .done();
+            self.base_mut()
+                .draw_set_transform_matrix(Transform2D::IDENTITY);
         } else {
             // Legs: two stubby pistons under the hips, flared foot pads at the bottom.
             let dark = Color::from_rgb(0.14, 0.16, 0.20);
