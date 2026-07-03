@@ -211,6 +211,18 @@ pub fn asset_id(bytes: &[u8]) -> AssetId {
     AssetId(*blake3::hash(bytes).as_bytes())
 }
 
+/// Largest blob a `WorldStore::put_asset` accepts (plans/world-protocol.md §T, task W1): 8 MiB. Named
+/// so both backends and the peer-transfer cap (§T task W2's `ASSET_CHUNK` budget) read the same value.
+pub const ASSET_MAX: usize = 8 * 1024 * 1024;
+
+/// Why `put_asset` refused a blob. In-process only (never wired/hashed), so it carries none of the
+/// `WorldEvent` byte-stability discipline (§2).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum AssetErr {
+    /// `len` exceeded `ASSET_MAX`. The store must check before writing a single byte — no partial write.
+    TooLarge { len: usize, max: usize },
+}
+
 /// A world's identity. `build` first (namespace split), then the canonical seed bytes.
 pub fn world_id(seed: &Seed) -> WorldId {
     // let mut h = blake3::Hasher::new();

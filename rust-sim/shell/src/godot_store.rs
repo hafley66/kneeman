@@ -17,8 +17,8 @@ use godot::prelude::*;
 use smash_core::world::fold::chain;
 use smash_core::world::store::{Slot, WorldStore, SCHEMA};
 use smash_core::world::{
-    asset_id, canon, decanon, event_id, world_id, AssetId, EventId, Node, PlayerId, Seed,
-    WorldEvent, WorldId,
+    asset_id, canon, decanon, event_id, world_id, AssetErr, AssetId, EventId, Node, PlayerId, Seed,
+    WorldEvent, WorldId, ASSET_MAX,
 };
 
 const WORLD_DIR: &str = "user://world";
@@ -240,10 +240,16 @@ impl WorldStore for GodotStore {
         }
     }
 
-    fn put_asset(&mut self, bytes: &[u8]) -> AssetId {
+    fn put_asset(&mut self, bytes: &[u8]) -> Result<AssetId, AssetErr> {
+        if bytes.len() > ASSET_MAX {
+            return Err(AssetErr::TooLarge {
+                len: bytes.len(),
+                max: ASSET_MAX,
+            });
+        }
         let id = asset_id(bytes);
         Self::write_file(&Self::asset_path(id), bytes);
-        id
+        Ok(id)
     }
     fn get_asset(&self, id: AssetId) -> Option<Vec<u8>> {
         Self::read_file(&Self::asset_path(id))

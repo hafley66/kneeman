@@ -6,7 +6,7 @@
 use smash_core::world::fold::{fold, World};
 use smash_core::world::store::{Slot, WorldStore};
 use smash_core::world::{
-    AssetId, BuildVersion, EventId, PlayerId, Seed, Seq, StageId, WorldEvent, WorldId,
+    AssetErr, AssetId, BuildVersion, EventId, PlayerId, Seed, Seq, StageId, WorldEvent, WorldId,
 };
 use smash_core::Tune;
 
@@ -77,11 +77,12 @@ impl<S: WorldStore> WorldRuntime<S> {
     }
 
     /// Owner sets/changes the gif background: stash the bytes as a content-addressed asset (blob out of
-    /// the event log), then record the pointer as a folded `SetBackground`. Returns the `AssetId`.
-    pub fn set_background(&mut self, gif_bytes: &[u8]) -> AssetId {
-        let asset = self.store.put_asset(gif_bytes);
+    /// the event log), then record the pointer as a folded `SetBackground`. Returns the `AssetId`, or
+    /// `AssetErr::TooLarge` if the blob exceeds `ASSET_MAX` (rejected before anything is written).
+    pub fn set_background(&mut self, gif_bytes: &[u8]) -> Result<AssetId, AssetErr> {
+        let asset = self.store.put_asset(gif_bytes)?;
         self.append(&WorldEvent::SetBackground { bg: Some(asset) });
-        asset
+        Ok(asset)
     }
 
     /// Clear back to the stage's own backdrop (another folded event, not a delete).
