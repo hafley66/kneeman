@@ -27,6 +27,57 @@ const FOOTSTOOL_ABOVE: f32 = 40.0;
 /// ...and at most this far below it (sunk into the skull mid-overlap) still count as "on the head".
 const FOOTSTOOL_BELOW: f32 = 30.0;
 
+/// Cross-cutting reads for one fighter's frame: derived once from (Fighter, InputFrame, held
+/// item) at the top of `reduce_next_state`, before anything ages the buffer or records an edge.
+/// Every field here used to be a floating local re-read by branches pages apart (step-slices.md
+/// §intent-lanes) -- the c-stick claimants (held item / helm / AC arm / Strong-Aerial macro) all
+/// gate on the same handful of derived bits. Reifying them kills the "which local am I allowed to
+/// touch" hazard without changing a single computed value: plain data, no mutation, no methods.
+#[derive(Clone, Copy)]
+struct Reads {
+    /// stick-direction sign: -1 / 0 / 1 (`sign(i.dir)`)
+    sgn: f32,
+    /// stick-direction magnitude, 0..1 (`i.dir.abs()`)
+    mag: f32,
+    /// main-stick aim vector (i.dir, i.aim_y)
+    aim: Vector2,
+    /// raw c-stick vector (i.cx, i.cy)
+    c: Vector2,
+    /// c-stick past the deflection threshold this frame
+    c_deflected: bool,
+    /// rising edge of `c_deflected` (fresh deflection, not held over from last frame)
+    c_edge: bool,
+    /// held item is an aiming item -- it claims the c-stick as its gun sight
+    aims_held: bool,
+    /// grounded on the ship's hull slot -- c-stick is the helm, not a smash/aerial macro
+    at_helm: bool,
+    /// empty-handed with an AC core badge -- c-stick is the arm-gun trigger
+    ac_armed: bool,
+}
+
+impl Reads {
+    /// One derivation per fighter per frame. Pure: reads `n`/`i`/`items`, mutates nothing. Safe
+    /// to compute before the buffer-aging/record calls below -- none of these fields depend on
+    /// anything those calls touch (`n.holding`, `n.ground_ink`, badges, `n.cstick_held` are all
+    /// frame-stable until `reduce_next_state`'s own item-intent block runs later this same call).
+    fn derive(n: &Fighter, i: &InputFrame, items: &[Item; MAX_ITEMS]) -> Reads {
+        let c = Vector2::new(i.cx, i.cy);
+        let c_deflected = c.length() >= 0.4;
+        Reads {
+            sgn: sign(i.dir),
+            mag: i.dir.abs(),
+            aim: Vector2::new(i.dir, i.aim_y),
+            c,
+            c_deflected,
+            c_edge: c_deflected && !n.cstick_held,
+            aims_held: n.holding >= 0
+                && crate::item::item_logic(items[n.holding as usize].kind).aims,
+            at_helm: !airborne(n.state) && n.ground_ink == crate::stage::SHIP_SLOT as i8,
+            ac_armed: n.holding < 0 && n.has_badge(Badge::AcCore),
+        }
+    }
+}
+
 /// Advance ONE fighter by one frame from its own input: buffer, state machine, integrate +
 /// stage collision. No cross-fighter combat (that is `resolve_combat`). Mutates in place.
 pub(crate) fn reduce_next_state(
@@ -39,9 +90,7 @@ pub(crate) fn reduce_next_state(
 ) -> Act {
     let mut n = *f;
     let prev = n.state;
-    let sgn = sign(i.dir);
-    let mag = i.dir.abs();
-    let aim = Vector2::new(i.dir, i.aim_y);
+    let r = Reads::derive(&n, i, items);
 
     // impact freeze: on a connect a fighter holds for a few frames (hit "pop"). Nothing
     // advances during hitlag — not the frame timer, not motion, not the buffer.
@@ -70,7 +119,7 @@ pub(crate) fn reduce_next_state(
     // launched: skip the state machine, run the knockback slide (the old training-dummy physics).
     // Friction bleeds horizontal, gravity arcs it down, feet settle on the floor, hitstun ticks.
     if n.hitstun > 0 {
-        hitstun_slide(f, n, paths, i, t, sgn, mag);
+        hitstun_slide(f, n, paths, i, t, r.sgn, r.mag);
         return Act::None;
     }
 
@@ -109,12 +158,12 @@ pub(crate) fn reduce_next_state(
     }
     {
         let m = &mut n.buf[Lane::Movement as usize];
-        if m.timer > 0 && aim.length() > 0.3 {
-            m.aim = aim; // latest non-neutral aim within the window wins (the diagonal)
+        if m.timer > 0 && r.aim.length() > 0.3 {
+            m.aim = r.aim; // latest non-neutral aim within the window wins (the diagonal)
         }
     }
     if i.grab {
-        n.record(Lane::Grab, Action::Grab, aim, t);
+        n.record(Lane::Grab, Action::Grab, r.aim, t);
         if n.holding >= 0 {
             // held-item throw gate: Grab's window is 0 (fighter grabs don't buffer), but a
             // throw press stays live for the plat-drop window so a direction flicked just
@@ -123,23 +172,23 @@ pub(crate) fn reduce_next_state(
         }
     }
     if i.special {
-        n.record(Lane::Special, Action::Special, aim, t);
+        n.record(Lane::Special, Action::Special, r.aim, t);
     }
     if i.shorthop {
-        n.record(Lane::Movement, Action::ShortHop, aim, t);
+        n.record(Lane::Movement, Action::ShortHop, r.aim, t);
     } else if i.jump {
-        n.record(Lane::Movement, Action::Jump, aim, t);
+        n.record(Lane::Movement, Action::Jump, r.aim, t);
     }
     // shield press only buffers an air dodge when airborne or mid-jumpsquat (else it's a shield)
     if i.shield_pressed && (airborne(n.state) || n.state == CharState::JumpSquat) {
-        n.record(Lane::Movement, Action::AirDodge, aim, t);
+        n.record(Lane::Movement, Action::AirDodge, r.aim, t);
     }
 
     // ── smash-input flick memory: age the flick counters, refresh them on a fresh crossing into
     // the hard zone. An attack press while an age is fresh (<= t.smash_window) reads as a smash;
     // a held direction reads as a tilt. Works for analog flicks AND digital taps (a keyboard key
     // going down IS a crossing). ──
-    let hard_x = mag >= DASH_THRESH;
+    let hard_x = r.mag >= DASH_THRESH;
     let hard_y = i.aim_y.abs() >= DASH_THRESH;
     n.flick_x_age = if hard_x && !n.stick_was_hard_x {
         0
@@ -159,26 +208,20 @@ pub(crate) fn reduce_next_state(
     // a Strong (smash in the flicked direction). Held deflection doesn't re-trigger.
     // holding an aiming item routes the c-stick to AIM: no Strong/Aerial reads while
     // armed (plans/body-bus.md step 7) — the stick is the gun sight, not a macro.
-    let aims_held = n.holding >= 0 && crate::item::item_logic(items[n.holding as usize].kind).aims;
-    let c = Vector2::new(i.cx, i.cy);
-    let c_deflected = c.length() >= 0.4;
-    let c_edge = c_deflected && !n.cstick_held;
     // holding ANY item, the c-stick is never a smash macro: aiming items use it as the
     // sight, everything else c-flicks a THROW in that direction (Smash smash-throw).
     // standing on the ship's hull, the c-stick is the HELM (station tradeoff: crew keep
     // tilts and jabs, trade smashes for the engine — see the steer pass in step()).
-    let at_helm = !airborne(n.state) && n.ground_ink == crate::stage::SHIP_SLOT as i8;
     // an attached AC core claims the empty-handed c-stick as its arm-gun trigger (a held
     // item's own c-stick semantics still win — hands beat shoulders).
-    let ac_armed = n.holding < 0 && n.has_badge(Badge::AcCore);
-    if c_edge && n.holding < 0 && !at_helm && !ac_armed {
+    if r.c_edge && n.holding < 0 && !r.at_helm && !r.ac_armed {
         if airborne(n.state) || n.state == CharState::JumpSquat {
-            n.record(Lane::Aerial, Action::Aerial, c, t);
+            n.record(Lane::Aerial, Action::Aerial, r.c, t);
         } else {
-            n.record(Lane::Strong, Action::Strong, c, t);
+            n.record(Lane::Strong, Action::Strong, r.c, t);
         }
     }
-    n.cstick_held = c_deflected;
+    n.cstick_held = r.c_deflected;
 
     // ── item intents: emit a pure descriptor; do NOT mutate the input. `reduce_next_state` only reads `items`
     // (to know if an attack should grab vs jab); `apply_act` does the mutation. ──
@@ -210,8 +253,8 @@ pub(crate) fn reduce_next_state(
                 Some(dir) => Act::Throw { dir },
                 // (aiming guns hold the c-stick as their SIGHT — that must not convert
                 // a neutral drop into a throw)
-                None if c_deflected && !aims_held => Act::Throw {
-                    dir: throw_dir_from(c, n.facing),
+                None if r.c_deflected && !r.aims_held => Act::Throw {
+                    dir: throw_dir_from(r.c, n.facing),
                 },
                 None if expiring => Act::Drop,
                 None => Act::None, // window still open: wait for a flick
@@ -219,11 +262,11 @@ pub(crate) fn reduce_next_state(
             if matches!(act, Act::Throw { .. }) {
                 n.clear_lane(Lane::Grab); // spent: don't re-fire or leak into a pickup
             }
-        } else if c_edge && !aims_held {
+        } else if r.c_edge && !r.aims_held {
             // c-flick with a non-aiming item: the smash throw. No turnaround, no dash — the
             // main stick stays free for movement.
             act = Act::Throw {
-                dir: throw_dir_from(c, n.facing),
+                dir: throw_dir_from(r.c, n.facing),
             };
         } else if held_draws && i.attack && !n.pickup_hold {
             act = Act::Draw; // paint TOGGLE press (start/stop a stroke) — never a jab
@@ -231,8 +274,8 @@ pub(crate) fn reduce_next_state(
             act = Act::Fire {
                 auto: i.attack_held && !i.attack,
                 // deflected c-stick on an aiming gun = the shot direction; else facing
-                aim: if aims_held && c_deflected {
-                    c.normalize_or_zero()
+                aim: if r.aims_held && r.c_deflected {
+                    r.c.normalize_or_zero()
                 } else {
                     Vector2::ZERO
                 },
@@ -263,15 +306,15 @@ pub(crate) fn reduce_next_state(
     // (`arm_cd` set by ac_fire, ticked below with the other timers). Every state that can act
     // shoots — a mech strafes and fires; only stun/grab shut the trigger off.
     if act == Act::None
-        && ac_armed
-        && !at_helm
-        && c_deflected
+        && r.ac_armed
+        && !r.at_helm
+        && r.c_deflected
         && n.arm_cd == 0
         && n.hitstun == 0
         && n.state != CharState::Grabbed
     {
         act = Act::ArmFire {
-            aim: c.normalize_or_zero(),
+            aim: r.c.normalize_or_zero(),
         };
     }
     let fire = matches!(act, Act::Fire { .. });
@@ -288,16 +331,16 @@ pub(crate) fn reduce_next_state(
     let jumping_now = i.jump || i.shorthop;
     if atk {
         if airborne(n.state) || n.state == CharState::JumpSquat || jumping_now {
-            n.record(Lane::Aerial, Action::Aerial, aim, t);
+            n.record(Lane::Aerial, Action::Aerial, r.aim, t);
         } else {
-            n.record(Lane::Attack, Action::Attack, aim, t);
+            n.record(Lane::Attack, Action::Attack, r.aim, t);
         }
     }
 
-    let force_reset = transition(&mut n, i, t, sgn, mag, atk, grab_now);
+    let force_reset = transition(&mut n, i, t, r.sgn, r.mag, atk, grab_now);
 
     // ── integrate + collide ─────────────────────────────────────────────────
-    integrate_collide(&mut n, f.pos, paths, i, t, sgn);
+    integrate_collide(&mut n, f.pos, paths, i, t, r.sgn);
 
     // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not here)
     if out_of_bounds(n.pos) {
