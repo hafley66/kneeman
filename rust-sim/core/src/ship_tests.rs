@@ -239,6 +239,107 @@ fn dropped_above_the_opening_falls_in_with_gravity() {
 }
 
 #[test]
+fn walking_the_bowl_floor_tracks_the_hull_not_the_air() {
+    // The follow-up playtest bug (Chris, verbatim): "walking inside bottom of ship allows u to
+    // walk on air and leave the circle from the bottom." Root cause: `ink_floor_y_at` always
+    // returns the HIGHEST Floor spanning x — standing in the bowl, the dome overhead wins every
+    // frame, so the old rise-hold guard froze pos.y at the bowl-bottom height while pos.x kept
+    // advancing, carrying the fighter off the hull's own curve. Fixed: the pin now follows the
+    // Floor nearest the previous y, so every grounded frame stays ON the hull circle.
+    let start_x = SHIP_HOME.x; // dead center of the bowl floor
+    let (mut s, t) = grounded_on_hull(start_x, 1.0);
+    let walk = InputFrame { dir: 1.0, ..IDLE };
+    let mut prev = s.fighters[0].pos;
+    let mut saw_grounded = false;
+    for _ in 0..300 {
+        s = step(&s, &[&walk, &IDLE], &t);
+        let f = &s.fighters[0];
+        let disp = (f.pos - prev).length();
+        assert!(
+            disp < 90.0,
+            "per-frame displacement bounded: {disp}px at {:?}",
+            f.pos
+        );
+        prev = f.pos;
+        if !airborne(f.state) && f.ground_ink == SHIP_SLOT as i8 {
+            saw_grounded = true;
+            let d = (f.pos - SHIP_HOME).length();
+            assert!(
+                d <= SHIP_R + 4.0,
+                "grounded on the hull must stay INSIDE/ON the circle, never past it: d={d} pos={:?}",
+                f.pos
+            );
+            assert!(
+                d >= SHIP_R - 20.0,
+                "grounded on the hull must stay NEAR its surface, not float toward the center: \
+                 d={d} pos={:?}",
+                f.pos
+            );
+        }
+    }
+    assert!(
+        saw_grounded,
+        "fighter must spend at least some frames grounded on the hull"
+    );
+}
+
+#[test]
+fn walking_up_the_bowl_follows_the_curve_then_stops() {
+    // Walking from the bowl bottom toward a side: y must trace the hull's own curve (climbing
+    // as |x - center| grows), never hold a "highest Floor" height plucked from clear across the
+    // hull, and once the interior slope passes the walkable steepness bound (`wall_tol`) the
+    // walk STOPS -- the fighter never keeps advancing on air past that point.
+    let start_x = SHIP_HOME.x + 10.0; // just off dead-center, walking rightward up the curve
+    let (mut s, t) = grounded_on_hull(start_x, 1.0);
+    let walk = InputFrame { dir: 1.0, ..IDLE };
+    let start_y = s.fighters[0].pos.y;
+    let mut max_x_while_grounded = start_x;
+    let mut y_at_max_x = start_y;
+    let mut grounded_frames = 0u32;
+    for _ in 0..400 {
+        s = step(&s, &[&walk, &IDLE], &t);
+        let f = &s.fighters[0];
+        if !airborne(f.state) && f.ground_ink == SHIP_SLOT as i8 {
+            grounded_frames += 1;
+            if f.pos.x > max_x_while_grounded {
+                max_x_while_grounded = f.pos.x;
+                y_at_max_x = f.pos.y;
+            }
+        }
+    }
+    assert!(
+        grounded_frames > 5,
+        "must have walked the bowl curve grounded across several frames, got {grounded_frames}"
+    );
+    // climbed a real distance up the curve, y rising to meet it (screen-y shrinking) -- not
+    // stuck at the bowl-bottom height while x alone advanced (the reported bug).
+    assert!(
+        max_x_while_grounded - start_x > 100.0,
+        "must climb meaningfully away from center: reached x={max_x_while_grounded}"
+    );
+    assert!(
+        start_y - y_at_max_x > 80.0,
+        "y must climb (shrink) to match the curve, not stay flat: start_y={start_y} \
+         y_at_max_x={y_at_max_x}"
+    );
+    // the walkable slope tops out at `wall_tol` well short of the side (a 20-gon hull, wall_tol
+    // ~69 degrees from vertical): the walk must stall there rather than ride the wall out to the
+    // far rim on air.
+    assert!(
+        max_x_while_grounded < SHIP_HOME.x + SHIP_R,
+        "walk must stall before the far rim, not ride the wall out: max_x={max_x_while_grounded}"
+    );
+    // once the steep face is reached, later grounded samples don't blow far past it (a bounded
+    // wobble at the boundary is fine -- riding straight through to the rim is the bug).
+    let f = &s.fighters[0];
+    assert!(
+        f.pos.x < max_x_while_grounded + 20.0,
+        "must not keep advancing past the steepness bound: final x={} max_x={max_x_while_grounded}",
+        f.pos.x
+    );
+}
+
+#[test]
 fn ac_boost_climbs_out_of_the_bowl() {
     // The bigger hull is DEEP: full-hop + double-jump reach ~504px but the rim sits ~597px above
     // the bowl floor, so base jumps alone do NOT clear it (flagged in the report). The Armored

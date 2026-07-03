@@ -690,6 +690,42 @@ pub(crate) fn ink_floor_y_at(p: &InkPath, x: f32) -> Option<f32> {
     best
 }
 
+/// y of the walkable (`Floor`/`Ledge`) segment of `p` spanning world-x `x` whose y sits CLOSEST to
+/// `ref_y`, or `None` when no walkable segment spans `x`. Same scan as `ink_floor_y_at`, but picks
+/// the candidate nearest a known reference height instead of the topmost one. The grounded-ink pin
+/// needs "the floor I'm already standing on", not "the highest floor anywhere above my feet" — on a
+/// closed hull stroke (the ship) the dome overhead and the bowl floor underneath can both span the
+/// same x, and `ink_floor_y_at` always hands back the dome.
+pub(crate) fn ink_floor_y_near(p: &InkPath, x: f32, ref_y: f32) -> Option<f32> {
+    if !p.active() || p.drawing {
+        return None;
+    }
+    let n = p.len as usize;
+    let mut best: Option<f32> = None;
+    for s in 0..n.saturating_sub(1) {
+        if !matches!(p.class[s], SegClass::Floor | SegClass::Ledge) {
+            continue;
+        }
+        let (a, b) = p.world_seg(s);
+        let (lo, hi) = if a.x <= b.x { (a, b) } else { (b, a) };
+        if x < lo.x || x > hi.x {
+            continue;
+        }
+        let span = hi.x - lo.x;
+        let y = if span < 1e-3 {
+            lo.y.min(hi.y)
+        } else {
+            lo.y + (hi.y - lo.y) * (x - lo.x) / span
+        };
+        best = Some(match best {
+            None => y,
+            Some(by) if (y - ref_y).abs() < (by - ref_y).abs() => y,
+            Some(by) => by,
+        });
+    }
+    best
+}
+
 /// Smallest absolute angle between two headings (radians), in 0..π.
 fn ang_diff(a: f32, b: f32) -> f32 {
     let mut d = (a - b).abs() % (std::f32::consts::TAU);
