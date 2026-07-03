@@ -453,6 +453,7 @@ fn hitstun_slide(
             n.vel.y = 0.0;
             n.vel += h.vel; // rider inherit (all surfs are static today)
             touch_refresh(&mut n, t); // grounded contact, any surface
+            n.cling_used = 0; // landed: fresh airtime cling budget
         }
         None => {
             n.vel.y += t.gravity * DT;
@@ -861,7 +862,15 @@ fn transition(
                 // double jump: cancels fall (crisp upward pop even while falling fast) and
                 // REDIRECTS horizontal from the stick — hold back to reverse momentum.
                 let want_djump = matches!(n.live(Lane::Movement), Action::Jump | Action::ShortHop);
-                if want_djump && n.wall_touch > 0 && n.coyote == 0 {
+                // buttonless walljump + cling (queue-2026-07-03 item 1): a hard deflection away
+                // from an armed wall contact kicks with no jump press; into it clings instead,
+                // budget-capped so it can't hang forever. Generic wall layer (crate::body), so
+                // ink walls get both for free, same as the jump-press kick already did.
+                let wall_away = crate::body::wall_deflect_away(n.wall_nx, sgn, mag);
+                let wall_into =
+                    n.wall_touch > 0 && crate::body::wall_deflect_into(n.wall_nx, sgn, mag);
+                let clinging = wall_into && n.cling_used < t.cling_frames;
+                if (want_djump || wall_away) && n.wall_touch > 0 && n.coyote == 0 {
                     // walljump: a fresh wall contact converts the jump into a kick off the
                     // wall. No air jump spent; the window is spent instead, so re-arming
                     // takes a new touch (drift back in, or another surface).
@@ -873,6 +882,9 @@ fn transition(
                     n.vel.x = n.wall_nx * t.walljump_h;
                     n.vel.y = t.walljump_v;
                     n.fast_falling = false;
+                    n.cling_used = 0; // fresh airtime cling budget after a kick-off
+                } else if clinging {
+                    n.cling_used += 1; // spent by `apply_air_gravity` below
                 } else if want_djump && n.coyote > 0 {
                     // coyote jump: walked off the lip a few frames ago, so this is still the
                     // GROUNDED jump (full/short by which lane), instant (no jumpsquat), and it
@@ -940,30 +952,9 @@ fn transition(
                     }
                     n.fast_falling = false;
                 }
-                // fast fall (instant snap) + gravity. Gate on a STEEP-down stick: aim_y past the
-                // threshold AND more vertical than horizontal, so down-forward drifting doesn't
-                // accidentally fast fall (digital down alone still triggers: dir=0).
-                if !n.fast_falling
-                    && n.vel.y > 0.0
-                    && i.aim_y >= t.fastfall_threshold
-                    && i.aim_y > i.dir.abs()
-                {
-                    n.fast_falling = true;
-                }
-                // AC frame: extreme gravity — the fridge falls hard, boost is what fights it.
-                let g_mult = if n.has_badge(Badge::AcCore) {
-                    t.ac_grav_mult
-                } else {
-                    1.0
-                };
-                if n.fast_falling {
-                    n.vel.y = t.fastfall * g_mult.max(1.0);
-                } else {
-                    n.vel.y += t.gravity * g_mult * DT;
-                    if n.vel.y > t.max_fall * g_mult {
-                        n.vel.y = t.max_fall * g_mult;
-                    }
-                }
+                // fast fall + gravity, or the wall-cling freeze in its place (queue-2026-07-03
+                // item 1) -- split out to body.rs so this arm doesn't regrow za_warudo.rs.
+                crate::body::apply_air_gravity(n, i, t, clinging);
             }
         }
         CharState::AirDodge => {
@@ -1254,6 +1245,7 @@ fn integrate_collide(
                     n.fast_falling = false;
                     touch_refresh(n, t);
                     n.coyote = 0; // landed: the grace window is spent
+                    n.cling_used = 0; // landed: fresh airtime cling budget
                     set_ground(n, hit.owner);
                     n.state = crate::land_transition(t, n.state); // Landing, or Continue (land_cancel)
                 }
@@ -1272,6 +1264,7 @@ fn integrate_collide(
                     n.vel.y = 0.0;
                     n.vel += hit.vel; // rider inherit (all surfs are static today)
                     touch_refresh(n, t);
+                    n.cling_used = 0; // landed: fresh airtime cling budget
                     set_ground(n, hit.owner);
                     n.state = crate::land_transition(t, n.state); // Landing, or Continue (land_cancel)
                 }

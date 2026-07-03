@@ -268,6 +268,98 @@ fn walljump_kicks_off_the_stage_face() {
     assert_eq!(f.wall_touch, 0, "the window is spent");
 }
 
+// ── buttonless walljump + wall cling (queue-2026-07-03 item 1) ──────────────
+
+#[test]
+fn buttonless_walljump_fires_on_deflection_away_no_jump_needed() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    // same rig as walljump_kicks_off_the_stage_face, but the second frame deflects AWAY from
+    // the wall instead of pressing jump -- no button at all.
+    f.pos = Vector2::new(FLOOR_RIGHT + ECB_HALF_W + 6.0, GROUND_Y + 150.0);
+    f.vel = Vector2::new(-400.0, 60.0);
+    let into = InputFrame { dir: -1.0, ..IDLE };
+    let mut c = step(&s, &[&into, &IDLE], &t);
+    assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    let away = InputFrame { dir: 1.0, ..IDLE }; // no jump/jump_held at all
+    c = step(&c, &[&away, &IDLE], &t);
+    let f = c.fighters[0];
+    assert!(
+        (f.vel.y - (t.walljump_v + t.gravity * DT)).abs() < 1.0,
+        "buttonless vertical kick, got {}",
+        f.vel.y
+    );
+    assert!(
+        f.vel.x > 0.0,
+        "kicked away from the wall (rightward) with no jump press"
+    );
+    assert_eq!(f.wall_touch, 0, "the window is spent");
+}
+
+#[test]
+fn wall_cling_holds_y_then_releases_when_budget_expires() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    // same y-band as walljump_kicks_off_the_stage_face: below the ledge-snap window, still
+    // inside the wall's span.
+    f.pos = Vector2::new(FLOOR_RIGHT + ECB_HALF_W + 6.0, GROUND_Y + 150.0);
+    f.vel = Vector2::new(-400.0, 0.0);
+    let into = InputFrame { dir: -1.0, ..IDLE }; // holds TOWARD the wall the whole test: cling
+    let mut c = step(&s, &[&into, &IDLE], &t);
+    assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    let y0 = c.fighters[0].pos.y;
+    for _ in 0..t.cling_frames {
+        c = step(&c, &[&into, &IDLE], &t);
+        assert!(
+            (c.fighters[0].pos.y - y0).abs() < 1e-3,
+            "clinging holds y in place, drifted to {}",
+            c.fighters[0].pos.y
+        );
+    }
+    assert_eq!(
+        c.fighters[0].cling_used, t.cling_frames,
+        "budget fully spent"
+    );
+    let y_end = c.fighters[0].pos.y;
+    c = step(&c, &[&into, &IDLE], &t);
+    assert!(
+        c.fighters[0].pos.y > y_end,
+        "cling budget exhausted: falling resumed even though still held into the wall"
+    );
+}
+
+#[test]
+fn wall_cling_budget_resets_on_landing() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    f.pos = Vector2::new(600.0, GROUND_Y - 5.0);
+    f.vel = Vector2::new(0.0, 300.0); // falling straight down onto the main floor
+    f.cling_used = 47; // pretend a wall cling spent part of this airtime's budget
+    let mut c = s;
+    let mut landed = false;
+    for _ in 0..10 {
+        c = step(&c, &[&IDLE, &IDLE], &t);
+        if !airborne(c.fighters[0].state) && c.fighters[0].ground_plat >= 0 {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "never landed");
+    assert_eq!(
+        c.fighters[0].cling_used, 0,
+        "landing refreshes the cling budget"
+    );
+}
+
 // ── footstool ───────────────────────────────────────────────────────────────
 
 #[test]

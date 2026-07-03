@@ -62,6 +62,35 @@ fn walljump_kicks_off_the_ink_pillar() {
     assert_eq!(f.wall_touch, 0, "the window is spent");
 }
 
+#[test]
+fn buttonless_walljump_fires_on_the_ink_pillar_no_jump_needed() {
+    // ship-hull/ink variant of foundations_tests' buttonless pin: works on a drawn-ink Wall
+    // surf, not just the stage face (queue-2026-07-03 item 1, generic wall layer).
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    f.pos = Vector2::new(PILLAR_X - ECB_HALF_W - 6.0, PILLAR_TOP + 140.0);
+    f.vel = Vector2::new(400.0, 60.0);
+    let into = InputFrame { dir: 1.0, ..IDLE };
+    let mut c = step(&s, &[&into, &IDLE], &t);
+    assert!(
+        c.fighters[0].wall_touch > 0,
+        "ink wall contact arms the window"
+    );
+    let away = InputFrame { dir: -1.0, ..IDLE }; // deflect away, no jump/jump_held at all
+    c = step(&c, &[&away, &IDLE], &t);
+    let f = c.fighters[0];
+    assert!(
+        (f.vel.y - (t.walljump_v + t.gravity * DT)).abs() < 1.0,
+        "buttonless vertical kick off ink, got {}",
+        f.vel.y
+    );
+    assert!(f.vel.x < 0.0, "kicked away from the pillar (leftward)");
+    assert_eq!(f.wall_touch, 0, "the window is spent");
+}
+
 // ── mover determinism ───────────────────────────────────────────────────────
 
 #[test]

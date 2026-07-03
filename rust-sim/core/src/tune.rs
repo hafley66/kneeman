@@ -303,6 +303,8 @@ pub struct MatchTune {
     pub booster_cos: f32,     // sector half-angle as its cosine (0.86 ≈ ±30°)
     pub booster_kb: f32,      // launch speed at full throttle (px/s)
     pub booster_stun: i64,    // hitstun per blast pulse (also the re-blast cadence)
+    // wall cling (queue-2026-07-03 item 1; consumes Fighter::cling_used, resets on landing/kick)
+    pub cling_frames: i64, // budget of frames a held wall cling can hang before it releases
 }
 
 impl Default for MatchTune {
@@ -352,6 +354,7 @@ impl Default for MatchTune {
             booster_cos: 0.86,    // ±30° sector
             booster_kb: vel(2.6), // walljump-kick class shove at full throttle
             booster_stun: 20,
+            cling_frames: 90, // 1.5s @ 60Hz
         }
     }
 }
@@ -524,6 +527,8 @@ pub struct Tune {
     pub booster_cos: f32,  // sector half-angle as its cosine (0.86 ≈ ±30°)
     pub booster_kb: f32,   // launch speed at full throttle (px/s)
     pub booster_stun: i64, // hitstun per blast pulse (also the re-blast cadence)
+    // wall cling (queue-2026-07-03 item 1; consumes Fighter::cling_used, resets on landing/kick)
+    pub cling_frames: i64, // budget of frames a held wall cling can hang before it releases
     /// The character rows this config can resolve, indexed by `Fighter::char_id`. Row 0 is the
     /// character the flat fields above are the resolved view of (what the panel edits live).
     pub roster: Roster,
@@ -675,6 +680,7 @@ impl Tune {
             booster_cos: m.booster_cos,
             booster_kb: m.booster_kb,
             booster_stun: m.booster_stun,
+            cling_frames: m.cling_frames,
             roster: [*spec; ROSTER_N],
         }
     }
@@ -727,6 +733,7 @@ impl Tune {
             booster_cos: self.booster_cos,
             booster_kb: self.booster_kb,
             booster_stun: self.booster_stun,
+            cling_frames: self.cling_frames,
         }
     }
 

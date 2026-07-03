@@ -11,7 +11,7 @@ use crate::stage::{
     InkPath, Platform, SegClass, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_DRAWN, PLATFORMS,
     STAGE_BOTTOM,
 };
-use crate::{Fighter, Tune, Vector2, FPS};
+use crate::{Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH};
 
 /// Who a surface belongs to: who to stand on, what to credit the contact to.
 /// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
@@ -365,6 +365,53 @@ pub fn set_ground(f: &mut Fighter, owner: SurfOwner) {
     }
 }
 
+/// True if the stick is deflected past `WALK_THRESH` AWAY from a wall whose outward normal is
+/// `wall_nx` (queue-2026-07-03 item 1, buttonless walljump): fires the SAME kick a jump press
+/// does, no button needed. Lives at the generic wall layer (reads only `wall_nx`, already
+/// surface-agnostic between a stage face and a drawn-ink wall) so both work for free.
+pub(crate) fn wall_deflect_away(wall_nx: f32, dir_sgn: f32, dir_mag: f32) -> bool {
+    wall_nx != 0.0 && dir_sgn == wall_nx && dir_mag >= WALK_THRESH
+}
+
+/// True if the stick is deflected past `WALK_THRESH` INTO a wall whose outward normal is
+/// `wall_nx`: the wall-cling trigger -- hold your ground on the wall instead of kicking off it.
+pub(crate) fn wall_deflect_into(wall_nx: f32, dir_sgn: f32, dir_mag: f32) -> bool {
+    wall_nx != 0.0 && dir_sgn == -wall_nx && dir_mag >= WALK_THRESH
+}
+
+/// Air-state fast-fall + gravity for one frame, OR the wall-cling freeze in its place: while
+/// `clinging` (queue-2026-07-03 item 1), vertical motion holds instead of falling -- the caller
+/// decides `clinging` from `wall_deflect_into` plus the `Fighter::cling_used` budget vs
+/// `Tune::cling_frames` and ticks that budget itself; this fn only pays out the freeze. Split out
+/// of `reduce_next_state`'s `CharState::Air` arm so za_warudo.rs doesn't regrow past its ratchet.
+pub(crate) fn apply_air_gravity(n: &mut Fighter, i: &InputFrame, t: &Tune, clinging: bool) {
+    if clinging {
+        n.vel.y = 0.0;
+        return;
+    }
+    // fast fall (instant snap) + gravity. Gate on a STEEP-down stick: aim_y past the threshold
+    // AND more vertical than horizontal, so down-forward drifting doesn't accidentally fast fall
+    // (digital down alone still triggers: dir=0).
+    if !n.fast_falling && n.vel.y > 0.0 && i.aim_y >= t.fastfall_threshold && i.aim_y > i.dir.abs()
+    {
+        n.fast_falling = true;
+    }
+    // AC frame: extreme gravity -- the fridge falls hard, boost is what fights it.
+    let g_mult = if n.has_badge(Badge::AcCore) {
+        t.ac_grav_mult
+    } else {
+        1.0
+    };
+    if n.fast_falling {
+        n.vel.y = t.fastfall * g_mult.max(1.0);
+    } else {
+        n.vel.y += t.gravity * g_mult * DT;
+        if n.vel.y > t.max_fall * g_mult {
+            n.vel.y = t.max_fall * g_mult;
+        }
+    }
+}
+
 /// Continuity guarantee for the grounded-ink/platform pin -- the bug class behind dd91584
 /// (ship-hull teleport), 677b8b5 (bowl air-walk), and every future instance: a fighter grounded
 /// before AND after one step cannot have its y move by more than one continuity step (`step_max`,
@@ -565,5 +612,23 @@ mod tests {
         assert_eq!((h.x, h.nx), (108.0, 1.0));
         // above the wall's span: no block
         assert!(sweep_walls(80.0, Vector2::new(95.0, 10.0), hw, hh, &surfs).is_none());
+    }
+
+    #[test]
+    fn wall_deflect_away_and_into_read_the_outward_normal() {
+        // wall on the left (nx = +1, kick right): pushing right is AWAY, left is INTO.
+        assert!(wall_deflect_away(1.0, 1.0, 1.0));
+        assert!(!wall_deflect_away(1.0, -1.0, 1.0));
+        assert!(wall_deflect_into(1.0, -1.0, 1.0));
+        assert!(!wall_deflect_into(1.0, 1.0, 1.0));
+        // wall on the right (nx = -1, kick left): signs flip.
+        assert!(wall_deflect_away(-1.0, -1.0, 1.0));
+        assert!(wall_deflect_into(-1.0, 1.0, 1.0));
+        // under threshold: neither fires even in the right direction.
+        assert!(!wall_deflect_away(1.0, 1.0, WALK_THRESH - 0.01));
+        assert!(!wall_deflect_into(1.0, -1.0, WALK_THRESH - 0.01));
+        // no armed wall (nx = 0): neither ever fires.
+        assert!(!wall_deflect_away(0.0, 1.0, 1.0));
+        assert!(!wall_deflect_into(0.0, -1.0, 1.0));
     }
 }

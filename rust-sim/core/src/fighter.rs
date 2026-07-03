@@ -94,6 +94,12 @@ pub struct Fighter {
     /// 0 = no wear armed for that bit. Zeroed on respawn along with every other badge field.
     /// Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
     pub badge_gas: [i64; N_BADGE_BITS],
+    /// Wall-cling budget spent this airtime (queue-2026-07-03 item 1): frames already held
+    /// pressing INTO an armed wall contact, vs `Tune::cling_frames`. Reset to 0 on any floor
+    /// landing and on a walljump kick-off (jump-press or buttonless) -- NOT on the wall touch
+    /// itself, or the cap would never bind while just leaning on the wall. 0 = full budget.
+    /// Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
+    pub cling_used: i64,
 }
 
 impl Fighter {
@@ -148,6 +154,7 @@ impl Fighter {
             catch_win: 0,
             ac_gas: 0,
             badge_gas: [0; N_BADGE_BITS],
+            cling_used: 0,
         }
     }
 
