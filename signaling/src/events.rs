@@ -109,6 +109,24 @@ fn client_ip(headers: &HeaderMap, who: SocketAddr) -> String {
         .unwrap_or_else(|| who.ip().to_string())
 }
 
+/// Emit a relay-originated event (party pooling/formation/routing) into the SAME log `/ev` writes,
+/// so `just analytics-tail` shows one merged stream. Client-posted lines carry `cip` (the requester's
+/// IP); a relay line has no single requester, so it carries `"sid":"relay"` in that role instead —
+/// a consistent marker a downstream reader can filter on to tell client- from server-originated rows.
+/// `fields` must be a JSON object (the event-specific payload, e.g. `{"room":..,"size":..}`); `kind`
+/// and the stamped fields are merged in.
+pub fn emit_relay(server: &crate::Shared, kind: &str, fields: Value) {
+    let mut map = match fields {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    map.insert("kind".into(), Value::from(kind));
+    map.insert("t".into(), Value::from(now_ms()));
+    map.insert("sip".into(), Value::from(server.server_id.clone()));
+    map.insert("sid".into(), Value::from("relay"));
+    server.events.submit(vec![Value::Object(map).to_string()]);
+}
+
 /// `POST /ev` — accept one event object or an array; stamp server fields; append one line each.
 pub async fn ev(
     State(server): State<Shared>,

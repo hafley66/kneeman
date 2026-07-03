@@ -3,25 +3,40 @@
 //! HTTP loop (see plans/single-process-server.md).
 //!
 //! Routes:
-//!   GET  /rtc        WebSocket relay. Pairs clients two at a time PER ROOM and forwards every text
-//!                    frame between the pair, unread. The client (gdext shell) speaks JSON:
-//!                      server -> peer : {"kind":"matched","role":"host"}   (first in a pair = host)
-//!                      peer   -> peer : {"kind":"offer"|"answer"|"ice",..} (relayed verbatim)
-//!                      server -> peer : {"kind":"bye"}                     (partner left)
-//!                    Deliberately dumb: it never parses the SDP/ICE; gameplay is direct P2P after.
+//!   GET  /rtc        WebSocket relay. Forms parties PER ROOM (wire protocol v2, see below) and
+//!                    forwards text frames between party members, unread. The client (gdext shell)
+//!                    speaks JSON:
+//!                      server -> member : {"kind":"matched","handle":0..k-1,"count":k,"role":..}
+//!                      member -> server : {"kind":"offer"|"answer"|"ice",..,"to":<handle>?}
+//!                      server -> member : same, with "from":<sender handle> stamped in
+//!                      server -> member : {"kind":"bye","handle":<who left>}
+//!                    Deliberately dumb about payloads: it never parses the SDP/ICE, only the
+//!                    envelope's "to"/"from"/"kind"; gameplay is direct P2P after.
 //!   GET  /status     JSON snapshot: build, uptime, waiting/pending counts, every connected client.
 //!   GET  /vapid      the browser's applicationServerKey (push), or null when push is off.
 //!   POST /subscribe  store a browser PushSubscription for a room.
+//!   POST /ev         netcode analytics sink (events.rs); the relay itself also writes into this
+//!                    same log (party_pool/party_formed/party_routing_error, see events::emit_relay).
 //!   /game/*          static Godot web export (ServeDir), with COOP/COEP + gzip + no-cache headers.
 //!
-//! Pairing is a single waiting slot per room (matchbox `?next=2` behavior): the first connection
-//! parks, the second snaps to it, both get the other's channel, the slot clears for the next two.
+//! Party formation policy, per room (see `formation_decision`):
+//!   - room "default" (open matchmaking): pairs instantly at size 2 — exactly the old matchbox
+//!     `?next=2` behavior, zero regression for quick match.
+//!   - any other room code (invite links): a pool batches joiners. It forms the instant it reaches
+//!     `smash_core::MAX_PLAYERS`, or `BATCH_WINDOW_MS` after it first reaches size 2 — whichever is
+//!     first — forming with whoever is present (2 or 3). Joiners after formation start a fresh pool
+//!     in the same room.
+//! Once formed, handles are assigned 0..k-1 by join order; handle 0 is "host" (role kept for 2-player
+//! back-compat), the rest "guest". Subsequent mesh routing: a message with "to":<handle> forwards to
+//! exactly that member (server stamps "from":<sender>); without "to" in a 2-party room it forwards to
+//! the other member (old-client back-compat); without "to" in a >2 party it's dropped and logged as
+//! `party_routing_error` (see `route_decision`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -31,6 +46,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde::Deserialize;
+use serde_json::Value;
+use smash_core::MAX_PLAYERS;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot, Mutex};
 use tower::ServiceBuilder;
@@ -47,6 +64,10 @@ use config::{Config, TurnCfg};
 use events::EventLog;
 use push::PushState;
 
+/// How long an invite-room pool waits, once it has 2 members, before forming with whoever showed up
+/// (2 or 3) if it hasn't already filled to `MAX_PLAYERS`.
+const BATCH_WINDOW_MS: u64 = 6000;
+
 const BUILD_HASH: &str = env!("BUILD_HASH");
 const BUILD_UNIX: &str = env!("BUILD_UNIX");
 
@@ -57,14 +78,81 @@ fn norm_room(r: &str) -> String {
     if r.is_empty() { "default".into() } else { r.to_string() }
 }
 
-/// What a waiting (host) connection parks in the lobby: a sender that delivers text TO it, and a
-/// oneshot the arriving guest fires to hand back ITS sender (so the host can reach the guest).
-struct Pending {
-    to_host: mpsc::UnboundedSender<String>,
-    give_guest: oneshot::Sender<mpsc::UnboundedSender<String>>,
+/// A pool member waiting for its party to form: the sender that later becomes its mesh-routing
+/// target, plus the oneshot the forming code fires once the party is decided.
+struct PoolMember {
+    id: u64,
+    tx: mpsc::UnboundedSender<String>,
+    notify: oneshot::Sender<PartyInfo>,
 }
 
-type Lobby = Mutex<HashMap<String, Pending>>;
+/// One room's currently-forming pool. Removed from the lobby the instant it forms (or superseded);
+/// a joiner after that starts a fresh pool (new `gen`), per the wire protocol.
+struct Pool {
+    gen: u64,
+    members: Vec<PoolMember>,
+    started_two_at: Option<Instant>, // set the moment the pool first reaches size 2
+}
+
+/// What a member learns once its party forms: its own handle, the final party size, and the
+/// handle-indexed senders for every member (the mesh routing target table).
+#[derive(Clone)]
+struct PartyInfo {
+    handle: usize,
+    count: usize,
+    senders: Arc<Vec<mpsc::UnboundedSender<String>>>,
+}
+
+/// At most one currently-forming pool per room; keyed by (normalized) room code.
+type Lobby = Mutex<HashMap<String, Pool>>;
+
+/// Pure formation policy: given the pool's current size, how long (ms) it's been since the pool
+/// first reached size 2 (`None` if it hasn't yet), and whether this is the "default" open-matchmaking
+/// room, decide whether the pool should form now.
+///   - "default": target size is 2 — pairs instantly, exactly today's behavior.
+///   - any other room: target size is `MAX_PLAYERS` — forms immediately at cap, or `BATCH_WINDOW_MS`
+///     after first reaching size 2, with whoever is present.
+fn formation_decision(
+    pool_size: usize,
+    elapsed_since_two_ms: Option<u64>,
+    is_default_room: bool,
+) -> Option<FormReason> {
+    let target = if is_default_room { 2 } else { MAX_PLAYERS };
+    if pool_size >= target {
+        return Some(FormReason::Full);
+    }
+    if pool_size >= 2 {
+        if let Some(ms) = elapsed_since_two_ms {
+            if ms >= BATCH_WINDOW_MS {
+                return Some(FormReason::WindowElapsed);
+            }
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormReason {
+    Full,          // pool hit its target size for this room kind
+    WindowElapsed, // batch window ran out with 2 or 3 present
+}
+
+/// Pure routing decision for one outgoing client message: given its optional `"to"` handle, the
+/// sender's own handle, and the party size, decide where (if anywhere) the message goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteDecision {
+    Forward(usize), // target handle; caller stamps "from" and forwards to senders[target]
+    Drop,           // protocol error: caller logs `party_routing_error`
+}
+
+fn route_decision(to: Option<usize>, self_handle: usize, count: usize) -> RouteDecision {
+    match to {
+        Some(target) if target < count => RouteDecision::Forward(target),
+        Some(_) => RouteDecision::Drop, // handle out of range
+        None if count == 2 => RouteDecision::Forward(1 - self_handle), // old-client back-compat
+        None => RouteDecision::Drop,    // >2 party, no "to": ambiguous, refuse to guess
+    }
+}
 
 /// One connected client, as the status endpoint sees it. `role`/`matched` fill in once paired.
 #[derive(Clone)]
@@ -83,6 +171,7 @@ struct Server {
     started: Instant,
     started_unix: u64,
     next_id: AtomicU64,
+    next_pool_gen: AtomicU64, // generation counter so a late batch-window timer can detect its pool was superseded
     clients: Mutex<BTreeMap<u64, ClientInfo>>,
     lobby: Lobby,
     push: PushState,
@@ -132,6 +221,7 @@ async fn main() {
         started: Instant::now(),
         started_unix: now_unix(),
         next_id: AtomicU64::new(1),
+        next_pool_gen: AtomicU64::new(1),
         clients: Mutex::new(BTreeMap::new()),
         lobby: Mutex::new(HashMap::new()),
         push: PushState::new(cfg),
@@ -283,73 +373,183 @@ async fn relay(mut sock: WebSocket, server: Shared, who: String, j: Join) {
 }
 
 async fn relay_inner(sock: &mut WebSocket, server: &Shared, id: u64, name: &str, room: &str) {
-    // Messages destined FOR this peer (written by the partner's relay task) arrive on this channel.
-    let (to_me, mut from_partner) = mpsc::unbounded_channel::<String>();
+    // Messages destined FOR this peer (written by other party members' relay tasks, or by this
+    // task's own routing before the party forms) arrive on this channel.
+    let (to_me, mut from_party) = mpsc::unbounded_channel::<String>();
 
-    // Claim a partner within this ROOM: snap to a waiting host (we become guest), else park as host
-    // and ping anyone subscribed to the room that a match is now waiting.
-    let (role, to_partner): (&str, mpsc::UnboundedSender<String>) = {
-        let mut slot = server.lobby.lock().await;
-        match slot.remove(room) {
-            Some(p) => {
-                let _ = p.give_guest.send(to_me.clone());
-                ("guest", p.to_host)
-            }
-            None => {
-                let (give, got) = oneshot::channel();
-                slot.insert(room.to_string(), Pending { to_host: to_me.clone(), give_guest: give });
-                drop(slot);
-                let who_label = if name.is_empty() { "someone".to_string() } else { name.to_string() };
-                server.push.notify(
-                    room.to_string(),
-                    "🥊 lobby waiting".to_string(),
-                    format!("{who_label} is waiting in '{room}' — tap to fight"),
-                );
-                match got.await {
-                    Ok(guest_tx) => ("host", guest_tx),
-                    Err(_) => {
-                        // We left before a guest arrived: clear our own parked slot if it's still ours.
-                        let mut s = server.lobby.lock().await;
-                        if s.get(room).map(|p| p.to_host.same_channel(&to_me)).unwrap_or(false) {
-                            s.remove(room);
-                        }
-                        return;
-                    }
-                }
-            }
-        }
-    };
+    let PartyInfo { handle, count, senders } = join_party(server, room, id, name, to_me).await;
+    let role = if handle == 0 { "host" } else { "guest" }; // handle 0 keeps host duties; kept for 2p back-compat
 
-    // Mark this client matched in the registry now that it has a partner + role.
+    // Mark this client matched in the registry now that it has a party + role.
     if let Some(c) = server.clients.lock().await.get_mut(&id) {
         c.role = role.to_string();
         c.matched = true;
     }
 
-    println!("matched {id} as {role}");
-    if sock.send(Message::Text(format!(r#"{{"kind":"matched","role":"{role}"}}"#))).await.is_err() {
-        let _ = to_partner.send(r#"{"kind":"bye"}"#.to_string());
+    println!("matched {id} as {role} (handle {handle}/{count})");
+    let matched = format!(r#"{{"kind":"matched","handle":{handle},"count":{count},"role":"{role}"}}"#);
+    if sock.send(Message::Text(matched)).await.is_err() {
+        broadcast_bye(&senders, handle);
         return;
     }
 
-    // rxjs: merge( ws$.subscribe(partner), partner$.subscribe(ws) ) until either side completes.
+    // rxjs: merge( ws$.subscribe(party), party$.subscribe(ws) ) until either side completes.
     loop {
         tokio::select! {
             msg = sock.recv() => match msg {
-                Some(Ok(Message::Text(t))) => { let _ = to_partner.send(t); }
+                Some(Ok(Message::Text(t))) => route_and_forward(server, room, handle, count, &senders, t).await,
                 Some(Ok(Message::Close(_))) | None => break,
                 Some(Ok(_)) => {}          // ignore binary/ping/pong
                 Some(Err(_)) => break,
             },
-            out = from_partner.recv() => match out {
+            out = from_party.recv() => match out {
                 Some(t) => { if sock.send(Message::Text(t)).await.is_err() { break; } }
                 None => break,
             },
         }
     }
 
-    let _ = to_partner.send(r#"{"kind":"bye"}"#.to_string());
+    broadcast_bye(&senders, handle);
     println!("disconnect {id} ({role})");
+}
+
+/// Claim membership in this room's current pool (or start a new one), returning once the party
+/// forms — inline if this join fills/completes it, or later via the batch-window timer.
+async fn join_party(
+    server: &Shared,
+    room: &str,
+    id: u64,
+    name: &str,
+    tx: mpsc::UnboundedSender<String>,
+) -> PartyInfo {
+    let (notify, notify_rx) = oneshot::channel();
+    let is_default = room == "default";
+    let mut form_inline: Option<Pool> = None;
+
+    {
+        let mut lobby = server.lobby.lock().await;
+        let pool = lobby.entry(room.to_string()).or_insert_with(|| Pool {
+            gen: server.next_pool_gen.fetch_add(1, Ordering::Relaxed),
+            members: Vec::new(),
+            started_two_at: None,
+        });
+        pool.members.push(PoolMember { id, tx, notify });
+        let size = pool.members.len();
+        events::emit_relay(server, "party_pool", serde_json::json!({"room": room, "size": size}));
+
+        // Only the pool's first (parked) member pings push subscribers — matches the old "host is
+        // waiting" ping exactly for the default room, and extends sensibly to invite pools.
+        if size == 1 {
+            let who_label = if name.is_empty() { "someone".to_string() } else { name.to_string() };
+            server.push.notify(
+                room.to_string(),
+                "🥊 lobby waiting".to_string(),
+                format!("{who_label} is waiting in '{room}' — tap to fight"),
+            );
+        }
+
+        if size == 2 && pool.started_two_at.is_none() {
+            pool.started_two_at = Some(Instant::now());
+        }
+        let elapsed = pool.started_two_at.map(|t| t.elapsed().as_millis() as u64);
+        match formation_decision(size, elapsed, is_default) {
+            Some(_reason) => form_inline = lobby.remove(room),
+            None if size == 2 => {
+                // Arm the batch-window timer for THIS pool generation; a later join that fills the
+                // pool to MAX_PLAYERS forms it first and removes it, so the timer no-ops on wake.
+                let server = server.clone();
+                let room = room.to_string();
+                let gen = pool.gen;
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(BATCH_WINDOW_MS)).await;
+                    let taken = {
+                        let mut lobby = server.lobby.lock().await;
+                        match lobby.get(&room) {
+                            Some(p) if p.gen == gen => lobby.remove(&room),
+                            _ => None, // already formed (raced by a filling join) or superseded
+                        }
+                    };
+                    if let Some(p) = taken {
+                        form_party(&server, &room, p).await;
+                    }
+                });
+            }
+            None => {}
+        }
+    }
+
+    if let Some(p) = form_inline {
+        form_party(server, room, p).await;
+    }
+
+    notify_rx.await.expect("party formation always completes")
+}
+
+/// Assign handles by join order, build the routing table, log `party_formed`, and hand each member
+/// its `PartyInfo`. Each member's own task sends the wire "matched" message on its own socket.
+async fn form_party(server: &Shared, room: &str, pool: Pool) {
+    let count = pool.members.len();
+    let senders: Arc<Vec<_>> = Arc::new(pool.members.iter().map(|m| m.tx.clone()).collect());
+    let ms = pool.started_two_at.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+    let ids: Vec<u64> = pool.members.iter().map(|m| m.id).collect();
+    let by_handle = assign_handles(&ids); // (handle, id) pairs, handle order == join order
+    let handles: Vec<u64> = by_handle.iter().map(|(_, id)| *id).collect();
+    events::emit_relay(
+        server,
+        "party_formed",
+        serde_json::json!({"room": room, "size": count, "handles": handles, "ms": ms}),
+    );
+    for (handle, member) in pool.members.into_iter().enumerate() {
+        let _ = member.notify.send(PartyInfo { handle, count, senders: senders.clone() });
+    }
+}
+
+/// Pure: assign handles 0..k-1 to members by join order (the order they appear in `ids`).
+fn assign_handles(ids: &[u64]) -> Vec<(usize, u64)> {
+    ids.iter().copied().enumerate().collect()
+}
+
+/// Parse an outgoing client message for a `"to"` handle, apply the pure routing decision, stamp
+/// `"from"` on a forward, and either send it on or log a `party_routing_error`.
+async fn route_and_forward(
+    server: &Shared,
+    room: &str,
+    handle: usize,
+    count: usize,
+    senders: &[mpsc::UnboundedSender<String>],
+    text: String,
+) {
+    let mut val: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return, // not JSON; nothing sane to route (the client never sends this)
+    };
+    let to = val.get("to").and_then(Value::as_u64).map(|v| v as usize);
+    match route_decision(to, handle, count) {
+        RouteDecision::Forward(target) => {
+            if let Value::Object(map) = &mut val {
+                map.insert("from".into(), Value::from(handle));
+            }
+            if let Some(tx) = senders.get(target) {
+                let _ = tx.send(val.to_string());
+            }
+        }
+        RouteDecision::Drop => {
+            events::emit_relay(
+                server,
+                "party_routing_error",
+                serde_json::json!({"room": room, "from": handle, "count": count, "to": to}),
+            );
+        }
+    }
+}
+
+/// Tell every OTHER party member that `handle` left.
+fn broadcast_bye(senders: &[mpsc::UnboundedSender<String>], handle: usize) {
+    for (i, tx) in senders.iter().enumerate() {
+        if i != handle {
+            let _ = tx.send(format!(r#"{{"kind":"bye","handle":{handle}}}"#));
+        }
+    }
 }
 
 // --- HTTP handlers -------------------------------------------------------------------------------
@@ -428,4 +628,85 @@ fn json_str(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- formation policy: pure fn of (pool_size, elapsed_ms, is_default_room) --------------------
+
+    #[test]
+    fn default_room_pairs_instantly_at_two_no_window() {
+        assert_eq!(formation_decision(1, None, true), None);
+        assert_eq!(formation_decision(2, None, true), Some(FormReason::Full));
+        // Even with zero elapsed time (no batch window for the default room).
+        assert_eq!(formation_decision(2, Some(0), true), Some(FormReason::Full));
+    }
+
+    #[test]
+    fn invite_room_waits_below_two() {
+        assert_eq!(formation_decision(0, None, false), None);
+        assert_eq!(formation_decision(1, None, false), None);
+    }
+
+    #[test]
+    fn invite_room_forms_immediately_at_max_players_even_before_window() {
+        assert_eq!(formation_decision(MAX_PLAYERS, Some(0), false), Some(FormReason::Full));
+        assert_eq!(formation_decision(MAX_PLAYERS, None, false), Some(FormReason::Full));
+    }
+
+    #[test]
+    fn invite_room_waits_out_the_batch_window_below_cap() {
+        // Below MAX_PLAYERS, sitting at 2 or 3: no decision until the window elapses.
+        assert_eq!(formation_decision(2, Some(0), false), None);
+        assert_eq!(formation_decision(2, Some(BATCH_WINDOW_MS - 1), false), None);
+        assert_eq!(formation_decision(3, Some(BATCH_WINDOW_MS - 1), false), None);
+        // At/after the window: forms with whoever is present (2 or 3).
+        assert_eq!(formation_decision(2, Some(BATCH_WINDOW_MS), false), Some(FormReason::WindowElapsed));
+        assert_eq!(formation_decision(3, Some(BATCH_WINDOW_MS), false), Some(FormReason::WindowElapsed));
+        assert_eq!(formation_decision(3, Some(BATCH_WINDOW_MS + 500), false), Some(FormReason::WindowElapsed));
+    }
+
+    // --- handle assignment: 0..k-1 by join order ----------------------------------------------------
+
+    #[test]
+    fn handles_assigned_by_join_order() {
+        let ids = [10u64, 20, 30];
+        assert_eq!(assign_handles(&ids), vec![(0, 10), (1, 20), (2, 30)]);
+    }
+
+    #[test]
+    fn handles_assigned_for_two_player_party() {
+        let ids = [7u64, 8];
+        assert_eq!(assign_handles(&ids), vec![(0, 7), (1, 8)]);
+    }
+
+    // --- to/from routing decision ------------------------------------------------------------------
+
+    #[test]
+    fn routes_explicit_to_regardless_of_party_size() {
+        assert_eq!(route_decision(Some(2), 0, 4), RouteDecision::Forward(2));
+        assert_eq!(route_decision(Some(0), 3, 4), RouteDecision::Forward(0));
+        assert_eq!(route_decision(Some(1), 0, 2), RouteDecision::Forward(1));
+    }
+
+    #[test]
+    fn drops_to_handle_out_of_range() {
+        assert_eq!(route_decision(Some(4), 0, 4), RouteDecision::Drop);
+        assert_eq!(route_decision(Some(99), 1, 2), RouteDecision::Drop);
+    }
+
+    #[test]
+    fn missing_to_falls_back_to_other_member_in_two_party_room() {
+        // Old-client back-compat: no "to" in a 2-party room forwards to the other member.
+        assert_eq!(route_decision(None, 0, 2), RouteDecision::Forward(1));
+        assert_eq!(route_decision(None, 1, 2), RouteDecision::Forward(0));
+    }
+
+    #[test]
+    fn missing_to_drops_in_larger_party() {
+        assert_eq!(route_decision(None, 0, 3), RouteDecision::Drop);
+        assert_eq!(route_decision(None, 2, 4), RouteDecision::Drop);
+    }
 }
