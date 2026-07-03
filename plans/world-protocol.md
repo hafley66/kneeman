@@ -455,6 +455,11 @@ Protocol enum (append-only, `#[non_exhaustive]`, bincode like the rest of the wi
 W1 blocks W2. Both stay off the ggrs input path — this is lobby-channel traffic, not sim state;
 determinism gates (SyncTest) must stay green untouched.
 
+Status: W1 and W2 both landed 2026-07-02 (store.rs asset methods + net/src/assets.rs protocol;
+the Reassembler also drops lying envelopes — over-claimed total / oversized payload — before
+sizing a buffer). Not yet wired: sending AssetMsg over the real lobby channel (join-flow test
+runs over an in-memory pipe).
+
 ## §7 Build order
 
 1. **`smash-world-types` crate** — §1 types + `world_id()` + the §2 golden-bytes test + `dl` rail.

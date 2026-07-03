@@ -132,6 +132,9 @@ The import dialog (rfd / JS bridge) and the Godot background node stay UNTESTED 
 manual verification at review, keep them thin over the tested pure parts.
 
 ## Status
-Plan + test contracts finalized; W1/W2 (world-protocol.md §T) and G1/G2 above are ready for
-agent dispatch. The XP-Luna menu scaffold this depends on has landed (Route::Background +
-Dialog::GifImport exist in the router).
+W1/W2 (world-protocol.md §T) and G1/G2 all landed 2026-07-02: gif.rs (decode + clock, G1),
+gif_lib.rs (library over injected root) + BgSource resolver on WorldRuntime (G2), asset blobs
+on WorldStore (W1), AssetWant/AssetChunk transfer in net/src/assets.rs (W2). Remaining
+untested surface: the Godot background node, the import dialog (rfd / JS bridge), the
+Route::Background picker UI wiring, and full-canvas compositing for gifs using partial
+frames + disposal (decode is frame-local today).
