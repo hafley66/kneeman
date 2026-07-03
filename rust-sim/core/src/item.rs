@@ -757,6 +757,20 @@ pub(crate) fn item_landing(it: &Item, pos: Vector2, vel: Vector2, soup: &Soup) -
 pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
     let np = (n.active as usize).min(MAX_PLAYERS);
     let soup = Soup::collect(&n.paths); // items sweep the same soup as fighters (body-bus)
+
+    // AC fuel meter (plans/ac-ship-backlog.md item 1): badge wear, so it ticks here with the
+    // badge arm rather than in the FSM's per-frame block alongside `arm_cd`/`qb_cd`. Paused
+    // during hitlag the same way those cooldowns are; at 0 it clears ONLY the AcCore bit,
+    // other badges untouched.
+    for fi in 0..np {
+        let f = &mut n.fighters[fi];
+        if f.has_badge(Badge::AcCore) && f.hitlag == 0 && f.ac_gas > 0 {
+            f.ac_gas -= 1;
+            if f.ac_gas == 0 {
+                f.badges &= !(Badge::AcCore as u8); // out of gas: pop back out of the mech
+            }
+        }
+    }
     for k in 0..MAX_ITEMS {
         let it = n.items[k];
         if !it.active() {

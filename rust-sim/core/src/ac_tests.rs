@@ -250,3 +250,108 @@ fn bazooka_round_explodes_on_a_body() {
         "the blast was recorded as an fx"
     );
 }
+
+// ── AC gas: the fuel meter that is, today, the only way out of the mech ────────────────────────
+
+#[test]
+fn attach_arms_600_frames_and_expiry_pops_you_out() {
+    let (mut s, t) = airborne();
+    // the real touch-attach path (not `make_ac`'s shortcut), so the fuel meter actually arms.
+    s.items[0] = Item {
+        kind: ItemKind::AcCore,
+        pos: s.fighters[0].pos,
+        owner: -1,
+        ..Item::EMPTY
+    };
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    assert!(s.fighters[0].has_badge(Badge::AcCore), "attached");
+    assert_eq!(
+        s.fighters[0].ac_gas,
+        crate::ac::AC_GAS_FRAMES,
+        "600 frames of fuel armed on attach"
+    );
+    for _ in 0..(crate::ac::AC_GAS_FRAMES - 1) {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        assert!(
+            s.fighters[0].has_badge(Badge::AcCore),
+            "still armored mid-burn, ac_gas={}",
+            s.fighters[0].ac_gas
+        );
+    }
+    // the 600th stepped frame since attach: gas hits 0, badge clears.
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    assert!(
+        !s.fighters[0].has_badge(Badge::AcCore),
+        "out of gas: popped back out of the mech"
+    );
+    assert_eq!(s.fighters[0].ac_gas, 0);
+
+    // back to normal physics: no longer falls like a fridge (same comparator as
+    // `ac_falls_like_a_fridge`, against a plain airborne control fighter).
+    s.fighters[0].pos = Vector2::new(500.0, 100.0);
+    s.fighters[0].vel = Vector2::ZERO;
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(700.0, 100.0);
+    s.fighters[1].vel = Vector2::ZERO;
+    s.fighters[1].state = CharState::Air;
+    s.fighters[1].ground_plat = -1;
+    for _ in 0..15 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+    }
+    assert!(
+        (s.fighters[0].vel.y - s.fighters[1].vel.y).abs() < 1.0,
+        "normal gravity now, no mech left to weigh it down: ac={} normal={}",
+        s.fighters[0].vel.y,
+        s.fighters[1].vel.y
+    );
+}
+
+#[test]
+fn respawn_clears_the_ac_badge_and_resets_gas() {
+    let (mut s, t) = grounded();
+    make_ac(&mut s.fighters[0], ArmWeapon::MachineGun as u8);
+    s.fighters[0].ac_gas = 300; // mid-burn when the KO hits
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[0].pos = Vector2::new(-4000.0, GROUND_Y); // past the blast zone
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    let f = s.fighters[0];
+    assert!(
+        !f.has_badge(Badge::AcCore),
+        "the mech does not survive a KO"
+    );
+    assert_eq!(f.ac_gas, 0, "fuel resets with the stock");
+}
+
+#[test]
+fn wings_badge_survives_respawn_ac_does_not() {
+    let (mut s, t) = grounded();
+    s.fighters[0].badges = (Badge::Wings as u8) | (Badge::AcCore as u8);
+    s.fighters[0].ac_gas = 450;
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[0].pos = Vector2::new(-4000.0, GROUND_Y); // past the blast zone
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    let f = s.fighters[0];
+    assert!(
+        f.has_badge(Badge::Wings),
+        "wings attached to the player, not the stock"
+    );
+    assert!(
+        !f.has_badge(Badge::AcCore),
+        "the mech is a wear item, not a permanent mod"
+    );
+    assert_eq!(f.ac_gas, 0);
+}
+
+#[test]
+fn gas_does_not_tick_without_the_badge() {
+    let (mut s, t) = grounded();
+    s.fighters[0].ac_gas = 42; // a stray value; nothing should touch it absent the badge
+    for _ in 0..10 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+    }
+    assert!(!s.fighters[0].has_badge(Badge::AcCore));
+    assert_eq!(s.fighters[0].ac_gas, 42, "gas is inert without the badge");
+}

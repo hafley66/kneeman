@@ -329,6 +329,13 @@ pub struct Fighter {
     /// other per-frame timers; zeroed by a successful catch so one press can't catch twice.
     /// Appended at the struct's END: bincode is positional (never reorder).
     pub catch_win: i64,
+    /// AC fuel meter (plans/ac-ship-backlog.md item 1): frames of mech wear left, armed to
+    /// `ac::AC_GAS_FRAMES` on `Badge::AcCore` attach (`items::behavior::attach_badge`), ticked
+    /// down once per active frame in `item::update_items`, and at 0 clears only the `AcCore`
+    /// bit -- the only way out of the armored core today. 0 = no badge / expired; meaningless
+    /// otherwise. Also zeroed on respawn (the mech doesn't ride a KO). Appended at the
+    /// struct's END: bincode is positional (never reorder/insert mid-struct).
+    pub ac_gas: i64,
 }
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
@@ -451,6 +458,7 @@ impl Fighter {
             arm_cd: 0,
             qb_cd: 0,
             catch_win: 0,
+            ac_gas: 0,
         }
     }
 
@@ -868,13 +876,15 @@ fn spawn_x(x: f32) -> f32 {
 
 /// Fresh fighter after a KO: clean spawn (0%) plus a window of i-frames so the player isn't combo'd
 /// off the respawn point. `t.spawn_iframes` sizes the window. Badges and the character tag carry
-/// over — they attached to the player, not the stock.
+/// over — they attached to the player, not the stock — with one exception: `Badge::AcCore` does
+/// NOT survive (plans/ac-ship-backlog.md item 1). The mech is a wear item, not a permanent mod, so
+/// a KO is the other way out of it. `arm`/`arm_cd`/`qb_cd`/`ac_gas` are meaningless without the
+/// badge and `Fighter::spawn` already zeroes them; a fresh attach later rolls a new arm.
 fn respawn(old: &Fighter, t: &Tune) -> Fighter {
     let mut f = Fighter::spawn(spawn_x(old.pos.x), old.facing);
     f.invuln = t.spawn_iframes as u8;
-    f.badges = old.badges;
+    f.badges = old.badges & !(Badge::AcCore as u8);
     f.char_id = old.char_id;
-    f.arm = old.arm; // the AC rides the badge, so its arm roll survives the stock
     f
 }
 
