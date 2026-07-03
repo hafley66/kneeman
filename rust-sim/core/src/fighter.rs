@@ -100,6 +100,13 @@ pub struct Fighter {
     /// itself, or the cap would never bind while just leaning on the wall. 0 = full budget.
     /// Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
     pub cling_used: i64,
+    /// Falcon up-B command grab (queue-2026-07-03 item 4): this fighter is the GRABBER in a
+    /// command-grab latch, not a normal grab-hold. Set true when the stationary hug (`SpecialU` +
+    /// `SpecialKind::DiveGrab`) catches; while true the shared `GrabHold`/`Grabbed` pair does NOT
+    /// pummel/throw/mash -- `resolve_grab` counts `grab_timer` down to a fixed-angle explosion
+    /// instead. Cleared on the boom and on any release. Meaningless off a command latch. Appended
+    /// at the struct's END: bincode is positional (never reorder/insert mid-struct).
+    pub dive_latch: bool,
 }
 
 impl Fighter {
@@ -155,6 +162,7 @@ impl Fighter {
             ac_gas: 0,
             badge_gas: [0; N_BADGE_BITS],
             cling_used: 0,
+            dive_latch: false,
         }
     }
 

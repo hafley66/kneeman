@@ -262,9 +262,15 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
             if a == b {
                 continue;
             }
-            let (fa, fb) = pair_mut(&mut n.fighters, a, b);
-            // a grabs b: the grab kit + pummel + throw are the grabber's character.
-            resolve_grab(fa, fb, a as i8, b as i8, inputs[a], inputs[b], &tunes[a]);
+            // a grabs b: the grab kit + pummel + throw are the grabber's character. A Falcon up-B
+            // command grab returns the explosion position on its boom frame; paint the fireball there.
+            let boom = {
+                let (fa, fb) = pair_mut(&mut n.fighters, a, b);
+                resolve_grab(fa, fb, a as i8, b as i8, inputs[a], inputs[b], &tunes[a])
+            };
+            if let Some(pos) = boom {
+                push_fx(&mut n, FxKind::Fire, pos); // dedicated cheesy fireball draw
+            }
         }
     }
     booster_blast(&mut n, t); // the ship's engine exhaust is a knockback volume
@@ -303,6 +309,8 @@ mod ac_tests;
 mod art_pass_tests;
 #[cfg(test)]
 mod charspec_tests;
+#[cfg(test)]
+mod cmd_grab_tests;
 #[cfg(test)]
 mod di_tests;
 #[cfg(test)]

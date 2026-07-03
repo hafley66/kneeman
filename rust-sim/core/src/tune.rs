@@ -242,6 +242,18 @@ impl CharSpec {
             ..Self::KNEEMAN
         }
     }
+
+    /// The Falcon row (queue-2026-07-03 item 4): KneeMan's kit, but the up-B (special slot 2) is the
+    /// stationary command grab (`SpecialMove::FALCON_DIVE`, `SpecialKind::DiveGrab`) instead of the
+    /// default Rise recovery. THIS is the char seam for the command grab -- the move is gated purely
+    /// on `specials[2].kind == DiveGrab`, which `char_id` selects via the roster row. Drop this into
+    /// a roster row (the charss menu) to arm a live fighter; it is NOT in the default roster today,
+    /// so the flat/default `Tune` keeps Rise and every existing up-B test stays byte-identical.
+    pub fn falcon() -> Self {
+        let mut s = Self::KNEEMAN;
+        s.specials[2] = SpecialMove::FALCON_DIVE;
+        s
+    }
 }
 
 /// Match-global, panel-owned config: items, spawn rules, kill formula, and universal "feel" that is

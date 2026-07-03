@@ -18,6 +18,7 @@ pub enum FxKind {
     Explosion, // bomb/rocket blast, plasma burn
     Muzzle,    // arm-gun shot flash
     Transform, // AC core attach poof
+    Fire, // Falcon command-grab boom -- dedicated cheesy fireball (appended at END: bincode is positional)
 }
 
 /// One cosmetic event: where and on which tick. The shell derives age (`state.tick - fx.tick`)

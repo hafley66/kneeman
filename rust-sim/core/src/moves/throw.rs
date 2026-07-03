@@ -2,7 +2,8 @@
 //! and the throw release. Cross-fighter, so `resolve_grab` owns the held pair. Re-exported through `moves`.
 
 use crate::{
-    hurtbox, sign, CharState, Fighter, InputFrame, Tune, Vector2, ECB_HALF_H, HITLAG_PER_DMG,
+    hurtbox, sign, strike, Aim, CharState, Fighter, InputFrame, SpecialKind, Swing, Tune, Vector2,
+    ECB_HALF_H, HITLAG_PER_DMG,
 };
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +50,11 @@ pub(crate) const GRAB_HELD_X: f32 = 64.0; // how far in front of the grabber the
 pub(crate) const GRAB_CATCH_R: f32 = 36.0; // slop added to the reach-vs-hurtbox catch test
 pub(crate) const KNOCKDOWN_LOCK: i64 = 6; // floored frames before any getup option is allowed
 
+/// Falcon up-B command grab (queue-2026-07-03 item 4): frames the pair hangs frozen after a
+/// command-grab catch before the fixed-angle explosion. ~half a second at 60Hz -- long enough to
+/// read as a hug, short enough to be a real move. NOT escapable (no mash chips it).
+pub(crate) const CMD_LATCH_FRAMES: i64 = 34;
+
 // Direction-only throw select: the grabber's stick alone picks + fires the throw, no button.
 pub(crate) const THROW_DEFLECT_THRESH: f32 = 0.4; // stick magnitude that counts as a throw pick
 pub(crate) const GRAB_HOLD_GRACE: i64 = 3; // frames of a fresh hold where the stick is ignored --
@@ -88,6 +94,7 @@ fn release_grab(g: &mut Fighter, v: &mut Fighter) {
     g.frame = 0;
     g.grab_link = -1;
     g.grab_timer = 0;
+    g.dive_latch = false;
     v.state = CharState::Stand;
     v.frame = 0;
     v.grab_link = -1;
@@ -123,6 +130,9 @@ fn do_throw(g: &mut Fighter, v: &mut Fighter, g_in: &InputFrame, t: &Tune) {
 /// the catch during the grab's active window, then maintains the hold: slaves the victim to the
 /// grabber, runs pummel / throw on the grabber's inputs, and the victim's mash-out. Called both
 /// orderings each frame (like `resolve_combat`); only the side actually grabbing does work.
+///
+/// Returns `Some(pos)` on the frame a Falcon command grab EXPLODES (the shell paints the cheesy
+/// fireball there); `None` every other frame.
 pub(crate) fn resolve_grab(
     g: &mut Fighter,
     v: &mut Fighter,
@@ -131,7 +141,42 @@ pub(crate) fn resolve_grab(
     g_in: &InputFrame,
     v_in: &InputFrame,
     t: &Tune,
-) {
+) -> Option<Vector2> {
+    // 0) Falcon up-B command grab CATCH: a stationary hug box AROUND the body (not a forward reach)
+    // captures a catchable foe, airborne or grounded, while `SpecialU` runs a `DiveGrab` loadout.
+    // This is the general air-grab unlock realized for Falcon: the connect works with both fighters
+    // airborne, and the pair then hangs in place (both velocities frozen) for the latch. On catch we
+    // reuse the shared `GrabHold`/`Grabbed` pair, flagged `dive_latch` so the maintenance arm below
+    // runs the fixed-delay explosion instead of pummel/throw.
+    if g.state == CharState::SpecialU
+        && t.specials[2].kind == SpecialKind::DiveGrab
+        && g.grab_link < 0
+    {
+        let b = t.specials[2].hit.boxes[0];
+        let active = g.frame >= b.start && g.frame < b.start + b.len;
+        let catchable = !matches!(v.state, CharState::Grabbed | CharState::GrabHold)
+            && v.invuln == 0
+            && !v.intangible
+            && v.hitstun == 0;
+        let center = g.pos + b.off; // body-centered hug circle (b.off.x is 0: facing-agnostic)
+        let (vc, vr) = hurtbox(v);
+        if active && catchable && (center - vc).length() <= b.r + vr {
+            g.state = CharState::GrabHold;
+            g.frame = 0;
+            g.grab_link = vi;
+            g.grab_timer = CMD_LATCH_FRAMES;
+            g.vel = Vector2::ZERO;
+            g.dive_latch = true;
+            v.state = CharState::Grabbed;
+            v.frame = 0;
+            v.grab_link = gi;
+            v.grab_timer = CMD_LATCH_FRAMES;
+            v.vel = Vector2::ZERO;
+            v.hitstun = 0;
+        }
+        return None;
+    }
+
     // 1) catch: the grab's reach overlaps a catchable victim during the active window.
     if g.state == CharState::Grab && g.grab_link < 0 {
         let active = g.frame >= t.grab_startup && g.frame < t.grab_startup + t.grab_active;
@@ -154,11 +199,57 @@ pub(crate) fn resolve_grab(
             v.vel = Vector2::ZERO;
             v.hitstun = 0;
         }
-        return;
+        return None;
     }
 
     // 2) maintain an existing hold (only the matching linked pair).
     if g.state == CharState::GrabHold && g.grab_link == vi && v.grab_link == gi {
+        // Command-grab latch (Falcon up-B): both hang in place (the held early-return froze their
+        // velocities), the victim can't mash out, and after a fixed delay the pair EXPLODES with a
+        // fixed-angle launch. Runs instead of the pummel/throw hold below.
+        if g.dive_latch {
+            v.state = CharState::Grabbed;
+            v.pos = g.pos; // hug: pin the victim onto the grabber (both frozen)
+            v.vel = Vector2::ZERO;
+            v.facing = -g.facing;
+            g.grab_timer -= 1; // no mash term: a command grab is not shakeable
+            if g.grab_timer <= 0 {
+                let b = t.specials[2].hit.boxes[0];
+                // Fixed-angle launch through the shared `strike` ritual: the victim's % still scales
+                // the SPEED via the normal knockback formula, but the ANGLE is the box's, mirrored by
+                // the attacker's facing. We deliberately do NOT apply victim DI here (`resolve_combat`
+                // is where DI bends a trajectory) -- an un-DI-able fixed angle is the "actual Captain
+                // Falcon" behavior.
+                strike(
+                    v,
+                    &Swing {
+                        hb: &b,
+                        dmg: b.damage,
+                        kb_scale: 1.0,
+                        hitlag_bonus: 4,
+                        interrupt: true,
+                        aim: Aim::Angle {
+                            deg: b.angle,
+                            facing: g.facing,
+                        },
+                    },
+                    v.pos,
+                    t,
+                );
+                v.ground_plat = -1;
+                v.grab_link = -1;
+                v.grab_timer = 0;
+                // attacker: special-fall (Helpless), like every up-B that ends airborne.
+                g.state = CharState::Helpless;
+                g.frame = 0;
+                g.grab_link = -1;
+                g.grab_timer = 0;
+                g.dive_latch = false;
+                g.vel = Vector2::ZERO;
+                return Some(g.pos); // the shell paints the cheesy fireball at the pair
+            }
+            return None;
+        }
         // slave the victim to the grabber's front, facing back at them.
         v.state = CharState::Grabbed;
         v.pos = Vector2::new(g.pos.x + g.facing * GRAB_HELD_X, g.pos.y);
@@ -186,4 +277,5 @@ pub(crate) fn resolve_grab(
             }
         }
     }
+    None
 }

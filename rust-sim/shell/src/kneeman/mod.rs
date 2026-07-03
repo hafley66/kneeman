@@ -1133,6 +1133,7 @@ impl KneeMan {
                             .done();
                     }
                 }
+                sim::FxKind::Fire => self.draw_fire(c, age, fx.tick),
                 sim::FxKind::None => {}
             }
         }

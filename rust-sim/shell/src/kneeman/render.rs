@@ -1,8 +1,9 @@
 //! Per-frame render pass: camera tracking, fighter sprites, nametags, edge chips,
 //! and the bottom damage HUD. Pure SimState reads; no sim writes.
 
-use godot::classes::ThemeDb;
+use godot::classes::{Texture2D, ThemeDb};
 use godot::prelude::*;
+use godot::tools::try_load;
 
 use crate::identity::{save_identity, slot_color, slot_name};
 use crate::roster::roster;
@@ -12,7 +13,12 @@ use crate::sprite::{
     wall_tilt,
 };
 
-use super::{gv, KneeMan};
+use super::{fx_jitter, gv, KneeMan};
+
+/// Command-grab fireball texture. Optional and gitignored (private art under `assets/`); when the
+/// file is absent `draw_fire` falls back to a procedural fireball. Same load-or-fallback shape as
+/// `MECH_TEX`, just loaded on demand instead of cached.
+const FIRE_TEX: &str = "res://assets/fx/fire.png";
 
 impl KneeMan {
     /// Bottom damage panel: name + % per fighter, P1 anchored bottom-left, P2 bottom-right. The %
@@ -426,5 +432,56 @@ impl KneeMan {
                 }
             }
         }
+    }
+
+    /// Falcon command-grab boom: a deliberately cheesy fireball. Tries a texture at `FIRE_TEX`
+    /// with the exact load-or-fallback shape `draw_mech` uses for `MECH_TEX` (`try_load(...).ok()`,
+    /// draw the sprite if it loaded). When the file is missing -- it is gitignored by default -- it
+    /// paints a shitty-youtube-effect procedural fireball instead: stacked orange/yellow/white discs
+    /// with jagged flame spikes, the whole thing scaling up over the fx's life. `c` is the node-local
+    /// center, `age` frames since the boom, `tick` the fx spawn tick (stable jitter seed).
+    pub(super) fn draw_fire(&mut self, c: Vector2, age: f32, tick: u64) {
+        let life = 28.0_f32;
+        if age >= life {
+            return;
+        }
+        let a = age / life;
+        let grow = 1.0 + a * 2.4; // scales up over its lifetime -- bigger = cheesier
+        let alpha = (1.0 - a).powf(1.1);
+        if let Ok(tex) = try_load::<Texture2D>(FIRE_TEX) {
+            let (tw, th) = (tex.get_width() as f32, tex.get_height() as f32);
+            let dw = 96.0 * grow;
+            let dh = if tw > 0.0 { dw * (th / tw) } else { dw };
+            let rect = Rect2::new(c - Vector2::new(dw * 0.5, dh * 0.5), Vector2::new(dw, dh));
+            self.base_mut()
+                .draw_texture_rect_ex(&tex, rect, false)
+                .modulate(Color::from_rgba(1.0, 1.0, 1.0, alpha))
+                .done();
+            return;
+        }
+        // Fallback: layered discs + jagged spikes. Deliberately garish.
+        let r = 24.0 * grow;
+        for spike in 0..10u64 {
+            let jit = fx_jitter(tick, spike);
+            let ang = spike as f32 / 10.0 * std::f32::consts::TAU + jit * 0.7;
+            let dir = Vector2::new(ang.cos(), ang.sin());
+            let len = r * (1.1 + jit * 1.2);
+            self.base_mut()
+                .draw_line_ex(
+                    c + dir * r * 0.35,
+                    c + dir * len,
+                    Color::from_rgba(1.0, 0.45 + jit * 0.25, 0.05, alpha),
+                )
+                .width(4.0)
+                .done();
+        }
+        self.base_mut()
+            .draw_circle(c, r, Color::from_rgba(1.0, 0.30, 0.02, alpha * 0.5));
+        self.base_mut()
+            .draw_circle(c, r * 0.66, Color::from_rgba(1.0, 0.55, 0.05, alpha * 0.78));
+        self.base_mut()
+            .draw_circle(c, r * 0.38, Color::from_rgba(1.0, 0.88, 0.28, alpha * 0.9));
+        self.base_mut()
+            .draw_circle(c, r * 0.16, Color::from_rgba(1.0, 1.0, 0.92, alpha));
     }
 }
