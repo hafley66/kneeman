@@ -25,10 +25,16 @@ use pad::{PadMemory, RawPad};
 
 const STICK_DEADZONE: f32 = 0.22; // pad stick magnitude below this reads as neutral
 
+// Stopgap: aiming (c-stick) occupies the right thumb, so R2/TRIGGER_RIGHT also fires attack on both
+// pads. Hardcoded here, not a general remap system (that's a separate future design).
+const TRIGGER_THRESHOLD: f32 = 0.5; // analog trigger reads above this as "held"
+
 thread_local! {
     // Per-player tap-jump memory, owned here and threaded through the pure fold each frame.
     static P1_MEM: Cell<PadMemory> = Cell::new(PadMemory::default());
     static P2_MEM: Cell<PadMemory> = Cell::new(PadMemory::default());
+    // P1's right-trigger edge tracker (analog axis has no is_action_just_pressed of its own).
+    static P1_TRIGGER_PREV: Cell<bool> = const { Cell::new(false) };
     // Player two's raw-button edge tracker (held -> pressed); stays impure (per-device history).
     static P2_PREV_MASK: Cell<u8> = const { Cell::new(0) };
 }
@@ -95,7 +101,7 @@ pub const P1_MANUAL: &[ManualRow] = &[
     ManualRow {
         action: "Attack / pick up",
         keyboard: "C",
-        gamepad: "X",
+        gamepad: "X / R2",
     },
     ManualRow {
         action: "Special",
@@ -232,11 +238,14 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     let mut pad_down = false;
     let mut c_x = 0.0;
     let mut c_y = 0.0;
+    let mut trigger_held = false;
     // Web: the default ui_* movement actions don't carry the pad's stick/dpad, so read the first
     // connected joypad directly and merge it in (keyboard still works; pad wins when held).
     if let Some(dev) = input.get_connected_joypads().get(0) {
         let dev = dev as i32;
         let dz = 0.2;
+        // R2: aiming lives on the c-stick (right thumb), so the right trigger doubles as attack.
+        trigger_held = input.get_joy_axis(dev, JoyAxis::TRIGGER_RIGHT) > TRIGGER_THRESHOLD;
         let sx = input.get_joy_axis(dev, JoyAxis::LEFT_X);
         let sy = input.get_joy_axis(dev, JoyAxis::LEFT_Y);
         // right stick = the c-stick (smash / aerial macro); deadzone like the move stick.
@@ -283,6 +292,10 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     if tsy > 0.4 {
         pad_down = true;
     }
+    // R2 edge: the analog axis has no is_action_just_pressed of its own, so track its rising edge
+    // by hand the same way P2's raw button mask does (prev-frame memory in a thread-local Cell).
+    let trigger_pressed = trigger_held && !P1_TRIGGER_PREV.get();
+    P1_TRIGGER_PREV.set(trigger_held);
     // Hand the merged device reads to the pure core; it owns tap-jump (flick the stick up to jump,
     // no button) and the frame assembly, so behavior is identical across touch/pad/keyboard.
     let raw = RawPad {
@@ -297,8 +310,8 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
         shield_pressed: pressed(&mut input, GameAction::Shield),
         down_held: held(&mut input, GameAction::Down) || pad_down,
         down_pressed: pressed(&mut input, GameAction::Down),
-        attack_held: held(&mut input, GameAction::Attack),
-        attack_pressed: pressed(&mut input, GameAction::Attack),
+        attack_held: held(&mut input, GameAction::Attack) || trigger_held,
+        attack_pressed: pressed(&mut input, GameAction::Attack) || trigger_pressed,
         grab_pressed: pressed(&mut input, GameAction::Grab),
         special_pressed: pressed(&mut input, GameAction::Special),
     };
@@ -360,7 +373,10 @@ pub fn poll_p2() -> InputFrame {
         - input.is_physical_key_pressed(Key::W) as i32 as f32;
     let mut c_x = 0.0;
     let mut c_y = 0.0;
+    let mut trigger2_held = false;
     if let Some(dev) = pad2 {
+        // R2: same stopgap as P1 -- aiming lives on the c-stick, so the right trigger also attacks.
+        trigger2_held = input.get_joy_axis(dev, JoyAxis::TRIGGER_RIGHT) > TRIGGER_THRESHOLD;
         let sx = input.get_joy_axis(dev, JoyAxis::LEFT_X);
         let sy = input.get_joy_axis(dev, JoyAxis::LEFT_Y);
         let rx = input.get_joy_axis(dev, JoyAxis::RIGHT_X);
@@ -408,6 +424,9 @@ pub fn poll_p2() -> InputFrame {
         if down {
             mask |= bit;
         }
+    }
+    if trigger2_held {
+        mask |= B_ATTACK;
     }
     if aim_y > 0.4 {
         mask |= B_DOWN;
