@@ -52,6 +52,29 @@ solely as the E2E server container (and later CI).
    assert both pages' checksums match at tick N. That turns the E2E into a real desync
    canary, which SyncTest cannot cover (it never crosses a wire).
 
+## Scripted inputs in tick-space (2026-07-03)
+
+Chris: "would need a way to indicate a move/impulse of fixed length/game time."
+Playwright keyboard events are wall-clock; browser scheduling decides which sim
+tick samples a keydown, so duration-based assertions flake at the sampling
+boundary. Fix: a **ScriptedDevice** at the local-input source.
+
+- Script = list of `(start_tick, duration_ticks, InputFrame)`. Each frame, if an
+  entry covers the current sim tick, it substitutes for the device poll.
+- Impulses are exactly N ticks of game time. Scripted input rides the normal
+  pipe through ggrs like human input -> two scripted pages are a real networked
+  fight -> checksum-parity assertion is meaningful (the desync canary).
+- Same shape the Rust tests use natively (InputFrame sequences + step), surfaced
+  at the shell boundary.
+- Triple duty: E2E driving, replay playback (fight input log plays through the
+  identical path), server-side fight verification (plans/authoritative-splice.md).
+- controls-as-crate fit: a device is a stream of InputFrames; a script is just
+  another device.
+- Hook surface: `window.__smash.script(json)` (or `?script=<base64>` at boot) on
+  top of the planned `{tick, checksum, phase}` reads. Key scripts on absolute sim
+  tick from session_begin; both peers execute identically by construction, no
+  cross-page start sync in the harness.
+
 ## Gaps to build (ordered)
 
 1. `?autofind=1` boot param + `window.__smash = {tick, checksum, phase}` test hook
