@@ -31,6 +31,15 @@ Shell items dispatched immediately (mech PNG, R2 attack).
 - **R2 = attack on gamepad**: aiming holds the right thumb on the c-stick, so the right
   trigger must fire attack for both pads (P1 named-action path + P2 raw path).
 
+## Minor fixes queue (2026-07-02 late, Sonnet-sized, not yet dispatched)
+
+5. **Grab-hold throw input**: while holding an opponent (GrabHold), a single directional
+   input picks the throw — direction alone, no direction+attack chord. Check
+   moves/throw.rs's hold-maintenance arm for where the throw currently reads its inputs.
+6. **True dash stop**: a real dash-stop state/behavior (currently missing; dash presumably
+   bleeds through turn/run). Melee reference: i:melee-decomp-movement skill has the
+   MS_* motion-state material if needed.
+
 ## Plan-level (not scheduled)
 
 - **Universal remap**: in-game rebinding for keyboard + pad. Belongs to
