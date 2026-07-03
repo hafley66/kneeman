@@ -241,17 +241,26 @@ pub fn dget_str(d: &Dictionary, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Variant -> i64, accepting BOTH int and float variants. Godot's `Json.parse_string` types every
+/// JSON number as FLOAT (JSON doesn't distinguish), so a strict `try_to::<i64>` on anything that
+/// round-tripped through the relay always fails to the default -- which is how the handshake's
+/// `pchar` silently never arrived (the frame-0 char_id desync the E2E parity canary caught), and
+/// why the ICE `index` only worked because its default 0 matches the single media line.
+fn variant_int(v: &Variant) -> Option<i64> {
+    v.try_to::<i64>()
+        .ok()
+        .or_else(|| v.try_to::<f64>().ok().map(|f| f as i64))
+}
+
 /// Read an int field (ICE candidate index), defaulting to 0.
 pub fn dget_int(d: &Dictionary, key: &str) -> i64 {
-    d.get(key).and_then(|v| v.try_to::<i64>().ok()).unwrap_or(0)
+    d.get(key).as_ref().and_then(variant_int).unwrap_or(0)
 }
 
 /// Read an int field with a caller-chosen default for absent/mistyped keys (e.g. -1 to mark "a peer
 /// on an older build didn't send this field").
 pub fn dget_int_or(d: &Dictionary, key: &str, default: i64) -> i64 {
-    d.get(key)
-        .and_then(|v| v.try_to::<i64>().ok())
-        .unwrap_or(default)
+    d.get(key).as_ref().and_then(variant_int).unwrap_or(default)
 }
 
 #[cfg(test)]

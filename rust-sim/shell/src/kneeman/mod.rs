@@ -1400,7 +1400,14 @@ impl KneeMan {
         let id = self.identity.get_cloned();
         d.set("pname", GString::from(&id.name));
         d.set("pcolor", id.color.to_html()); // "#rrggbbaa" hex; parsed in note_peer_identity
-        d.set("pchar", self.charsel.get_cloned()[0]); // local player's roster pick -> shown on our remote slot
+
+        // Local player's roster pick, RESOLVED (unset -1 -> 0, roster-capped) before it rides the
+        // wire: begin_session stamps our slot with exactly this resolution, so the peer must stamp
+        // the same value. Sending raw -1 made the peer keep ITS spawn default for our slot (slot 1
+        // defaults to char 1) while we stamped 0 -- a real frame-0 desync with per-char physics,
+        // caught by the E2E checksum-parity canary (e2e/tests/checksum-parity.spec.ts).
+        let cap = crate::roster::roster().len() as i64 - 1;
+        d.set("pchar", self.charsel.get_cloned()[0].clamp(0, cap));
         if let Some(mut ws) = self.ws.clone() {
             ws.send_text(&rtc::to_json(&d));
         }
