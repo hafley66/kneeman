@@ -194,6 +194,24 @@ impl INode for DebugUi {
             return;
         };
         let ctx = bridge.bind().current_frame().clone();
+        // Counter `project.godot`'s canvas_items stretch (design 1600x900) so the egui layer's
+        // own "points" land at a stable physical size regardless of the real window size --
+        // see ui/scale.rs and plans/menu-responsive-remap.md #1. Godot scales every CanvasItem
+        // (this bridge's CanvasLayer included) by the window/design ratio a second time after
+        // egui rasterizes; shrinking `pixels_per_point` by that same ratio cancels it out. Real
+        // window size comes from the Window node (unaffected by the CanvasItem stretch);
+        // `ctx.content_rect()` stays design-space-derived until this call lands.
+        if let Some(window) = self.base().get_window() {
+            let real = window.get_size();
+            let stretch = crate::ui::scale::stretch_factor(
+                (real.x as f32, real.y as f32),
+                (
+                    crate::ui::scale::DESIGN_WIDTH,
+                    crate::ui::scale::DESIGN_HEIGHT,
+                ),
+            );
+            ctx.set_pixels_per_point(crate::ui::scale::counter_scale_ppp(stretch));
+        }
         // grab the shared BehaviorSubjects (cheap clones of the same cells)
         let (
             state_cell,

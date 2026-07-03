@@ -18,6 +18,19 @@ pub const RAIL_SEL: Color32 = Color32::from_rgb(0xFF, 0xE9, 0x9E); // current-pa
 /// Gap kept between the window and the viewport edge, in every clamp axis, so the beveled frame
 /// never touches the screen border even at the clamp's tightest.
 const VIEWPORT_MARGIN: f32 = 24.0;
+/// Fraction of the (counter-scaled, see ui/scale.rs) viewport this window may claim per axis.
+/// Applied as `min(fraction * viewport, hard cap)` instead of the old "viewport minus a fixed
+/// margin" -- that formula filled nearly the whole screen on any window bigger than the design
+/// canvas, because `content_rect()` tracked the *design-space* size, not the real window. Now
+/// that `ctx.content_rect()` tracks the real window 1:1 (post counter-scale), a bare margin
+/// subtraction would once again go near-fullscreen on a big monitor; the fraction caps it as a
+/// proportion of the real window instead.
+const VIEWPORT_WIDTH_FRACTION: f32 = 0.6;
+const VIEWPORT_HEIGHT_FRACTION: f32 = 0.75;
+/// Hard caps in UI points, which post counter-scale are ~1:1 with real physical pixels: a wide
+/// page (Controls) should stop growing once it's comfortably readable, however big the monitor.
+const MAX_WINDOW_WIDTH: f32 = 820.0;
+const MAX_WINDOW_HEIGHT: f32 = 700.0;
 /// Fixed chrome height inside the frame that isn't the caller's body: the title bar (26px, see
 /// `title_bar`) plus the spacer drawn right after it in `frame_window`.
 const TITLE_CHROME_H: f32 = 26.0 + 8.0;
@@ -76,13 +89,18 @@ impl super::Theme for Xp {
 /// `area_id` is a stable string key for the egui Area; it must NOT include the route title so
 /// that widget IDs remain stable across route changes (otherwise focus resets on every nav).
 ///
-/// Clamped to the viewport: the whole frame's outer size is capped to `content_rect()` shrunk by
-/// [`VIEWPORT_MARGIN`] on every side, via `ui.set_max_width`/`set_max_height` on the Area's own ui
-/// *before* the `Frame::show` call, so the cap propagates into the frame's inner content ui (see
-/// `Frame::begin`, which derives its child's `max_rect` from `ui.available_rect_before_wrap()`).
-/// `.constrain_to` is a belt-and-suspenders backstop: egui's own Area constrain only re-clamps
-/// during the first invisible sizing pass, then trusts the previous frame's cached size, so it is
-/// not sufficient alone against a caller whose content ignores the max-width/height hint.
+/// Clamped to the viewport: the whole frame's outer size is capped to `min(fraction * viewport,
+/// hard cap, viewport - VIEWPORT_MARGIN)` on every axis (see [`VIEWPORT_WIDTH_FRACTION`] /
+/// [`MAX_WINDOW_WIDTH`] and their height counterparts), via `ui.set_max_width`/`set_max_height`
+/// on the Area's own ui *before* the `Frame::show` call, so the cap propagates into the frame's
+/// inner content ui (see `Frame::begin`, which derives its child's `max_rect` from
+/// `ui.available_rect_before_wrap()`). A bare "viewport minus a fixed margin" (the old formula)
+/// goes near-fullscreen on any window bigger than the design canvas -- the fraction+cap keeps a
+/// wide page like Controls from filling an ultrawide monitor, and the margin term is the
+/// belt-and-suspenders floor against a viewport smaller than the caps. `.constrain_to` is its own
+/// backstop: egui's own Area constrain only re-clamps during the first invisible sizing pass,
+/// then trusts the previous frame's cached size, so it is not sufficient alone against a caller
+/// whose content ignores the max-width/height hint.
 /// `add` receives the room left for its body (below the title bar, inside the margins) so the
 /// caller can pick compact vs. roomy layout and bound its own `ScrollArea` -- overflowing page
 /// content should scroll in there, not grow this window past the clamp.
@@ -94,9 +112,17 @@ fn frame_window(
     add: impl FnOnce(&mut egui::Ui, egui::Vec2),
 ) {
     let screen = ctx.content_rect();
-    let max_outer = egui::vec2(
+    let viewport_minus_margin = egui::vec2(
         (screen.width() - VIEWPORT_MARGIN * 2.0).max(240.0),
         (screen.height() - VIEWPORT_MARGIN * 2.0).max(160.0),
+    );
+    let max_outer = egui::vec2(
+        (screen.width() * VIEWPORT_WIDTH_FRACTION)
+            .min(MAX_WINDOW_WIDTH)
+            .min(viewport_minus_margin.x),
+        (screen.height() * VIEWPORT_HEIGHT_FRACTION)
+            .min(MAX_WINDOW_HEIGHT)
+            .min(viewport_minus_margin.y),
     );
 
     egui::Area::new(egui::Id::new(area_id))
