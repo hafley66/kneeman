@@ -507,7 +507,7 @@ fn char_id_is_world_state_and_survives_respawn() {
 }
 
 #[test]
-fn badge_survives_respawn() {
+fn badges_clear_on_respawn() {
     let (mut s, t) = duo(400.0);
     s.fighters[0].badges = Badge::Wings as u8;
     s.fighters[0].damage = 80.0;
@@ -518,8 +518,8 @@ fn badge_survives_respawn() {
     let f = c.fighters[0];
     assert_eq!(f.damage, 0.0, "the stock reset");
     assert!(
-        f.has_badge(Badge::Wings),
-        "the badge attached to the player, not the stock"
+        !f.has_badge(Badge::Wings),
+        "badges are stock-scoped wear items -- a KO strips them all"
     );
 }
 

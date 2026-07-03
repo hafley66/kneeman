@@ -270,15 +270,13 @@ fn spawn_x(x: f32) -> f32 {
 }
 
 /// Fresh fighter after a KO: clean spawn (0%) plus a window of i-frames so the player isn't combo'd
-/// off the respawn point. `t.spawn_iframes` sizes the window. Badges and the character tag carry
-/// over — they attached to the player, not the stock — with one exception: `Badge::AcCore` does
-/// NOT survive (plans/ac-ship-backlog.md item 1). The mech is a wear item, not a permanent mod, so
-/// a KO is the other way out of it. `arm`/`arm_cd`/`qb_cd`/`ac_gas` are meaningless without the
-/// badge and `Fighter::spawn` already zeroes them; a fresh attach later rolls a new arm.
+/// off the respawn point. `t.spawn_iframes` sizes the window. Badges are stock-scoped wear items,
+/// not permanent mods: a KO strips every badge bit, and `Fighter::spawn` already zeroes `badges`
+/// (plus `ac_gas`/`arm`/`arm_cd`/`qb_cd`, meaningless without a badge) — so there's nothing to carry
+/// over here. Re-pick-up re-arms. The character tag is the one thing that DOES carry over.
 pub(crate) fn respawn(old: &Fighter, t: &Tune) -> Fighter {
     let mut f = Fighter::spawn(spawn_x(old.pos.x), old.facing);
     f.invuln = t.spawn_iframes as u8;
-    f.badges = old.badges & !(Badge::AcCore as u8);
     f.char_id = old.char_id;
     f
 }

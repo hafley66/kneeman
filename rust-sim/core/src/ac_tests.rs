@@ -325,7 +325,7 @@ fn respawn_clears_the_ac_badge_and_resets_gas() {
 }
 
 #[test]
-fn wings_badge_survives_respawn_ac_does_not() {
+fn all_badges_clear_on_respawn() {
     let (mut s, t) = grounded();
     s.fighters[0].badges = (Badge::Wings as u8) | (Badge::AcCore as u8);
     s.fighters[0].ac_gas = 450;
@@ -334,13 +334,9 @@ fn wings_badge_survives_respawn_ac_does_not() {
     s.fighters[0].pos = Vector2::new(-4000.0, GROUND_Y); // past the blast zone
     s = step(&s, &[&IDLE, &IDLE], &t);
     let f = s.fighters[0];
-    assert!(
-        f.has_badge(Badge::Wings),
-        "wings attached to the player, not the stock"
-    );
-    assert!(
-        !f.has_badge(Badge::AcCore),
-        "the mech is a wear item, not a permanent mod"
+    assert_eq!(
+        f.badges, 0,
+        "every badge is stock-scoped -- a KO strips them all"
     );
     assert_eq!(f.ac_gas, 0);
 }

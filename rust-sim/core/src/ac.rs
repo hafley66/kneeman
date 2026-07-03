@@ -29,9 +29,9 @@ pub enum ArmWeapon {
 pub const ARM_WEAPONS: u8 = 3;
 
 /// Frames of mech wear armed on `Badge::AcCore` attach (10s @ 60Hz): plans/ac-ship-backlog.md
-/// item 1. Today nothing ever clears a badge, so this fuel meter is the only way out of the
-/// armored core -- it also clears on respawn (`lib.rs::respawn`), which the mech does not
-/// survive. Ticks down in `item::update_items`, set in `items::behavior::attach_badge`.
+/// item 1. The fuel meter is the mid-stock way out of the armored core; a KO is the other --
+/// every badge clears on respawn (`fighter.rs::respawn`). Ticks down in `item::update_items`,
+/// set in `items::behavior::attach_badge`.
 pub const AC_GAS_FRAMES: i64 = 600;
 
 impl ArmWeapon {
