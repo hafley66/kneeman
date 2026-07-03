@@ -20,6 +20,9 @@ godot = "0.4"
 # the vendored patch in ../vendor/gdext-egui (see root Cargo.toml [patch.crates-io]).
 egui = "0.33"
 gdext-egui = "0.4"
+# GIF background decode (plans/gif-background-library.md, task G1). Pure Rust (weezl LZW +
+# color_quant, no threads/rayon), builds for wasm32-unknown-emscripten same as native.
+gif = "0.14.2"
 
 # Web export (wasm32-unknown-emscripten): regenerate the API against the Godot binary (api-custom,
 # fixes the 32-bit offset overflow), enable the experimental wasm path + lazy function tables.
