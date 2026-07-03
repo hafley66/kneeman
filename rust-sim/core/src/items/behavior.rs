@@ -191,13 +191,16 @@ pub(crate) fn dispatch_tick(kind: ItemKind, it: Item, cx: &mut ItemCx) -> (Item,
 
 /// Grant a fighter a badge bit. The one applier for both attach paths: `pickup_item`'s
 /// reach-based grab (Wings) and `update_items`'s touch-based AcCore attach. AcCore also arms
-/// the fuel meter here (plans/ac-ship-backlog.md item 1): `ac_gas` frames of wear before the
-/// badge auto-clears, ticked in `item::update_items`.
+/// its own fuel meter here (plans/ac-ship-backlog.md item 1): `ac_gas` frames of wear before the
+/// badge auto-clears, ticked in `item::update_items`. Every OTHER badge arms the generic
+/// per-badge wear table instead (`super::wear`, queue-2026-07-03 item 6) -- the default
+/// de-spawn-after-pickup timeout, same tick site.
 pub(crate) fn attach_badge(n: &mut SimState, fighter: usize, badge: Badge) {
     n.fighters[fighter].badges |= badge as u8;
     if badge == Badge::AcCore {
         n.fighters[fighter].ac_gas = crate::ac::AC_GAS_FRAMES;
     }
+    super::wear::arm(&mut n.fighters[fighter], badge);
 }
 
 /// Shared shape for a straight-flying burn shot (LaserBolt / PlasmaBall -- mod-api.md's

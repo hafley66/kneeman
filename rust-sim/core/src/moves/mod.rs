@@ -64,6 +64,20 @@ impl Hitbox {
     }
 }
 
+/// Landing-interrupt knob (queue-2026-07-03 item 3): what an in-progress attack does when its
+/// airborne state crosses onto ground before the move's own timeline ends. `Continue` keeps the
+/// act running in place (Falcon Punch style -- a special launched in the air keeps swinging once
+/// planted, per the existing grounded/aerial split in `run_special`/`integrate_collide`);
+/// `ResetToLanding` aborts it into the normal `Landing` state (Lucas side-B style). Every
+/// existing move defaults to `ResetToLanding`: today, EVERY air->ground touch during an attack
+/// forces `Landing` unconditionally (za_warudo's `integrate_collide`), so that is the
+/// behavior-preserving default -- `Continue` is new, opt-in per move via `land_transition`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum LandCancel {
+    Continue,
+    ResetToLanding,
+}
+
 /// One attack's frame data: a lead-in, up to `MAX_HB` windowed hitboxes (id-ordered), and endlag.
 /// The boxes drive both the hits and (via `f.frame`) the animation; `total()` sets the FSM state
 /// length so the timer and the hitboxes stay in lockstep.
@@ -73,6 +87,8 @@ pub struct AttackData {
     pub recovery: i64, // endlag after the last box closes
     pub boxes: [Hitbox; MAX_HB], // id-ordered, fixed cap
     pub nbox: u8,     // how many of `boxes` are real (the rest are Hitbox::NONE)
+    /// Air->ground landing-interrupt knob; see `LandCancel`. Appended at the struct's end.
+    pub land_cancel: LandCancel,
 }
 
 impl AttackData {
@@ -83,6 +99,7 @@ impl AttackData {
             recovery,
             boxes,
             nbox,
+            land_cancel: LandCancel::ResetToLanding,
         }
     }
 
@@ -97,6 +114,7 @@ impl AttackData {
             recovery,
             boxes: [b, Hitbox::NONE, Hitbox::NONE, Hitbox::NONE],
             nbox: 1,
+            land_cancel: LandCancel::ResetToLanding,
         }
     }
 
@@ -187,6 +205,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 3,
+        land_cancel: LandCancel::ResetToLanding,
     };
     // neutral aerial — a sex-kick: a strong early pop, then a weak lingering tail at the same limb.
     // Two boxes, same off/r, different windows + payoff. Aerial => transcendent.
@@ -226,6 +245,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 2,
+        land_cancel: LandCancel::ResetToLanding,
     };
     // Knee Man's aerial stomp (Captain-Falcon-flavored): contraction startup, then the foot sweeps
     // DOWN through space. Three sequential id:0 spike boxes track the foot from tucked (small +y,
@@ -299,6 +319,7 @@ impl AttackData {
             },
         ],
         nbox: 4,
+        land_cancel: LandCancel::ResetToLanding,
     };
     pub(crate) const DASH_ATTACK: Self = Self::one(
         8,
@@ -351,6 +372,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 2,
+        land_cancel: LandCancel::ResetToLanding,
     };
     // forward aerial — the Knee: a short early sweetspot that sends hard and low, then a long
     // sour tail that just taps. Two boxes at the extended leg, id 0 wins while both are live.
@@ -390,6 +412,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 2,
+        land_cancel: LandCancel::ResetToLanding,
     };
     // back aerial — quick, strong, behind you (negative off.x: hitbox_center flips by facing).
     // Facing does NOT change; this is the reward for attacking with your back to them.
@@ -445,6 +468,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 2,
+        land_cancel: LandCancel::ResetToLanding,
     };
     // forward tilt — a mid-range planted kick; quick, safe-ish, sends at a combo-breaking 35°.
     pub(crate) const FTILT: Self = Self::one(
@@ -560,6 +584,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 2,
+        land_cancel: LandCancel::ResetToLanding,
     };
     // down smash — front hit then back hit, low and semi-spiky send: the ledge-clearer.
     pub(crate) const DSMASH: Self = Self {
@@ -598,6 +623,7 @@ impl AttackData {
             Hitbox::NONE,
         ],
         nbox: 2,
+        land_cancel: LandCancel::ResetToLanding,
     };
 }
 
@@ -631,6 +657,18 @@ pub fn attack_for(t: &Tune, st: CharState) -> Option<AttackData> {
         CharState::LedgeAttack => Some(t.ledge_attack),
         CharState::GetupAttack => Some(t.getup_attack),
         _ => special_slot(st).map(|s| t.specials[s].hit),
+    }
+}
+
+/// What `st` becomes the instant it touches ground mid-attack (queue-2026-07-03 item 3): the
+/// one FSM consult site for `LandCancel`. A state with no `AttackData` (Air/AirDodge/Helpless --
+/// the non-attack airborne states) has no move to interrupt, so it always resets to `Landing`,
+/// matching today's unconditional landing transition. An attack state defers to its own
+/// `AttackData.land_cancel`.
+pub fn land_transition(t: &Tune, st: CharState) -> CharState {
+    match attack_for(t, st) {
+        Some(atk) if atk.land_cancel == LandCancel::Continue => st,
+        _ => CharState::Landing,
     }
 }
 

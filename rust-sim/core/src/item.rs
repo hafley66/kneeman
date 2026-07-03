@@ -4,7 +4,7 @@
 
 use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
-use crate::items::behavior;
+use crate::items::{behavior, wear};
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
     CharState, Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT,
@@ -184,6 +184,11 @@ pub enum Badge {
     /// Attach is touch-based (see the AcCore arm in `update_items`), never a button.
     AcCore = 1 << 1,
 }
+
+/// How many bits `Badge` can address (it's a `u8` bitmask): sizes `Fighter.badge_gas`, the
+/// per-badge wear table (`items::wear`), so a future badge slots into the default de-spawn
+/// timer without resizing anything.
+pub const N_BADGE_BITS: usize = 8;
 
 impl ItemKind {
     /// Projectiles are transient hit-effects, not pickups: they don't count toward the field's
@@ -770,6 +775,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 f.badges &= !(Badge::AcCore as u8); // out of gas: pop back out of the mech
             }
         }
+        wear::tick(f); // generic per-badge wear timer (queue-2026-07-03 item 6); AcCore opts out
     }
     for k in 0..MAX_ITEMS {
         let it = n.items[k];

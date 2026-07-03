@@ -3,7 +3,7 @@
 //! `lib.rs` (R5); struct field order is PRESERVED EXACTLY (positional bincode).
 
 use crate::state::{Action, CharState, Lane, Slot, N_LANE};
-use crate::{Badge, Tune, Vector2, MAX_HB, MAX_PLAYERS, SHIELD_MAX};
+use crate::{Badge, Tune, Vector2, MAX_HB, MAX_PLAYERS, N_BADGE_BITS, SHIELD_MAX};
 use serde::{Deserialize, Serialize};
 
 /// One fighter as a plain value. Two of these make a `SimState`. Everything here is
@@ -87,6 +87,13 @@ pub struct Fighter {
     /// otherwise. Also zeroed on respawn (the mech doesn't ride a KO). Appended at the
     /// struct's END: bincode is positional (never reorder/insert mid-struct).
     pub ac_gas: i64,
+    /// Per-badge wear timer (queue-2026-07-03 item 6): frames left before badge bit `i` auto-
+    /// clears, indexed by that bit's position in `badges` (`items::wear::bit_index`). Armed on
+    /// attach by `items::behavior::attach_badge` (default `items::wear`'s 600-frame timeout;
+    /// `AcCore` opts out and keeps its own `ac_gas` meter), ticked down in `item::update_items`.
+    /// 0 = no wear armed for that bit. Zeroed on respawn along with every other badge field.
+    /// Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
+    pub badge_gas: [i64; N_BADGE_BITS],
 }
 
 impl Fighter {
@@ -140,6 +147,7 @@ impl Fighter {
             qb_cd: 0,
             catch_win: 0,
             ac_gas: 0,
+            badge_gas: [0; N_BADGE_BITS],
         }
     }
 

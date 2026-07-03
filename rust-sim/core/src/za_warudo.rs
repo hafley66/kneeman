@@ -1255,7 +1255,7 @@ fn integrate_collide(
                     touch_refresh(n, t);
                     n.coyote = 0; // landed: the grace window is spent
                     set_ground(n, hit.owner);
-                    n.state = CharState::Landing; // carries vel.x -> Landing friction = slide
+                    n.state = crate::land_transition(t, n.state); // Landing, or Continue (land_cancel)
                 }
             }
         }
@@ -1273,7 +1273,7 @@ fn integrate_collide(
                     n.vel += hit.vel; // rider inherit (all surfs are static today)
                     touch_refresh(n, t);
                     set_ground(n, hit.owner);
-                    n.state = CharState::Landing;
+                    n.state = crate::land_transition(t, n.state); // Landing, or Continue (land_cancel)
                 }
             }
         } else if n.ground_ink >= 0 {

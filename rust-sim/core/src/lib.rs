@@ -77,7 +77,7 @@ pub const DUMMY_R: f32 = 48.0; // body hurtbox radius (circle), scaled with the 
 pub const SHIELD_MAX: f32 = 60.0;
 
 /// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
-pub const MAX_ITEMS: usize = 8;
+pub const MAX_ITEMS: usize = 20;
 
 /// Max fighters in one match. Fixed (not a `Vec`) so `SimState` stays `Copy` and rollback snapshots
 /// don't heap-allocate; `SimState::active` says how many of the slots are actually in play. 4 is the
@@ -312,8 +312,12 @@ mod geo_wiring_tests;
 #[cfg(test)]
 mod grab_tests;
 #[cfg(test)]
+mod land_cancel_tests;
+#[cfg(test)]
 mod mover_tests;
 #[cfg(test)]
 mod ship_tests;
 #[cfg(test)]
 mod teleport_tests;
+#[cfg(test)]
+mod wings_wear_tests;

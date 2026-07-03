@@ -18,4 +18,5 @@ mod pen;
 mod plasma;
 mod rocket;
 mod tetris_gun;
+pub(crate) mod wear;
 mod wings;
