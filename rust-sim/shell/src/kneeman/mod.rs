@@ -1,10 +1,11 @@
 use futures_signals::signal::Mutable;
 use godot::classes::{
     AnimatedSprite2D, Button, Camera2D, CanvasLayer, ColorRect, Gradient, GradientTexture2D,
-    HttpRequest, INode2D, InputEvent, Label, Node2D, Panel, Polygon2D, TextureRect, ThemeDb,
-    WebRtcDataChannel, WebRtcPeerConnection, WebSocketPeer,
+    HttpRequest, INode2D, InputEvent, Label, Node2D, Panel, Polygon2D, Texture2D, TextureRect,
+    ThemeDb, WebRtcDataChannel, WebRtcPeerConnection, WebSocketPeer,
 };
 use godot::prelude::*;
+use godot::tools::try_load;
 
 use crate::identity::{load_identity, slot_color, slot_name, Identity};
 use crate::net::{now_ms, NetDebug};
@@ -13,6 +14,12 @@ use crate::rtc::{self, Role};
 use crate::sim::{self, CharState, SimState, Tune};
 use crate::sprite::{apply_character, make_edge_tag, make_hud_label, make_tag};
 use smash_net::{NetInput, Netplay};
+
+/// Optional PNG override for the Armored Core mech body (`draw_mech`). `repo-root/assets/` is
+/// mounted as `res://assets/` (see `roster::load_roster_json`'s use of the same prefix). Loaded
+/// once in `ready()` via `try_load`, which yields `None` for a missing file instead of erroring --
+/// no asset shipped yet, so today's painted rectangles are the default until one lands here.
+const MECH_PNG: &str = "res://assets/ac/mech.png";
 
 /// Netplay lifecycle. Offline = local single-player (default). Signaling = dialing the relay +
 /// doing the WebRTC handshake; still renders local play so the page isn't frozen. Running = ggrs
@@ -90,6 +97,7 @@ pub struct KneeMan {
     // (positioned via the node); `sprites[1..]` are world-space siblings positioned each frame.
     sprites: [Option<Gd<AnimatedSprite2D>>; sim::MAX_PLAYERS], // driven by CharState per fighter
     dummy: Option<Gd<ColorRect>>, // legacy P2 block (hidden once the P2 sprite exists)
+    mech_tex: Option<Gd<Texture2D>>, // cached AC mech-body PNG (MECH_PNG); None paints today's boxy body
     tags: [Option<Gd<Label>>; sim::MAX_PLAYERS], // world-space nametags hovering over each head
     edge_tags: [Option<Gd<Label>>; sim::MAX_PLAYERS], // screen-space "off-stage" chips: name+arrow+dist
     prev_pos: [sim::Vector2; sim::MAX_PLAYERS], // last frame's feet pos, for KO teleport detection (bangs)
@@ -167,6 +175,7 @@ impl INode2D for KneeMan {
             gizmos: Mutable::new(true), // hitbox/hurtbox/ECB overlay ON by default
             sprites: Default::default(),
             dummy: None,
+            mech_tex: None,
             tags: Default::default(),
             edge_tags: Default::default(),
             prev_pos: [sim::Vector2::new(0.0, 0.0); sim::MAX_PLAYERS],
@@ -275,6 +284,10 @@ impl INode2D for KneeMan {
             self.state.set(s);
         }
         self.world = Some(rt);
+
+        // Armored Core mech-body art, loaded once (not per-draw): a missing file is the expected
+        // default today, so `try_load` -> `.ok()` yields None quietly rather than a warning spam.
+        self.mech_tex = try_load::<Texture2D>(MECH_PNG).ok();
 
         // Legacy P2 block: hide it, the per-fighter sprites replace it.
         self.dummy = self
@@ -1525,66 +1538,85 @@ impl KneeMan {
         self.local_handle
     }
 
-    /// Boxy Armored Core mech body, painted in place of the AnimatedSprite2D that
-    /// `render_fighter` hid for this fighter. Feet-anchored at `f.pos`, ~140px tall to fill
-    /// the same silhouette the hidden sprite would have. `tint` is the player's slot color
-    /// (torso only, so everyone keeps their color even body-swapped); `origin` is the node
-    /// position already subtracted everywhere else in `draw()`. Deliberately chunky rectangles
-    /// — same hand-drawn vector voice as the wings badge / bangs / puffs elsewhere in this file.
+    /// Armored Core mech body: `mech_tex` (a PNG dropped at `MECH_PNG`) if one loaded, else the
+    /// legacy painted boxes. Feet-anchored at `f.pos`, ~140px tall to fill the same silhouette the
+    /// hidden AnimatedSprite2D would have. `tint` is the player's slot color (modulated onto the
+    /// body only, so everyone keeps their color even body-swapped); `origin` is the node position
+    /// already subtracted everywhere else in `draw()`. The shoulder pod / weapon label / thruster
+    /// fx below are separate readable layers (weapon roll, altitude) and stay painted either way.
     fn draw_mech(&mut self, f: &sim::Fighter, tint: Color, origin: Vector2) {
         let c = gv(f.pos) - origin;
         let face = if f.facing < 0.0 { -1.0_f32 } else { 1.0 };
 
-        // Legs: two stubby pistons under the hips, flared foot pads at the bottom.
+        // Body sizing, shared by both the PNG and the painted fallback so the shoulder pod below
+        // (which anchors off `torso_w`/`torso_top`) lines up identically either way.
         let leg_w = 15.0_f32;
         let leg_h = 46.0_f32;
-        let dark = Color::from_rgb(0.14, 0.16, 0.20);
-        for lx in [-13.0_f32, 13.0] {
-            self.base_mut().draw_rect(
-                Rect2::new(
-                    c + Vector2::new(lx - leg_w * 0.5, -leg_h),
-                    Vector2::new(leg_w, leg_h),
-                ),
-                dark,
-            );
-            self.base_mut().draw_rect(
-                Rect2::new(c + Vector2::new(lx - 11.0, -6.0), Vector2::new(22.0, 8.0)),
-                Color::from_rgb(0.20, 0.22, 0.27),
-            );
-        }
-
-        // Torso: the tinted core, so the player's color still reads body-swapped.
         let torso_w = 60.0_f32;
         let torso_h = 58.0_f32;
         let torso_top = -leg_h - torso_h;
-        self.base_mut().draw_rect(
-            Rect2::new(
-                c + Vector2::new(-torso_w * 0.5, torso_top),
-                Vector2::new(torso_w, torso_h),
-            ),
-            tint,
-        );
-
-        // Head: slate block with a cyan visor slit.
         let head_w = 26.0_f32;
         let head_h = 32.0_f32;
         let head_top = torso_top - head_h;
-        self.base_mut().draw_rect(
-            Rect2::new(
-                c + Vector2::new(-head_w * 0.5, head_top),
-                Vector2::new(head_w, head_h),
-            ),
-            Color::from_rgb(0.16, 0.18, 0.22),
-        );
-        let visor_y = head_top + head_h * 0.45;
-        self.base_mut()
-            .draw_line_ex(
-                c + Vector2::new(-head_w * 0.35, visor_y),
-                c + Vector2::new(head_w * 0.35, visor_y),
-                Color::from_rgb(0.30, 0.92, 1.0),
-            )
-            .width(4.0)
-            .done();
+
+        if let Some(tex) = self.mech_tex.clone() {
+            // One stretched sprite covers legs+torso+head -- the mech's whole silhouette, scaled
+            // to fit that same box (crusty stretching is fine). Flip via a negated rect width
+            // (this gdext build's draw_texture_rect has no flip_h param); tint via modulate.
+            let body_w = torso_w;
+            let body_h = -head_top; // head-top down to the feet line (c.y == 0)
+            let rect = Rect2::new(
+                c + Vector2::new(-face * body_w * 0.5, head_top),
+                Vector2::new(face * body_w, body_h),
+            );
+            self.base_mut()
+                .draw_texture_rect_ex(&tex, rect, false)
+                .modulate(tint)
+                .done();
+        } else {
+            // Legs: two stubby pistons under the hips, flared foot pads at the bottom.
+            let dark = Color::from_rgb(0.14, 0.16, 0.20);
+            for lx in [-13.0_f32, 13.0] {
+                self.base_mut().draw_rect(
+                    Rect2::new(
+                        c + Vector2::new(lx - leg_w * 0.5, -leg_h),
+                        Vector2::new(leg_w, leg_h),
+                    ),
+                    dark,
+                );
+                self.base_mut().draw_rect(
+                    Rect2::new(c + Vector2::new(lx - 11.0, -6.0), Vector2::new(22.0, 8.0)),
+                    Color::from_rgb(0.20, 0.22, 0.27),
+                );
+            }
+
+            // Torso: the tinted core, so the player's color still reads body-swapped.
+            self.base_mut().draw_rect(
+                Rect2::new(
+                    c + Vector2::new(-torso_w * 0.5, torso_top),
+                    Vector2::new(torso_w, torso_h),
+                ),
+                tint,
+            );
+
+            // Head: slate block with a cyan visor slit.
+            self.base_mut().draw_rect(
+                Rect2::new(
+                    c + Vector2::new(-head_w * 0.5, head_top),
+                    Vector2::new(head_w, head_h),
+                ),
+                Color::from_rgb(0.16, 0.18, 0.22),
+            );
+            let visor_y = head_top + head_h * 0.45;
+            self.base_mut()
+                .draw_line_ex(
+                    c + Vector2::new(-head_w * 0.35, visor_y),
+                    c + Vector2::new(head_w * 0.35, visor_y),
+                    Color::from_rgb(0.30, 0.92, 1.0),
+                )
+                .width(4.0)
+                .done();
+        }
 
         // Shoulder pod: tinted per the rolled arm weapon, mounted on the facing side so it
         // reads as "the gun arm". A short barrel nub pokes out toward facing.
