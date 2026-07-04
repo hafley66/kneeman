@@ -4,8 +4,8 @@
 //! every fighter is re-derived, then the world moves again. ZA WARUDO.
 
 use crate::body::{
-    assert_grounded_continuity, on_real_floor, set_ground, sweep_floors, sweep_walls,
-    touch_refresh, Soup,
+    assert_grounded_continuity, on_real_floor, path_surface_vel, set_ground, sweep_floors,
+    sweep_walls, touch_refresh, Soup,
 };
 use crate::geo;
 use crate::{
@@ -458,7 +458,7 @@ fn hitstun_slide(
             }
             n.pos.y = h.y;
             n.vel.y = 0.0;
-            n.vel += h.vel; // rider inherit (all surfs are static today)
+            n.vel += h.vel; // rider inherit (the surf-vel seam, plans/body-unify.md step 4)
             touch_refresh(&mut n, t); // grounded contact, any surface
             n.cling_used = 0; // landed: fresh airtime cling budget
         }
@@ -1242,7 +1242,7 @@ fn integrate_collide(
                 } else {
                     n.pos.y = hit.y;
                     n.vel.y = 0.0;
-                    n.vel += hit.vel; // rider inherit (all surfs are static today)
+                    n.vel += hit.vel; // rider inherit (the surf-vel seam, plans/body-unify.md step 4)
                     n.fast_falling = false;
                     touch_refresh(n, t);
                     n.coyote = 0; // landed: the grace window is spent
@@ -1263,7 +1263,7 @@ fn integrate_collide(
                 if let Some(hit) = sweep_floors(prev_y, n.pos, i.down, soup.surfs()) {
                     n.pos.y = hit.y;
                     n.vel.y = 0.0;
-                    n.vel += hit.vel; // rider inherit (all surfs are static today)
+                    n.vel += hit.vel; // rider inherit (the surf-vel seam, plans/body-unify.md step 4)
                     touch_refresh(n, t);
                     n.cling_used = 0; // landed: fresh airtime cling budget
                     set_ground(n, hit.owner);
@@ -1304,14 +1304,11 @@ fn integrate_collide(
         // from under us (no spanning segment), fall.
         let p = paths[n.ground_ink as usize];
         n.pos.x += n.vel.x * DT;
-        // ride carry: a KINEMATIC baked stroke (mass 0, driven from the tick — the mover
-        // fixture) drags its stander with it each frame (`p.vel` is px/frame; the parked
-        // hull's is ZERO so this is a no-op there). Composes with the walk above. Traveling
-        // player ink is excluded, matching the Randall vel emit: its billiard/bounce vel is
-        // not a conveyor, and the y re-pin below already follows it.
-        if p.mass <= 0.0 {
-            n.pos.x += p.vel.x;
-        }
+        // ride carry: the surf-vel seam (`path_surface_vel`, plans/body-unify.md step 4)
+        // drags the stander along each frame -- a baked fixture (the mover, driven from the
+        // tick) or a live traveling/bouncing stroke, whichever moved it. Composes with the
+        // walk above; a still stroke's vel is ZERO so this is a no-op there.
+        n.pos.x += path_surface_vel(&p).x;
         // soft ink drops through via the same tilt-window buffer as a soft platform.
         let dropped = drop_through(n, i, t, !p.props.solid);
         // The pin follows the floor we're ALREADY STANDING ON, not the highest Floor anywhere above

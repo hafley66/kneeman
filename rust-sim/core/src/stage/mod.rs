@@ -488,7 +488,7 @@ pub struct InkPath {
     pub budget: f32,   // remaining length budget (px); ≤0 = finalize
     // ── rigid body (translation only) ──
     pub pos: Vector2, // reference point (centroid at finalize), world space
-    pub vel: Vector2, // px/s; ZERO = still, nonzero = traveling
+    pub vel: Vector2, // px/frame (ink-native); ZERO = still, nonzero = traveling
     pub percent: f32, // damage %, scales knockback taken (fighters' formula) -- an amplifier, never a gate
     pub mass: f32,    // Σ|seg|·density at finalize; 0.0 = not a body (baked/drawing)
     pub shake: i64,   // hitstun frames left from a too-weak strike (cosmetic jitter)
