@@ -11,12 +11,13 @@ use crate::stage::{
     InkPath, Platform, SegClass, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_DRAWN, PLATFORMS,
     STAGE_BOTTOM,
 };
-use crate::{Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH};
+use crate::{geo, Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH};
 
 /// Contact generation (plans/body-unify.md step 1) + materials (step 2): the one
 /// `Contact` dialect every collision pair emits, and the `Material` rows the generic
 /// solve reads. Lives next to `collide()` -- the solve those contacts feed.
 pub mod contact;
+use contact::{gate_admits, segment_gate_normal, SideGate};
 
 /// Who a surface belongs to: who to stand on, what to credit the contact to.
 /// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
@@ -51,6 +52,10 @@ pub struct Surf {
     pub vel: Vector2,
     pub kind: SurfKind,
     pub owner: SurfOwner,
+    /// The filter every mover's sweep checks before treating this row as a block (plans/
+    /// body-unify.md step 5): `Solid`/`Soft` behave exactly as `solid` always has (this
+    /// field adds nothing for them); `OneWay` can additionally admit a crossing outright.
+    pub gate: SideGate,
 }
 
 impl Surf {
@@ -61,6 +66,7 @@ impl Surf {
         vel: Vector2::ZERO,
         kind: SurfKind::Floor,
         owner: SurfOwner::Platform(0),
+        gate: SideGate::Solid,
     };
 }
 
@@ -91,6 +97,7 @@ impl Randall for Platform {
             vel: Vector2::ZERO,
             kind: SurfKind::Floor,
             owner,
+            gate: if self.solid { SideGate::Solid } else { SideGate::Soft }, // no one-way platforms yet
         });
     }
 }
@@ -109,6 +116,9 @@ impl Randall for InkPath {
         // rider inherits it at landing regardless of WHY the surface moves. A still stroke's
         // vel is ZERO, so this is a no-op for settled ink, byte-identical to before.
         let vel = path_surface_vel(self) * FPS;
+        // one gate for the whole stroke (plans/body-unify.md step 5): Floor and Wall rows off
+        // the SAME row share it, so a gated stroke's shoulder and its steep faces gate alike.
+        let gate = contact::material_of(&self.props).gate;
         for s in 0..(self.len as usize).saturating_sub(1) {
             let (wa, wb) = self.world_seg(s);
             match self.class[s] {
@@ -121,6 +131,7 @@ impl Randall for InkPath {
                         vel,
                         kind: SurfKind::Floor,
                         owner,
+                        gate,
                     });
                 }
                 SegClass::Wall => {
@@ -132,6 +143,7 @@ impl Randall for InkPath {
                         vel: Vector2::ZERO,
                         kind: SurfKind::Wall,
                         owner,
+                        gate,
                     });
                 }
                 SegClass::None => {}
@@ -170,6 +182,7 @@ impl Soup {
                 vel: Vector2::ZERO,
                 kind: SurfKind::Wall,
                 owner: SurfOwner::Platform(0),
+                gate: SideGate::Solid,
             });
         }
         for (i, p) in paths.iter().enumerate() {
@@ -272,6 +285,12 @@ pub fn sweep_floors(
         if pos.x < s.a.x || pos.x > s.b.x {
             continue;
         }
+        // one-way filter (plans/body-unify.md step 5): every floor sweep is a DOWNWARD
+        // crossing by construction, so `geo::DOWN` is the mover's velocity for the gate
+        // check regardless of the body's actual horizontal drift.
+        if gate_admits(s.gate, segment_gate_normal(s.a, s.b), geo::DOWN) {
+            continue;
+        }
         let span = s.b.x - s.a.x;
         let y = if span < 1e-3 {
             s.a.y.min(s.b.y)
@@ -323,28 +342,29 @@ pub fn sweep_walls(
         } else {
             s.a.x + (s.b.x - s.a.x) * (cy - s.a.y) / span
         };
-        if prev_x + half_w <= wx && pos.x + half_w > wx {
-            return Some(WallHit {
-                x: wx - half_w,
-                nx: -1.0,
-                owner: s.owner,
-            });
-        }
-        if prev_x - half_w >= wx && pos.x - half_w < wx {
-            return Some(WallHit {
-                x: wx + half_w,
-                nx: 1.0,
-                owner: s.owner,
-            });
-        }
-        if pos.x - half_w < wx && pos.x + half_w > wx {
+        // Candidate block + its outward normal, found first; the one-way filter below reads
+        // `nx` to derive the crossing's travel direction (`-nx`, toward the wall) before
+        // deciding whether this surf actually catches it.
+        let candidate = if prev_x + half_w <= wx && pos.x + half_w > wx {
+            Some((wx - half_w, -1.0))
+        } else if prev_x - half_w >= wx && pos.x - half_w < wx {
+            Some((wx + half_w, 1.0))
+        } else if pos.x - half_w < wx && pos.x + half_w > wx {
             let nx = if prev_x >= wx { 1.0 } else { -1.0 };
-            return Some(WallHit {
-                x: wx + nx * half_w,
-                nx,
-                owner: s.owner,
-            });
+            Some((wx + nx * half_w, nx))
+        } else {
+            None
+        };
+        let Some((x, nx)) = candidate else {
+            continue;
+        };
+        // one-way filter (plans/body-unify.md step 5): the travel direction crossing INTO
+        // the wall is opposite its outward normal.
+        let travel = Vector2::new(-nx, 0.0);
+        if gate_admits(s.gate, segment_gate_normal(s.a, s.b), travel) {
+            continue;
         }
+        return Some(WallHit { x, nx, owner: s.owner });
     }
     None
 }
@@ -506,6 +526,7 @@ mod tests {
             vel: Vector2::ZERO,
             kind: SurfKind::Floor,
             owner: SurfOwner::Platform(0),
+            gate: if solid { SideGate::Solid } else { SideGate::Soft },
         }
     }
     fn wall(x: f32, top: f32, bot: f32) -> Surf {
@@ -516,7 +537,13 @@ mod tests {
             vel: Vector2::ZERO,
             kind: SurfKind::Wall,
             owner: SurfOwner::Platform(0),
+            gate: SideGate::Solid,
         }
+    }
+    /// Same surf, a different gate -- the one-way tests below only ever vary this.
+    fn gated(mut s: Surf, gate: SideGate) -> Surf {
+        s.gate = gate;
+        s
     }
 
     fn bits(pos: Vector2, vel: Vector2, mass: f32, inertia: f32) -> BodyBits {
@@ -645,6 +672,57 @@ mod tests {
         assert_eq!((h.x, h.nx), (108.0, 1.0));
         // above the wall's span: no block
         assert!(sweep_walls(80.0, Vector2::new(95.0, 10.0), hw, hh, &surfs).is_none());
+    }
+
+    // ── one-way ink (plans/body-unify.md step 5) ──────────────────────────────────────────────
+
+    #[test]
+    fn sweep_floors_one_way_admits_the_pass_direction_and_blocks_the_other() {
+        // A flat rightward floor's own tangent.perp() is DOWN (screen convention): forward=true
+        // makes DOWN the pass direction, so a falling body (traveling DOWN) is admitted -- passes
+        // clean through, no hit at all, just like there's no floor there.
+        let passes = gated(floor(0.0, 100.0, 50.0, 100.0, true), SideGate::OneWay { forward: true });
+        assert!(
+            sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &[passes]).is_none(),
+            "falling with the pass direction must pass clean through"
+        );
+        // forward=false flips the oriented normal to UP: the same falling body now travels
+        // AGAINST it, so the gate blocks -- an ordinary floor catch, same y as Solid.
+        let blocks = gated(floor(0.0, 100.0, 50.0, 100.0, true), SideGate::OneWay { forward: false });
+        let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &[blocks])
+            .expect("against the pass direction: caught like a floor");
+        assert_eq!(hit.y, 100.0);
+    }
+
+    #[test]
+    fn sweep_walls_one_way_admits_the_pass_direction_and_blocks_the_other() {
+        let (hw, hh) = (8.0, 20.0);
+        // approaching from the left (rightward travel, the existing control's geometry):
+        // forward=false makes rightward the pass direction here -- admitted, no WallHit at all.
+        let passes = gated(wall(100.0, 0.0, 200.0), SideGate::OneWay { forward: false });
+        assert!(
+            sweep_walls(80.0, Vector2::new(95.0, 100.0), hw, hh, &[passes]).is_none(),
+            "moving with the pass direction must pass clean through the wall"
+        );
+        // forward=true flips it: the same rightward approach is now AGAINST the pass direction,
+        // so it blocks -- identical catch to the plain Solid wall test above.
+        let blocks = gated(wall(100.0, 0.0, 200.0), SideGate::OneWay { forward: true });
+        let h = sweep_walls(80.0, Vector2::new(95.0, 100.0), hw, hh, &[blocks])
+            .expect("against the pass direction: blocked like a Solid wall");
+        assert_eq!((h.x, h.nx), (92.0, -1.0));
+    }
+
+    #[test]
+    fn one_way_gate_never_changes_solid_or_soft_behavior() {
+        // (c) Solid unchanged, (d) Soft/drop-through unchanged: gate_admits never admits either,
+        // regardless of travel direction -- the two existing surfs' `gate` values (Solid from
+        // `wall()`, Soft from `floor(.., false)`) already exercise this on every frame the
+        // suite runs; this test just pins the predicate itself against both travel directions.
+        for travel in [geo::DOWN, -geo::DOWN, Vector2::new(1.0, 0.0), Vector2::new(-1.0, 0.0)] {
+            let n = Vector2::new(0.0, 1.0);
+            assert!(!gate_admits(SideGate::Solid, n, travel));
+            assert!(!gate_admits(SideGate::Soft, n, travel));
+        }
     }
 
     #[test]
