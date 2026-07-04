@@ -3,7 +3,7 @@
 //! polyline of segments — so stage geometry and ink share this module. Everything here is pure and
 //! `Copy`-friendly so it rides inside the rolled-back `SimState`. Re-exported at the crate root.
 
-use crate::body::{collide, BodyBits};
+use crate::body::{collide, contact, BodyBits};
 use crate::combat::{strike, Aim, Guard, PunchableFace, Swing};
 use crate::zone::ink_blast_zone;
 use crate::{geo, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG};
@@ -943,9 +943,16 @@ pub const INK_FLOAT: f32 = 0.35;
 /// A traveling body at or above this speed (px/frame) is a live hazard: it slams any fighter it
 /// touches — INCLUDING its maker. Below it, it drifts harmlessly.
 pub const INK_TRUCK_SPEED: f32 = 5.0;
-/// Faster than this into a floor (px/frame) the body BOUNCES (Brawl soccer ball); at or below it
-/// locks into terrain. `props.bounce` is the restitution.
+/// Faster than this into a floor (px/frame) the body was, historically, a lively impact; at or
+/// below it the impact is "slow" -- the first half of the settle/lock override predicate. Kept as
+/// the approach-speed gate so a restitution-0 material locks on exactly the frames it used to.
 pub const INK_SETTLE_SPEED: f32 = 3.5;
+/// Below this rebound speed (px/frame) the generic solve's bounce is imperceptible, so the settle
+/// override treats the body as done rebounding and bakes it. A restitution-0 material rebounds at
+/// exactly 0 -> always at-or-below -> it locks precisely as the old hardcoded slow-branch did
+/// (byte-identical). A restitution>0 material keeps hopping off the stage until its rebound decays
+/// under this floor, which is the one intended behavior change (plans/body-unify.md step 2).
+pub const INK_LOCK_REBOUND: f32 = 0.5;
 /// Sideways speed kept through a bounce (ground friction of the hop).
 pub const INK_BOUNCE_FRICTION: f32 = 0.8;
 /// Spin picked up rolling out of a bounce: omega per px/frame of ground speed.
@@ -1006,12 +1013,36 @@ pub(crate) fn integrate_ink(p: &mut InkPath, others: &[InkPath; MAX_DRAWN], me: 
     }
     if snap >= 0.0 {
         p.pos.y -= snap;
-        if p.vel.y > INK_SETTLE_SPEED {
-            // lively impact: hop off the surface, keep rolling forward, spin with the roll
-            p.vel.y = -p.vel.y * p.props.bounce;
-            p.vel.x *= INK_BOUNCE_FRICTION;
-            p.omega = p.vel.x * INK_ROLL_SPIN;
-        } else {
+        // The floor top the node crossed: its outward normal is up (opposite gravity). Every snap
+        // here is a floor-top crossing, so the contact normal is `-DOWN` by construction.
+        let up = -geo::DOWN;
+        let along = up.perp(); // the surface tangent direction (unit)
+        // Approach speed INTO the floor, captured before the solve -- the old `p.vel.y` gate,
+        // written as a projection so the predicate stays dimension-disciplined.
+        let approach_speed = p.vel.dot(geo::DOWN);
+
+        // GENERIC SOLVE (always runs, never bypassed): the collide-family normal reflection with
+        // the material's restitution, treating the stage/baked surface as infinite mass (a fixed
+        // reflector is exactly `collide()` against inv_mass 0). Ink's own tangential feel -- ground
+        // friction on the along-surface component + the roll spin it couples to -- is layered on
+        // top; for restitution 0 this reproduces the old hop/roll velocity byte-for-byte.
+        let restitution = contact::material_of(&p.props).restitution;
+        let reflected = geo::reflect(p.vel, up, restitution);
+        let along_speed = reflected.dot(along);
+        let normal_vel = reflected - along * along_speed;
+        p.vel = normal_vel + along * (along_speed * INK_BOUNCE_FRICTION);
+        p.omega = along_speed * INK_BOUNCE_FRICTION * INK_ROLL_SPIN;
+
+        // OVERRIDE PREDICATE (settle/lock), applied AFTER the solve: slow + still (done rebounding)
+        // + floor-ish normal -> bake into terrain. `rebound_speed` is the solved away-from-floor
+        // speed (`restitution * approach_speed` against the immovable surface). For restitution 0
+        // rebound is 0, so this is exactly the old `approach_speed <= INK_SETTLE_SPEED` slow gate;
+        // a restitution>0 body instead keeps hopping until its rebound decays under the floor.
+        let rebound_speed = restitution * approach_speed;
+        let slow_impact = approach_speed <= INK_SETTLE_SPEED;
+        let done_rebounding = rebound_speed <= INK_LOCK_REBOUND;
+        let floor_ish = up.dot(-geo::DOWN) > 0.0;
+        if slow_impact && done_rebounding && floor_ish {
             bake_rotation(p);
             p.vel = Vector2::ZERO; // locked: Still IS the cluster
             p.omega = 0.0;
@@ -1027,39 +1058,6 @@ pub(crate) const INK_MU: f32 = 0.4;
 /// Frames of in-place jiggle when a billiard knock is too weak to un-lock a still piece.
 const INK_NUDGE_SHAKE: i64 = 4;
 
-/// Closest contact between two ink bodies: bound-circle cull, then the min-distance
-/// segment pair (exact, no alloc). Returns (contact point, unit normal a→b) when the
-/// gap is within the pair's combined body radius.
-fn ink_pair_contact(a: &InkPath, b: &InkPath) -> Option<(Vector2, Vector2)> {
-    let (ca, ra) = a.bound_circle();
-    let (cb, rb) = b.bound_circle();
-    if !geo::circles_touch(ca, ra + INK_BODY_R, cb, rb + INK_BODY_R) {
-        return None;
-    }
-    let mut best: Option<(Vector2, Vector2, f32)> = None;
-    for i in 0..(a.len as usize).saturating_sub(1) {
-        let (a0, a1) = a.world_seg(i);
-        for j in 0..(b.len as usize).saturating_sub(1) {
-            let (b0, b1) = b.world_seg(j);
-            let (qa, qb) = geo::closest_seg_seg(a0, a1, b0, b1);
-            let d = (qb - qa).length();
-            if best.as_ref().map_or(true, |(_, _, bd)| d < *bd) {
-                best = Some((qa, qb, d));
-            }
-        }
-    }
-    let (qa, qb, d) = best?;
-    if d > 2.0 * INK_BODY_R {
-        return None;
-    }
-    let n = if d > 1e-3 {
-        (qb - qa) / d
-    } else {
-        (b.pos - a.pos).normalize_or_zero() // crossing segments: fall back to center line
-    };
-    Some(((qa + qb) * 0.5, n))
-}
-
 /// Traveling↔ink billiards (plans/body-bus.md step 6): full rigid impulse by mass and
 /// inertia, restitution `max(bounce_a, bounce_b)` (Box2D's pairing), friction-driven
 /// spin transfer. A STILL piece runs the launch-threshold policy: compute the exchange
@@ -1074,13 +1072,13 @@ pub(crate) fn resolve_ink_billiard(n: &mut SimState, t: &Tune) {
             if !body(&a) || !body(&b) || !(a.traveling() || b.traveling()) {
                 continue;
             }
-            let Some((contact, normal)) = ink_pair_contact(&a, &b) else {
+            let Some(hit) = contact::ink_vs_ink(&a, &b) else {
                 continue;
             };
             let e = a.props.bounce.max(b.props.bounce);
             // pass 1, as-if-free: what would each side take if both were live bodies?
             let (mut fa, mut fb) = (a.body_bits(), b.body_bits());
-            collide(&mut fa, &mut fb, contact, normal, e, INK_MU);
+            collide(&mut fa, &mut fb, hit.point, hit.normal, e, INK_MU);
             // the un-lock test, per still side: would-be speed in px/s vs the threshold
             let unlocks = |p: &InkPath, would: &BodyBits| {
                 p.traveling() || p.mass <= 0.0 || would.vel.length() / DT >= t.ink_launch_speed
@@ -1104,7 +1102,7 @@ pub(crate) fn resolve_ink_billiard(n: &mut SimState, t: &Tune) {
                 } else {
                     pin(&mut gb);
                 }
-                collide(&mut ga, &mut gb, contact, normal, e, INK_MU);
+                collide(&mut ga, &mut gb, hit.point, hit.normal, e, INK_MU);
                 if a_free {
                     write_billiard(&mut n.paths[i], &ga);
                     n.paths[j].shake = n.paths[j].shake.max(INK_NUDGE_SHAKE);

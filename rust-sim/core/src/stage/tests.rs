@@ -437,6 +437,86 @@ fn lobbed_piece_stacks_on_still_ink() {
     );
 }
 
+// --- generic solve + settle override (plans/body-unify.md step 2) --------------------------------
+// The main stage floor is PLATFORMS[0]: y = 760 spanning x in [150, 1050], solid + invincible.
+// x = 200 drops clear of every soft platform; x = 600 sits under the top-center one.
+
+#[test]
+fn restitution_zero_matches_the_old_hop_then_lock() {
+    let t = crate::Tune::default();
+    let empty = [InkPath::EMPTY; MAX_DRAWN];
+    // (a) the fast-impact frame must reproduce the old fast-branch velocity EXACTLY: normal
+    // component dead-stopped, tangential scaled by ground friction, roll off the scaled
+    // tangential. Byte-compatible for restitution 0 (bar `vel.y`'s sign-of-zero, documented).
+    let mut fast = body_at(Vector2::new(600.0, 759.5));
+    fast.props.bounce = 0.0;
+    fast.vel = Vector2::new(10.0, 6.0); // approach > INK_SETTLE_SPEED after gravity
+    integrate_ink(&mut fast, &empty, 0, &t);
+    let expected_tangential = 10.0_f32 * INK_BOUNCE_FRICTION;
+    assert_eq!(fast.vel.x, expected_tangential, "tangential scaled by ground friction");
+    assert_eq!(fast.vel.y, 0.0, "normal component dead-stopped at restitution 0");
+    assert_eq!(fast.omega, expected_tangential * INK_ROLL_SPIN, "roll off the scaled tangential");
+    assert!(fast.traveling(), "a fast restitution-0 hop rolls on, does not lock this frame");
+    // (b) dropped onto the invincible stage floor, it bakes to an exact rest, like the old lock.
+    let mut drop = body_at(Vector2::new(200.0, 300.0));
+    drop.props.bounce = 0.0;
+    drop.vel = Vector2::new(0.0, 1.0);
+    let mut frames = 0;
+    while drop.traveling() && frames < 1200 {
+        integrate_ink(&mut drop, &empty, 0, &t);
+        frames += 1;
+    }
+    assert!(!drop.traveling(), "restitution-0 stroke locks within {frames} frames");
+    assert_eq!(drop.vel, Vector2::ZERO, "baked to exact zero velocity");
+    assert_eq!(drop.omega, 0.0);
+    assert!(
+        (0..drop.len as usize).any(|i| (drop.world_pt(i).y - 760.0).abs() < 1e-2),
+        "settled resting on the invincible stage floor"
+    );
+}
+
+#[test]
+fn restitution_positive_bounces_off_the_baked_stage_then_bakes() {
+    let t = crate::Tune::default();
+    let empty = [InkPath::EMPTY; MAX_DRAWN];
+    // (a) the one intended behavior change: a slow approach (<= INK_SETTLE_SPEED) the OLD code
+    // LOCKED now reflects off the invincible stage -- the generic solve runs on a restitution>0
+    // material before the settle override can bake. Reflected speed = -restitution * approach.
+    let mut hit = body_at(Vector2::new(600.0, 759.5));
+    hit.props.bounce = 0.4;
+    hit.vel = Vector2::new(0.0, 2.0); // slow approach: the OLD code locked here
+    integrate_ink(&mut hit, &empty, 0, &t);
+    let approach = 2.0_f32 + t.gravity * crate::DT * crate::DT * INK_FLOAT;
+    assert!(hit.traveling(), "a bouncy stroke no longer locks on a slow stage hit");
+    assert!(hit.vel.y < 0.0, "it rebounds upward off the floor");
+    assert!(
+        (hit.vel.y - (-approach * 0.4)).abs() < 1e-5,
+        "vel.y = -restitution * approach, got {} (approach {approach})",
+        hit.vel.y
+    );
+    // (b) the override still bakes it once its rebound decays under INK_LOCK_REBOUND: it settles,
+    // having bounced off the stage at least once first (the pre-refactor code locked immediately).
+    let mut drop = body_at(Vector2::new(200.0, 300.0));
+    drop.props.bounce = 0.4;
+    drop.vel = Vector2::new(0.0, 1.0);
+    let (mut frames, mut bounces, mut prev_vy) = (0, 0, 0.0_f32);
+    while drop.traveling() && frames < 2000 {
+        integrate_ink(&mut drop, &empty, 0, &t);
+        if drop.vel.y < 0.0 && prev_vy >= 0.0 {
+            bounces += 1;
+        }
+        prev_vy = drop.vel.y;
+        frames += 1;
+    }
+    assert!(!drop.traveling(), "the bouncy stroke bakes within {frames} frames");
+    assert_eq!(drop.vel, Vector2::ZERO, "settled at exact rest");
+    assert!(bounces >= 1, "it bounced off the stage before baking (got {bounces})");
+    assert!(
+        (0..drop.len as usize).any(|i| (drop.world_pt(i).y - 760.0).abs() < 1e-2),
+        "resting on the stage floor after settling"
+    );
+}
+
 #[test]
 fn firing_the_tetris_gun_spawns_a_piece_not_a_projectile() {
     let t = crate::Tune::default();
