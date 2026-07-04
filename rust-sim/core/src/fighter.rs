@@ -107,6 +107,12 @@ pub struct Fighter {
     /// instead. Cleared on the boom and on any release. Meaningless off a command latch. Appended
     /// at the struct's END: bincode is positional (never reorder/insert mid-struct).
     pub dive_latch: bool,
+    /// Occupied ship station (plans/lovers-ship.md "v2: stations"): the `SHIP_STATIONS` anchor index
+    /// this fighter is LOCKED to, or -1 = free. While `>= 0` the FSM is frozen and `pos` follows the
+    /// anchor each frame (the same shape as `Grabbed` following `grab_link`); jump releases. Set on an
+    /// occupy interact (`Act::Occupy`), cleared on jump / launch / KO (respawn's fresh spawn zeroes
+    /// it). Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
+    pub station: i8,
 }
 
 impl Fighter {
@@ -163,6 +169,7 @@ impl Fighter {
             badge_gas: [0; N_BADGE_BITS],
             cling_used: 0,
             dive_latch: false,
+            station: -1,
         }
     }
 

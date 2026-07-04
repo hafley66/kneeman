@@ -171,6 +171,8 @@ pub enum ItemKind {
     PlasmaBall, // slow fat energy shot (the AC cannon's round; any future cannon fires it too)
     TetrisDropper, // TetrisGun's sibling: same permanent TETRIS-row piece, pure vertical drop
             // spawned in front of the fighter instead of an arc lob (items/tetris_drop.rs)
+    Station, // a mounted ship station (crate::station): socketed to a `SHIP_STATIONS` anchor via
+             // `Item.mount`, inert as an item; interacting LOCKS the fighter (`Fighter.station`)
 }
 
 /// A passive character mod, granted by picking up a badge item. Bitmask bits in
@@ -256,6 +258,11 @@ pub struct Item {
     pub thrown: bool, // armed in flight from a directional throw: deals `throw_item.hit` to non-throwers.
                       // While thrown, `owner` still holds the thrower idx (skips self); disarms to a
                       // normal unowned ground item (owner -1, thrown false) once it settles.
+    /// Ship-station mount (plans/lovers-ship.md "v2: stations", the `crate::station` seam): the
+    /// `SHIP_STATIONS` anchor this item is socketed to, or -1 = a free item. A mounted item is an inert
+    /// fixture (never falls/moves/wears/despawns — `update_items` skips it) and is not pocketable;
+    /// interacting OCCUPIES the station. Appended at the struct's END (bincode is positional).
+    pub mount: i8,
 }
 
 impl Item {
@@ -271,6 +278,7 @@ impl Item {
         tool: ToolKind::TrailPen,
         stroke: 0,
         thrown: false,
+        mount: -1,
     };
     pub fn active(&self) -> bool {
         !matches!(self.kind, ItemKind::None)
@@ -406,9 +414,9 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
     if t.one_item_at_a_time
         && n.items
             .iter()
-            .any(|it| it.active() && !it.kind.is_projectile())
+            .any(|it| it.active() && !it.kind.is_projectile() && it.mount < 0)
     {
-        return;
+        return; // a mounted station (mount >= 0) is a permanent fixture, not the field's one pickup
     }
     let Some(slot) = n.items.iter().position(|it| !it.active()) else {
         return; // field full
@@ -447,15 +455,12 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
     n.items[slot] = Item {
         kind,
         pos: Vector2::new(x, GROUND_Y - 240.0), // drop in from above
-        vel: Vector2::ZERO,
-        owner: -1,
         gas,
         gas_max: gas,
-        timer: 0,
         facing: 1.0,
-        tool: ToolKind::TrailPen, // todo: roll a random tool when more than one pen ships
-        stroke: 0,                // default preset; roll/assign a StrokeId when more materials ship
-        thrown: false,
+        // tool/stroke: default preset; roll them once >1 pen material ships. owner -1, vel/timer/
+        // thrown/mount take their free-ground-item defaults from EMPTY.
+        ..Item::EMPTY
     };
 }
 
@@ -483,15 +488,12 @@ pub fn spawn_kind(n: &mut SimState, kind: ItemKind, tool: ToolKind, stroke: Stro
     n.items[slot] = Item {
         kind,
         pos: Vector2::new(x, GROUND_Y - 240.0),
-        vel: Vector2::ZERO,
-        owner: -1,
         gas,
         gas_max: gas,
-        timer: 0,
         facing: 1.0,
         tool,
         stroke,
-        thrown: false,
+        ..Item::EMPTY // owner -1, vel/timer/thrown/mount at their free-ground-item defaults
     };
 }
 
@@ -644,9 +646,7 @@ pub(crate) fn fire_gun(
             gas_max: 1.0,
             timer: cfg.range,
             facing: f.facing,
-            tool: ToolKind::TrailPen,
-            stroke: 0,
-            thrown: false,
+            ..Item::EMPTY // tool/stroke/thrown/mount default (a fired bolt is never mounted/thrown)
         };
     }
     n.items[k].gas -= 1.0;
@@ -826,6 +826,9 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
         let it = n.items[k];
         if !it.active() {
             continue;
+        }
+        if it.mount >= 0 {
+            continue; // mounted station (crate::station): inert fixture — skip physics/decay/hit
         }
         if it.kind.is_held_tool() && it.thrown {
             // armed throw in flight: arc under gravity, damage the first non-thrower it grazes,

@@ -241,6 +241,7 @@ pub fn checksum(s: &SimState) -> u128 {
         fold(f.arm as u64);
         fold(f.arm_cd as u64);
         fold(f.qb_cd as u64);
+        fold(f.station as u64); // occupied ship station (station mount v1)
     }
     fold(s.tick);
     fold(s.rng);
@@ -260,6 +261,7 @@ pub fn checksum(s: &SimState) -> u128 {
         fold(it.facing.to_bits() as u64);
         fold(it.stroke as u64);
         fold(it.thrown as u64);
+        fold(it.mount as u64); // ship-station mount (-1 = free item)
     }
     // ink paths ARE sim state (fighters stand on them, walls block off them) — fold every live
     // field. The node arrays fold only their live prefix (0..len): slots past `len` are dead

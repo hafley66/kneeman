@@ -35,6 +35,7 @@ fn laser_gun_at(pos: Vector2) -> Item {
         tool: ToolKind::TrailPen,
         stroke: 0,
         thrown: false,
+        mount: -1,
     }
 }
 

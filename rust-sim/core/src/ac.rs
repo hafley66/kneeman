@@ -124,6 +124,7 @@ pub(crate) fn ac_fire(n: &mut SimState, idx: usize, aim: Vector2, _t: &Tune) {
         tool: ToolKind::TrailPen,
         stroke: 0,
         thrown: false,
+        mount: -1,
     };
     debug_assert!(item_logic(spec.shot).land != crate::item::Land::Settle);
     n.fighters[idx].arm_cd = spec.cadence;

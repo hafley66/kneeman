@@ -518,6 +518,7 @@ fn badge_at_feet(s: &mut SimState, x: f32) {
         tool: ToolKind::TrailPen,
         stroke: 0,
         thrown: false,
+        mount: -1,
     };
 }
 

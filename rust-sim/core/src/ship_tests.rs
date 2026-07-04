@@ -380,3 +380,163 @@ fn ac_boost_climbs_out_of_the_bowl() {
         s.fighters[0].pos.y
     );
 }
+
+// ── station mount v1 (plans/lovers-ship.md "v2: stations") ───────────────────────────────────────
+
+#[test]
+fn occupying_locks_pos_to_the_anchor() {
+    // A crew member interacts with a mounted station and is LOCKED to the anchor: pos snaps there
+    // and stays pinned frame after frame, and the station item is NOT pocketed.
+    let (mut s, t) = crewed();
+    let slot = spawn_station(&mut s, 0).expect("station seeds next to the hull");
+    assert_eq!(s.items[slot].mount, 0, "seeded item is mounted to anchor 0");
+    let anchor = station_anchor(&s.paths, 0).unwrap();
+
+    // interact (attack) over the station in reach: occupies instead of pocketing / jabbing
+    let attack = InputFrame { attack: true, ..IDLE };
+    s = step(&s, &[&attack, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, 0, "attack over the station occupied it");
+    assert_eq!(s.fighters[0].holding, -1, "occupying does not pocket the station");
+    assert!(
+        s.items[slot].active() && s.items[slot].mount == 0,
+        "the station item stays mounted after occupy"
+    );
+
+    // pos is pinned to the anchor across every following frame (the Grabbed-style follow)
+    for f in 0..40 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        assert_eq!(s.fighters[0].station, 0, "stays occupied on idle (frame {f})");
+        assert!(
+            (s.fighters[0].pos - anchor).length() < 1e-3,
+            "pos pinned to the anchor at frame {f}: {:?} vs anchor {:?}",
+            s.fighters[0].pos,
+            anchor
+        );
+    }
+}
+
+#[test]
+fn jump_releases_the_station_and_restores_movement() {
+    // Jump breaks the lock: the rider pops out of the seat, becomes airborne, and is free to move
+    // again (leaves the anchor point) instead of staying pinned.
+    let (mut s, t) = crewed();
+    spawn_station(&mut s, 0).unwrap();
+    let attack = InputFrame { attack: true, ..IDLE };
+    s = step(&s, &[&attack, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, 0, "occupied");
+    // settle the lock a couple frames
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    let seat = s.fighters[0].pos;
+
+    let jump = InputFrame {
+        jump: true,
+        jump_held: true,
+        ..IDLE
+    };
+    s = step(&s, &[&jump, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, -1, "jump released the station");
+    assert!(
+        airborne(s.fighters[0].state),
+        "released into the air, state={:?}",
+        s.fighters[0].state
+    );
+    assert!(s.fighters[0].vel.y < 0.0, "popped upward out of the seat");
+
+    // free again: it leaves the anchor point under normal physics
+    let mut moved = false;
+    for _ in 0..90 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        assert_eq!(s.fighters[0].station, -1, "stays released");
+        if (s.fighters[0].pos - seat).length() > 20.0 {
+            moved = true;
+            break;
+        }
+    }
+    assert!(moved, "normal movement restored after release");
+}
+
+#[test]
+fn mounted_station_never_falls_or_despawns_but_a_free_item_does() {
+    // The mount fixture is exempt from the item physics/decay pass: it never moves and never clears,
+    // while an ordinary unowned item dropped where no floor catches it falls and despawns.
+    let mut t = tune();
+    t.items_on = false; // no stray random spawns cluttering the field mid-test
+    let mut s = SimState::spawn(); // hull is baked from frame 0
+    let st_slot = spawn_station(&mut s, 0).expect("station seeds");
+    let anchor = station_anchor(&s.paths, 0).unwrap();
+
+    // a free (unmounted) item off-world, left of the hull where no platform/hull catches it
+    let free = s.items.iter().position(|it| !it.active()).unwrap();
+    s.items[free] = Item {
+        kind: ItemKind::LaserGun,
+        pos: Vector2::new(-540.0, 100.0),
+        gas: 16.0,
+        gas_max: 16.0,
+        ..Item::EMPTY
+    };
+    assert_eq!(s.items[free].mount, -1, "the comparison item is a free item");
+
+    let mut free_fell = false;
+    for _ in 0..600 {
+        let before_free_y = s.items[free].pos.y;
+        let free_was_active = s.items[free].active();
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        // mounted station: pinned to the anchor, never cleared
+        assert!(
+            s.items[st_slot].active() && s.items[st_slot].mount == 0,
+            "mounted station stays mounted"
+        );
+        assert!(
+            (s.items[st_slot].pos - anchor).length() < 1e-3,
+            "mounted station never moves: {:?} vs {:?}",
+            s.items[st_slot].pos,
+            anchor
+        );
+        if free_was_active && s.items[free].active() && s.items[free].pos.y > before_free_y {
+            free_fell = true;
+        }
+        if !s.items[free].active() {
+            break;
+        }
+    }
+    assert!(free_fell, "the free item fell under gravity");
+    assert!(
+        !s.items[free].active(),
+        "the free item despawned past the blast zone"
+    );
+    assert!(
+        s.items[st_slot].active(),
+        "the mounted station is still here after the free item is long gone"
+    );
+}
+
+#[test]
+fn a_second_fighter_cannot_take_an_occupied_station() {
+    // One rider per anchor: with fighter 0 locked in, fighter 0 keeps it and a second interacting
+    // fighter is refused (its `station` stays -1).
+    let (mut s, t) = crewed();
+    spawn_station(&mut s, 0).unwrap();
+    let anchor = station_anchor(&s.paths, 0).unwrap();
+
+    let attack = InputFrame { attack: true, ..IDLE };
+    s = step(&s, &[&attack, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, 0, "fighter 0 occupied first");
+
+    // drop fighter 1 right onto the station, grounded on the hull, and have it interact
+    s.fighters[1].pos = anchor;
+    s.fighters[1].vel = Vector2::ZERO;
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_ink = SHIP_SLOT as i8;
+    s.fighters[1].ground_plat = 0;
+    s.fighters[1].holding = -1;
+
+    for f in 0..10 {
+        s = step(&s, &[&IDLE, &attack], &t);
+        assert_eq!(
+            s.fighters[1].station, -1,
+            "station is taken; fighter 1 can't occupy it (frame {f})"
+        );
+        assert_eq!(s.fighters[0].station, 0, "fighter 0 keeps the station");
+    }
+}
