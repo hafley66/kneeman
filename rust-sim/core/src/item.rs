@@ -269,6 +269,11 @@ pub struct Item {
     /// fixture (never falls/moves/wears/despawns — `update_items` skips it) and is not pocketable;
     /// interacting OCCUPIES the station. Appended at the struct's END (bincode is positional).
     pub mount: i8,
+    /// Strikeable hit points (plans/item-strikeable.md): a hit chips this via `PunchableFace::
+    /// absorb`, the item dies at `<= 0`. Born at spawn from `items::hurt::item_hp(kind)` --
+    /// `0.0` = a kind that opts out of being strikeable (stations, badges, projectiles, `None`).
+    /// Appended at the struct's END (bincode is positional; never reorder the fields above).
+    pub hp: f32,
 }
 
 impl Item {
@@ -285,6 +290,7 @@ impl Item {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0, // unstrikeable by default; spawn sites set it from `items::hurt::item_hp(kind)`
     };
     pub fn active(&self) -> bool {
         !matches!(self.kind, ItemKind::None)
@@ -382,6 +388,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
         pos: Vector2::new(x, GROUND_Y - 240.0), // drop in from above
         gas,
         gas_max: gas,
+        hp: crate::items::hurt::item_hp(kind), // strikeable ground pickup (0 = opts out)
         facing: 1.0,
         // tool/stroke: default preset; roll them once >1 pen material ships. owner -1, vel/timer/
         // thrown/mount take their free-ground-item defaults from EMPTY.
@@ -415,6 +422,7 @@ pub fn spawn_kind(n: &mut SimState, kind: ItemKind, tool: ToolKind, stroke: Stro
         pos: Vector2::new(x, GROUND_Y - 240.0),
         gas,
         gas_max: gas,
+        hp: crate::items::hurt::item_hp(kind), // strikeable ground pickup (0 = opts out)
         facing: 1.0,
         tool,
         stroke,
@@ -569,6 +577,7 @@ pub(crate) fn fire_gun(
             owner: idx as i8,
             gas: auto as i64 as f32, // laser: 1 = auto-fire (weak), 0 = full power; bomb ignores this
             gas_max: 1.0,
+            hp: crate::items::hurt::item_hp(kind), // projectile kinds opt out (0.0) -- explicit anyway
             timer: cfg.range,
             facing: f.facing,
             ..Item::EMPTY // tool/stroke/thrown/mount default (a fired bolt is never mounted/thrown)

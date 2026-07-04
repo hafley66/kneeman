@@ -624,6 +624,7 @@ fn attack_over_gun_picks_it_up() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     let after = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
     assert_eq!(
@@ -653,6 +654,7 @@ fn grab_over_an_item_picks_it_up() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     let after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
     assert_eq!(
@@ -684,6 +686,7 @@ fn firing_a_held_gun_spawns_a_bolt_and_spends_ammo() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     let after = step(&s, &[&press(|i| i.attack = true), &idle()], &t);
     let bolts = after
@@ -713,6 +716,7 @@ fn grab_drops_a_held_gun() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     let mut after = step(&s, &[&press(|i| i.grab = true), &idle()], &t);
     for _ in 0..t.plat_drop_window + 1 {
@@ -1486,6 +1490,7 @@ fn a_dropped_item_settles_on_a_soft_platform() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     for _ in 0..90 {
         s = step(&s, &[&idle(), &idle()], &t);
@@ -1513,6 +1518,7 @@ fn a_bomb_detonates_on_a_platform_top() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     let mut popped = false;
     for _ in 0..90 {
@@ -1545,6 +1551,7 @@ fn cstick_aims_a_held_gun_and_suppresses_the_smash_macro() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     s.fighters[0].holding = 0;
     // c-stick straight up + attack: the shot goes UP, and no Usmash comes out
@@ -1868,6 +1875,7 @@ fn a_dash_attack_scoops_an_item_it_passes_over() {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     // flick into a dash, let it establish past the smash window, then press attack (= dash attack).
     for _ in 0..8 {
