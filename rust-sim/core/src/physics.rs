@@ -3,8 +3,8 @@
 //! scalar math helpers. Pure value-in/value-out; re-exported at the crate root.
 
 use crate::{
-    CharState, Fighter, InputFrame, Lane, Tune, Vector2, DT, FPS, GROUND_Y, LEDGE_HANG_DY,
-    PX_PER_UNIT,
+    CharState, Fighter, InputFrame, Lane, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, FPS,
+    GROUND_Y, LEDGE_HANG_DY, PX_PER_UNIT,
 };
 
 pub(crate) const DASH_THRESH: f32 = 0.5; // |stick| past this from neutral = dash (keyboard digital is always 1.0)
@@ -81,6 +81,31 @@ pub(crate) fn grab_ledge(n: &mut Fighter, t: &Tune, edge_x: f32, face: f32) {
     n.fast_falling = false;
     crate::body::touch_refresh(n, t); // a ledge is a surface touch like any other
     n.state = CharState::LedgeHold;
+}
+
+/// Ledge-snap eligibility + catch, shared by the plain-Air fall and the hitstun slide
+/// (directed 2026-07-04: hitstun does NOT gate a ledge catch -- launched past the lip
+/// still grabs it). Falling fast enough, in the lip's y-window, off the side within
+/// reach, not holding away, past the regrab lock -> snap. Returns whether it caught;
+/// the CALLER owns what catching means for its state (the hitstun slide consumes
+/// stun/tumble -- the override layer's "mechanic disposes" rule).
+pub(crate) fn try_ledge_snap(n: &mut Fighter, t: &Tune, stick_x: f32) -> bool {
+    if n.vel.y <= LEDGE_FALL_EPS || n.regrab_lock != 0 {
+        return false;
+    }
+    if n.pos.y < GROUND_Y - 20.0 || n.pos.y > GROUND_Y + 90.0 {
+        return false;
+    }
+    let reach = crate::stage::LEDGE_REACH_X;
+    if n.pos.x >= FLOOR_RIGHT && n.pos.x <= FLOOR_RIGHT + reach && stick_x <= 0.5 {
+        grab_ledge(n, t, FLOOR_RIGHT, -1.0);
+        return true;
+    }
+    if n.pos.x <= FLOOR_LEFT && n.pos.x >= FLOOR_LEFT - reach && stick_x >= -0.5 {
+        grab_ledge(n, t, FLOOR_LEFT, 1.0);
+        return true;
+    }
+    false
 }
 
 /// Horizontal air drift (Ultimate-style, full bidirectional control): hold a direction to

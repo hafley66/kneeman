@@ -9,12 +9,12 @@ use crate::body::{
 };
 use crate::geo;
 use crate::{
-    aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, grab_ledge,
-    ink_floor_y_near, is_special, move_toward, nearest_pickup, out_of_zone, respawn, run_special,
-    sign, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame, Item, Lane,
-    ThrowDir, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W,
-    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN,
-    MAX_ITEMS, MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
+    aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, ink_floor_y_near,
+    is_special, move_toward, nearest_pickup, out_of_zone, respawn, run_special, sign,
+    try_ledge_snap, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame,
+    Item, Lane, ThrowDir, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H,
+    ECB_HALF_W, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, MAX_DRAWN, MAX_ITEMS,
+    MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
@@ -463,6 +463,15 @@ fn hitstun_slide(
             n.cling_used = 0; // landed: fresh airtime cling budget
         }
         None => {
+            // hitstun does not gate a ledge catch: launched past the lip still snaps, and
+            // the catch IS the recovery -- this mechanic consumes the stun (override layer).
+            if try_ledge_snap(&mut n, t, sgn) {
+                n.hitstun = 0;
+                n.tumble = false;
+                n.wall_hit = 0;
+                *f = n;
+                return;
+            }
             n.vel.y += t.gravity * DT;
         }
     }
@@ -1216,15 +1225,8 @@ fn integrate_collide(
         n.pos += n.vel * DT;
 
         // ledge snap: only while actually falling, off the side, in the lip's y-window (main stage)
-        if n.state == CharState::Air && n.vel.y > LEDGE_FALL_EPS && n.regrab_lock == 0 {
-            let in_y = n.pos.y >= GROUND_Y - 20.0 && n.pos.y <= GROUND_Y + 90.0;
-            let near_right = n.pos.x >= FLOOR_RIGHT && n.pos.x <= FLOOR_RIGHT + LEDGE_REACH_X;
-            let near_left = n.pos.x <= FLOOR_LEFT && n.pos.x >= FLOOR_LEFT - LEDGE_REACH_X;
-            if in_y && near_right && sgn <= 0.5 {
-                grab_ledge(n, t, FLOOR_RIGHT, -1.0);
-            } else if in_y && near_left && sgn >= -0.5 {
-                grab_ledge(n, t, FLOOR_LEFT, 1.0);
-            }
+        if n.state == CharState::Air {
+            try_ledge_snap(n, t, sgn);
         }
 
         // landing: crossed a floor surf from above while descending — platforms and drawn

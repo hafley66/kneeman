@@ -527,3 +527,26 @@ fn knockdown_auto_getups_to_stand() {
         "floored -> getup -> stand"
     );
 }
+
+// Launched past the lip: hitstun does NOT gate a ledge catch (directed 2026-07-04).
+// Falling through the snap window mid-hitstun grabs the ledge, and the catch IS the
+// recovery -- stun and tumble are consumed by the mechanic.
+#[test]
+fn hitstun_fall_past_the_lip_still_catches_the_ledge() {
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    f.pos = Vector2::new(FLOOR_RIGHT + 30.0, GROUND_Y + 10.0); // off the right side, in the window
+    f.vel = Vector2::new(0.0, 400.0); // falling well past LEDGE_FALL_EPS
+    f.hitstun = 30;
+    f.tumble = true;
+    let idle = InputFrame::default();
+    let c = step(&s, &[&idle, &idle], &t);
+    let f = c.fighters[0];
+    assert_eq!(f.state, CharState::LedgeHold, "caught the ledge mid-hitstun");
+    assert_eq!(f.hitstun, 0, "the catch consumed the stun");
+    assert!(!f.tumble, "tumble cleared by the catch");
+    assert_eq!(f.vel, Vector2::ZERO, "hanging still");
+}
