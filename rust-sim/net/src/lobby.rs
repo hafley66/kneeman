@@ -63,8 +63,10 @@ pub enum Signal {
     },
     /// Host mints the private reconnect room and ships the code; guest stores it.
     Room { code: String },
-    /// Reconnect resume: the (new) host ships the authoritative sim snapshot to rebuild from.
-    Resume { seed: SimState },
+    /// Reconnect resume: the (new) host ships the authoritative sim snapshot to rebuild from. Boxed
+    /// so every `Signal`/`Event`/`Effect` temporary isn't sized to the ~26KB `SimState` (see the same
+    /// note on `Event::ChannelClosed`).
+    Resume { seed: Box<SimState> },
     /// Host ships its authoritative ruleset so both reducers run identical physics.
     Tune { tune: Tune },
     /// Peer left / relay closed the session.
@@ -84,8 +86,13 @@ pub enum Event {
     /// The WebRTC data channel opened.
     ChannelOpen,
     /// The transport died mid-match. Carries the last sim state (shell reads it off the live ggrs
-    /// session) so the reconnect can resume from it, plus the clock for the reconnect deadline.
-    ChannelClosed { last_state: SimState, now_ms: u64 },
+    /// session) so the reconnect can resume from it, plus the clock for the reconnect deadline. Boxed:
+    /// `SimState` is Copy but ~26KB, and Rust enums are max-variant-sized, so an unboxed field here
+    /// would make every `Event` (including e.g. plain `Tick`) that size on the stack.
+    ChannelClosed {
+        last_state: Box<SimState>,
+        now_ms: u64,
+    },
     /// The signaling socket closed while still handshaking (relay drop) -> fall to offline.
     WsClosed,
     /// Per-frame clock tick; only used to expire the reconnect window.
@@ -110,8 +117,9 @@ pub enum Effect {
     /// Add a received ICE candidate.
     AddIce,
     /// Channel is open and all gates cleared: start the rollback session from `seed` under `tune`.
+    /// `seed` is boxed for the same reason as `Event::ChannelClosed`: keep `Effect` pointer-sized.
     BeginSession {
-        seed: SimState,
+        seed: Box<SimState>,
         tune: Tune,
         role: Role,
     },
@@ -145,8 +153,10 @@ pub struct Lobby {
     pub room: Option<Room>,
     /// Our ruleset. The host ships this; the guest overwrites its own with the host's on `Tune`.
     pub tune: Tune,
-    /// The snapshot to resume a rebuilt session from (reconnect only); `None` = spawn fresh.
-    pub resume: Option<SimState>,
+    /// The snapshot to resume a rebuilt session from (reconnect only); `None` = spawn fresh. Boxed so
+    /// `Lobby` itself (and every `Signal`/`Event`/`Effect` built from it) stays off the ~26KB
+    /// `SimState` size; see `Event::ChannelClosed` for the full rationale.
+    pub resume: Option<Box<SimState>>,
     pub got_tune: bool,
     pub got_resume: bool,
     pub channel_open: bool,
@@ -278,7 +288,7 @@ impl Lobby {
                     code,
                     deadline_ms: None,
                 });
-            } else if let Some(seed) = self.resume {
+            } else if let Some(seed) = self.resume.clone() {
                 out.push(Effect::Send(Signal::Resume { seed }));
             }
             // Always ship the ruleset so the guest's reducer runs identical physics (the desync fix).
@@ -310,7 +320,7 @@ impl Lobby {
     /// (the host's, which the guest adopted before this gate opened). Port of `begin_session`.
     fn begin_session(&mut self, out: &mut Vec<Effect>) {
         let Some(role) = self.role else { return };
-        let seed = self.resume.unwrap_or_else(SimState::spawn);
+        let seed = self.resume.take().unwrap_or_else(|| Box::new(SimState::spawn()));
         self.phase = Phase::Running;
         if let Some(r) = self.room.as_mut() {
             r.deadline_ms = None; // back in a match; close the reconnect window
@@ -324,7 +334,7 @@ impl Lobby {
 
     /// Peer dropped mid-match: keep the room, capture the resume seed, re-dial, open the reconnect
     /// window (port of `begin_reconnect`). No shared room -> straight to offline.
-    fn begin_reconnect(&mut self, last_state: SimState, now_ms: u64, out: &mut Vec<Effect>) {
+    fn begin_reconnect(&mut self, last_state: Box<SimState>, now_ms: u64, out: &mut Vec<Effect>) {
         let Some(code) = self.room.as_ref().map(|r| r.code.clone()) else {
             self.reset_offline(out);
             return;
