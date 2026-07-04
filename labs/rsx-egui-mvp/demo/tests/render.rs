@@ -5,7 +5,7 @@
 //! three PNGs into ../screenshots/ as the committed proof.
 
 use egui_kittest::{kittest::Queryable as _, Harness};
-use egui_rsx_demo::{update, view, view_styled, AppState, Msg};
+use egui_rsx_demo::{update, view, view_styled, view_xp, AppState, Msg};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -158,5 +158,141 @@ fn styled_view_bakes_css() {
     assert!(
         hover_hits_after > hover_hits_before,
         "button:hover #fff7e0 must appear only after hover (before = {hover_hits_before}, after = {hover_hits_after})"
+    );
+}
+
+// --- Lab 3: XP/Luna scene (box-shadow bevels + linear-gradient title bar) ---
+
+// Mean luminance (r+g+b) over a short pixel run. Used to test bevel edge direction robustly
+// (light vs dark) instead of asserting exact colors that AA might nudge.
+fn band_luma(img: &image::RgbaImage, xs: std::ops::Range<i32>, ys: std::ops::Range<i32>) -> f32 {
+    let mut sum = 0u32;
+    let mut n = 0u32;
+    for y in ys.clone() {
+        for x in xs.clone() {
+            if x < 0 || y < 0 || x as u32 >= img.width() || y as u32 >= img.height() {
+                continue;
+            }
+            let p = img.get_pixel(x as u32, y as u32).0;
+            sum += p[0] as u32 + p[1] as u32 + p[2] as u32;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        0.0
+    } else {
+        sum as f32 / n as f32
+    }
+}
+
+// The four edge-band mean luminances of a rect, in pixel coords: (top, bottom, left, right).
+// Sampled a few px in from the corners so overlapping corner bands don't skew a single edge.
+fn bevel_edges(img: &image::RgbaImage, r: egui::Rect, ppp: f32) -> (f32, f32, f32, f32) {
+    let px = |v: f32| (v * ppp).round() as i32;
+    let (l, t, rt, b) = (px(r.left()), px(r.top()), px(r.right()), px(r.bottom()));
+    let inset = 4;
+    let top = band_luma(img, (l + inset)..(rt - inset), t..(t + 1));
+    let bottom = band_luma(img, (l + inset)..(rt - inset), (b - 1)..b);
+    let left = band_luma(img, l..(l + 1), (t + inset)..(b - inset));
+    let right = band_luma(img, (rt - 1)..rt, (t + inset)..(b - inset));
+    (top, bottom, left, right)
+}
+
+#[test]
+fn xp_window_scene() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 260.0))
+        .wgpu()
+        .build_ui(|ui| view_xp(ui));
+
+    let dir = screenshots_dir();
+
+    // 06: initial render — window with Luna-gradient title bar + raised (un-pressed) OK button.
+    harness.run();
+    let img06 = harness.render().expect("render 06");
+    img06.save(dir.join("06-xp-window.png")).expect("save 06");
+    let ppp = img06.width() as f32 / 320.0;
+
+    // Locate the OK button and the title label (points; scaled by ppp for pixel sampling).
+    let ok_rect = harness.get_by_label("OK").rect();
+    let title_rect = harness.get_by_label("My XP Window").rect();
+
+    // --- bevel assert (raised): top-left edges light, bottom-right edges dark ---
+    let (top, bottom, left, right) = bevel_edges(&img06, ok_rect, ppp);
+    assert!(
+        top > bottom + 40.0,
+        "raised button: top edge must be lighter than bottom (top={top}, bottom={bottom})"
+    );
+    assert!(
+        left > right + 40.0,
+        "raised button: left edge must be lighter than right (left={left}, right={right})"
+    );
+
+    // --- gradient endpoint assert: title bar top pixel lighter/greener than bottom pixel ---
+    // Scan a column just left of the title text (inside the title-bar padding = pure gradient).
+    let col = ((title_rect.left() - 2.0) * ppp).round() as u32;
+    let is_blue = |p: [u8; 4]| {
+        p[2] as i32 > 150 && p[2] as i32 > p[0] as i32 + 30 && p[2] as i32 > p[1] as i32 + 20
+    };
+    let mut blues: Vec<(u32, [u8; 4])> = Vec::new();
+    for y in 0..img06.height() {
+        let p = img06.get_pixel(col.min(img06.width() - 1), y).0;
+        if is_blue(p) {
+            blues.push((y, p));
+        }
+    }
+    assert!(
+        blues.len() > 8,
+        "title-bar gradient must paint a run of blue pixels; found {}",
+        blues.len()
+    );
+    // Compare the gradient endpoints: the topmost blue pixel (#0997ff, g=151) vs the bottommost
+    // (#003dd7, g=61). The green channel separates the two ends by ~90, robust to a little AA.
+    let top_g = blues.first().unwrap().1[1] as f32;
+    let bot_g = blues.last().unwrap().1[1] as f32;
+    assert!(
+        top_g > bot_g + 40.0,
+        "vertical gradient: top stop (#0997ff, g=151) must be greener than bottom (#003dd7, g=61); top_g={top_g}, bot_g={bot_g}"
+    );
+
+    // 07: hover the OK button — fill lifts #dfdfdf -> #e8e8e0 (bevel unchanged).
+    harness.get_by_label("OK").hover();
+    harness.run();
+    let img07 = harness.render().expect("render 07");
+    img07.save(dir.join("07-xp-hover.png")).expect("save 07");
+    assert_ne!(
+        img06.as_raw(),
+        img07.as_raw(),
+        "hover must repaint the button fill"
+    );
+
+    // 08: hold the primary button down on OK (no release) so the button is `:active` — the bevel
+    // inverts (sunken). Send raw pointer events; the node rect gives the press position.
+    let center = harness.get_by_label("OK").rect().center();
+    harness.event(egui::Event::PointerMoved(center));
+    harness.event(egui::Event::PointerButton {
+        pos: center,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::default(),
+    });
+    harness.run();
+    let img08 = harness.render().expect("render 08");
+    img08.save(dir.join("08-xp-pressed.png")).expect("save 08");
+
+    // --- inverted bevel assert (pressed): top-left now dark, bottom-right now light ---
+    let (ptop, pbottom, pleft, pright) = bevel_edges(&img08, ok_rect, ppp);
+    assert!(
+        pbottom > ptop + 40.0,
+        "pressed button: bottom edge must be lighter than top (inverted bevel); top={ptop}, bottom={pbottom}"
+    );
+    assert!(
+        pright > pleft + 40.0,
+        "pressed button: right edge must be lighter than left (inverted bevel); left={pleft}, right={pright}"
+    );
+    assert_ne!(
+        img06.as_raw(),
+        img08.as_raw(),
+        "pressed state must differ from the initial raised render"
     );
 }

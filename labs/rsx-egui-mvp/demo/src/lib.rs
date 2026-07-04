@@ -61,3 +61,27 @@ pub fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
         }
     }
 }
+
+/// XP/Luna scene (Lab 3). A window: Luna-gradient title bar, a raised bevel button (inverts when
+/// pressed), and an etched groupbox — driven by `demo/xp.css`. Exercises the two new properties:
+/// multi-layer inset `box-shadow` (bevel stacks) and `background: linear-gradient(...)`. No state;
+/// the button's press/hover bevels are chosen from its egui `Response` at render time.
+pub fn view_xp(ui: &mut egui::Ui) {
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "window",
+            div { class: "title-bar",
+                label { class: "title-text", "My XP Window" }
+            }
+            div { class: "window-body",
+                label { "A raised 3D button:" }
+                button { "OK" }
+                div { class: "groupbox",
+                    label { class: "legend", "Options" }
+                    label { "item one" }
+                    label { "item two" }
+                }
+            }
+        }
+    }
+}

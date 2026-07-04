@@ -79,11 +79,20 @@ pub fn egui_rsx(input: TokenStream) -> TokenStream {
 
     let expanded = emit_roots(&parsed.body.body.roots, &ctx);
 
-    // Debug dump: `EGUI_RSX_DUMP=<path> cargo build` writes the pretty-printed expansion of the
-    // STYLED view so the baked style literals can be checked into expanded.rs. Off by default.
+    // Debug dump: `EGUI_RSX_DUMP=<path> cargo build` writes the pretty-printed expansion of each
+    // STYLED view so the baked style literals can be checked into expanded.rs. Off by default. Both
+    // styled views (Lab 2 `view_styled`, Lab 3 `view_xp`) land in the one file; the first-declared
+    // (styles.css) truncates, the rest append, so a full rebuild yields a stable, ordered dump.
     if ctx.styles.is_some() {
         if let Some(path) = std::env::var_os("EGUI_RSX_DUMP") {
-            dump_expansion(&expanded, &path);
+            if let Some(header) = &parsed.css {
+                let stem = std::path::Path::new(&header.path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                dump_expansion(&expanded, &path, &stem);
+            }
         }
     }
 
@@ -119,17 +128,46 @@ fn build_ctx(parsed: &RsxInput) -> Result<StyleCtx, TokenStream2> {
 }
 
 // Wrap the emitted statements in a plausible fn so they parse as a syn::File, then prettyplease
-// them. Purely for the checked-in expanded.rs; never runs during normal expansion.
-fn dump_expansion(expanded: &TokenStream2, path: &std::ffi::OsStr) {
-    let wrapped = quote! {
-        // Real output of `egui_rsx!` for demo/src/lib.rs::view_styled, pretty-printed.
-        // `ui`/`state`/`out` are the ambient scope the macro closes over.
-        fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
-            #expanded
+// them. Purely for the checked-in expanded.rs; never runs during normal expansion. The fn shape
+// mirrors the caller so the dump reads as real source. Keyed by stylesheet stem: `styles` (Lab 2)
+// truncates the file, everything else appends.
+fn dump_expansion(expanded: &TokenStream2, path: &std::ffi::OsStr, stem: &str) {
+    let wrapped = if stem == "xp" {
+        quote! {
+            // Real expansion of `egui_rsx! { stylesheet: "xp.css", .. }` (demo::view_xp). Note the
+            // baked box-shadow bevels (ui.painter().rect_filled edge bands, reverse declaration
+            // order) and the gradient Mesh (per-vertex colored quads set into a reserved slot).
+            fn view_xp(ui: &mut egui::Ui) {
+                #expanded
+            }
+        }
+    } else {
+        quote! {
+            // Real expansion of `egui_rsx! { stylesheet: "styles.css", .. }` (demo::view_styled).
+            // `ui`/`state`/`out` are the ambient scope the macro closes over.
+            fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
+                #expanded
+            }
         }
     };
     if let Ok(file) = syn::parse2::<syn::File>(wrapped) {
-        let _ = std::fs::write(path, prettyplease::unparse(&file));
+        let text = prettyplease::unparse(&file);
+        if stem == "styles" {
+            const BANNER: &str = "\
+// GENERATED — real macro expansion of the STYLED egui_rsx! blocks in demo/src/lib.rs. Regenerate:\n\
+//   rm -f expanded.rs && touch demo/src/lib.rs && EGUI_RSX_DUMP=\"$PWD/expanded.rs\" cargo build -p egui-rsx-demo\n\
+// `view_styled` (Lab 2: baked CSS literals) is written first, then `view_xp` (Lab 3) is appended.\n\
+// Lab 3 shows the two new lowerings as plain egui: a reserved Shape::Noop slot filled with a\n\
+// per-vertex-colored Mesh (linear-gradient), and ui.painter().rect_filled edge bands in reverse\n\
+// declaration order (inset box-shadow bevels), selected per interaction state for the button.\n\n";
+            let _ = std::fs::write(path, format!("{BANNER}{text}"));
+        } else {
+            use std::io::Write as _;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = f.write_all(b"\n");
+                let _ = f.write_all(text.as_bytes());
+            }
+        }
     }
 }
 
@@ -171,16 +209,56 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
         "div" => {
             let class = class_markers(el);
             let children = emit_roots(&el.children, ctx);
-            // Unstyled (Lab 1): `Frame::group`. Styled: a Frame baked from computed properties.
-            let frame = match styled {
-                Some(s) => container_frame(&s.base),
-                None => quote! { egui::Frame::group(ui.style()) },
+            let Some(s) = styled else {
+                // Unstyled (Lab 1): `Frame::group`, byte-identical output.
+                return quote! {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        #class
+                        #children
+                    });
+                };
             };
+            let frame = container_frame(&s.base);
+            let (inset, outset, reasons) = split_shadow(&s.base.box_shadow);
+            let has_gradient = s.base.gradient.is_some();
+            let need_behind = has_gradient || !outset.is_empty();
+            // Fast path: a plain styled Frame (Lab 2 shape) when no gradient/shadow is present, so
+            // screenshots 04/05 stay byte-identical.
+            if !need_behind && inset.is_empty() && reasons.is_empty() {
+                return quote! {
+                    #frame.show(ui, |ui| {
+                        #class
+                        #children
+                    });
+                };
+            }
+            // A gradient/outset background is painted BEHIND: reserve a paint slot before the frame,
+            // fill it after (so it sits under the frame + children). Inset bevels paint ON TOP of
+            // the allocated rect after the frame returns.
+            let reserve = if need_behind {
+                quote! { let __bg = ui.painter().add(egui::Shape::Noop); }
+            } else {
+                quote! {}
+            };
+            let behind = if need_behind {
+                behind_mesh(&s.base.gradient, &outset)
+            } else {
+                quote! {}
+            };
+            let inset_paint = bevel_calls(&inset);
+            let unsupported = inert_bindings(&reasons);
             quote! {
-                #frame.show(ui, |ui| {
-                    #class
-                    #children
-                });
+                {
+                    #reserve
+                    let __ir = #frame.show(ui, |ui| {
+                        #class
+                        #children
+                    });
+                    let __r = __ir.response.rect;
+                    #behind
+                    #inset_paint
+                    #unsupported
+                }
             }
         }
         "button" => emit_button(el, styled),
@@ -221,7 +299,7 @@ fn emit_button(el: &Element, styled: Option<&ElemStyles>) -> TokenStream2 {
             // Button fill/border/hover/active -> a SCOPED visuals override (widgets.{inactive,
             // hovered,active}). Text color -> RichText. Restore prior visuals after the call so
             // nothing leaks to sibling widgets. No runtime cascade — every value is a literal.
-            let overrides = button_visuals(s);
+            let mut overrides = button_visuals(s);
             let btn_label = match s.base.color {
                 Some(c) => {
                     let c = color_tokens(c);
@@ -233,13 +311,66 @@ fn emit_button(el: &Element, styled: Option<&ElemStyles>) -> TokenStream2 {
                 Some(h) => quote! { if __resp.clicked() { (#h)(); } },
                 None => quote! { let _ = __resp; },
             };
+
+            // box-shadow bevels, selected by the button's runtime interaction state (the CSS
+            // :active/:hover cascade already baked distinct stacks into s.active/s.hover/s.base).
+            let (base_i, base_o, mut reasons) = split_shadow(&s.base.box_shadow);
+            let (hover_i, _, _) = split_shadow(&s.hover.box_shadow);
+            let (active_i, _, _) = split_shadow(&s.active.box_shadow);
+            let has_shadow = !base_i.is_empty() || !hover_i.is_empty() || !active_i.is_empty();
+            if !base_o.is_empty() {
+                reasons.push(
+                    "outset box-shadow on button unsupported: no paint-behind slot for a widget"
+                        .to_string(),
+                );
+            }
+            if s.base.gradient.is_some() {
+                reasons.push(
+                    "gradient background on button unsupported: use a solid background-color"
+                        .to_string(),
+                );
+            }
+
+            let bevel = if has_shadow {
+                // Suppress egui's own button frame (stroke/rounding/grow) so only our bevel shows.
+                overrides.extend(quote! {
+                    ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                    ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+                    ui.visuals_mut().widgets.inactive.expansion = 0.0;
+                    ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                    ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
+                    ui.visuals_mut().widgets.hovered.expansion = 0.0;
+                    ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
+                    ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::ZERO;
+                    ui.visuals_mut().widgets.active.expansion = 0.0;
+                });
+                let base_b = bevel_calls(&base_i);
+                let hover_b = bevel_calls(&hover_i);
+                let active_b = bevel_calls(&active_i);
+                quote! {
+                    let __r = __resp.rect;
+                    if __resp.is_pointer_button_down_on() {
+                        #active_b
+                    } else if __resp.hovered() {
+                        #hover_b
+                    } else {
+                        #base_b
+                    }
+                }
+            } else {
+                quote! {}
+            };
+            let unsupported = inert_bindings(&reasons);
+
             quote! {
                 {
                     let __prev_visuals = ui.visuals().clone();
                     #overrides
                     let __resp = ui.button(#btn_label);
+                    #bevel
                     #click
                     *ui.visuals_mut() = __prev_visuals;
+                    #unsupported
                 }
             }
         }
@@ -273,9 +404,12 @@ fn emit_if(chain: &IfChain, ctx: &StyleCtx) -> TokenStream2 {
 
 fn container_frame(s: &ComputedStyle) -> TokenStream2 {
     let mut f = quote! { egui::Frame::new() };
+    // A gradient background is painted as a Mesh behind the frame, so skip Frame::fill here.
     if let Some(c) = s.background_color {
-        let c = color_tokens(c);
-        f = quote! { #f.fill(#c) };
+        if s.gradient.is_none() {
+            let c = color_tokens(c);
+            f = quote! { #f.fill(#c) };
+        }
     }
     if s.border_width.is_some() || s.border_color.is_some() {
         let w = s.border_width.unwrap_or(1.0);
@@ -353,6 +487,172 @@ fn color_tokens((r, g, b, a): Color) -> TokenStream2 {
     quote! { egui::Color32::from_rgba_unmultiplied(#r, #g, #b, #a) }
 }
 
+// --- Lab 3: box-shadow + gradient lowering ---------------------------------
+
+// Partition a box-shadow stack into what we can paint and what we cannot. inset+blur0 -> painted
+// INSIDE the rect (bevel edges); non-inset+blur0 -> painted BEHIND/outside; blur>0 -> unsupported
+// (an inert `let` binding with a reason, the Lab 2 convention). Returns (inset, outset, reasons).
+fn split_shadow(
+    layers: &Option<Vec<ShadowLayer>>,
+) -> (Vec<ShadowLayer>, Vec<ShadowLayer>, Vec<String>) {
+    let mut inset = Vec::new();
+    let mut outset = Vec::new();
+    let mut reasons = Vec::new();
+    let Some(layers) = layers else {
+        return (inset, outset, reasons);
+    };
+    for l in layers {
+        if l.blur != 0.0 {
+            reasons.push(format!(
+                "box-shadow blur ({}px) unsupported: egui has no blurred rect painter",
+                l.blur
+            ));
+            continue;
+        }
+        if l.spread != 0.0 {
+            reasons.push(format!(
+                "box-shadow spread ({}px) unsupported: bevel lowering is offset-only",
+                l.spread
+            ));
+            continue;
+        }
+        if l.inset {
+            inset.push(l.clone());
+        } else {
+            outset.push(l.clone());
+        }
+    }
+    (inset, outset, reasons)
+}
+
+// Paint inset bevel bands over `__r` (must be in scope). Each inset layer exposes a band of width
+// |ox| on the left(ox>0)/right(ox<0) edge and |oy| on the top(oy>0)/bottom(oy<0) edge. CSS paints
+// the FIRST-declared layer on top; egui paints last-submitted on top, so we submit in REVERSE
+// declaration order. spread is ignored (offset-only bevels; noted in Status).
+fn bevel_calls(layers: &[ShadowLayer]) -> TokenStream2 {
+    let mut out = TokenStream2::new();
+    for l in layers.iter().rev() {
+        let c = color_tokens(l.color);
+        let (ox, oy) = (l.ox, l.oy);
+        if ox > 0.0 {
+            out.extend(quote! {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + #ox, __r.bottom())),
+                    egui::CornerRadius::ZERO, #c);
+            });
+        } else if ox < 0.0 {
+            out.extend(quote! {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + #ox, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom())),
+                    egui::CornerRadius::ZERO, #c);
+            });
+        }
+        if oy > 0.0 {
+            out.extend(quote! {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + #oy)),
+                    egui::CornerRadius::ZERO, #c);
+            });
+        } else if oy < 0.0 {
+            out.extend(quote! {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + #oy),
+                        egui::pos2(__r.right(), __r.bottom())),
+                    egui::CornerRadius::ZERO, #c);
+            });
+        }
+    }
+    out
+}
+
+// Build the behind-the-content Mesh (`__mesh`) from a gradient (per-vertex colored quads) plus any
+// outset blur-0 shadows (solid rects offset outside `__r`), then drop it into the reserved `__bg`
+// slot. Assumes `__r`, `__bg`, `ui` in scope.
+fn behind_mesh(gradient: &Option<Gradient>, outset: &[ShadowLayer]) -> TokenStream2 {
+    let mut body = TokenStream2::new();
+    for l in outset {
+        let c = color_tokens(l.color);
+        let (ox, oy) = (l.ox, l.oy);
+        body.extend(quote! {
+            __mesh.add_colored_rect(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left() + #ox, __r.top() + #oy),
+                    egui::pos2(__r.right() + #ox, __r.bottom() + #oy)),
+                #c);
+        });
+    }
+    if let Some(g) = gradient {
+        body.extend(gradient_quads(g));
+    }
+    quote! {
+        let mut __mesh = egui::Mesh::default();
+        #body
+        ui.painter().set(__bg, __mesh);
+    }
+}
+
+// Emit the per-segment quad-building statements for a gradient over `__r` into `__mesh`. Vertical
+// dirs interpolate color down the y axis (full-width rows); horizontal down the x axis.
+fn gradient_quads(g: &Gradient) -> TokenStream2 {
+    let pts = gradient_points(g);
+    let horizontal = matches!(g.dir, GradientDir::LeftToRight | GradientDir::RightToLeft);
+    let mut out = TokenStream2::new();
+    for w in pts.windows(2) {
+        let (f0, c0) = w[0];
+        let (f1, c1) = w[1];
+        let c0 = color_tokens(c0);
+        let c1 = color_tokens(c1);
+        if horizontal {
+            out.extend(quote! {
+                {
+                    let __x0 = __r.left() + #f0 * __r.width();
+                    let __x1 = __r.left() + #f1 * __r.width();
+                    let __b = __mesh.vertices.len() as u32;
+                    __mesh.colored_vertex(egui::pos2(__x0, __r.top()), #c0);
+                    __mesh.colored_vertex(egui::pos2(__x1, __r.top()), #c1);
+                    __mesh.colored_vertex(egui::pos2(__x1, __r.bottom()), #c1);
+                    __mesh.colored_vertex(egui::pos2(__x0, __r.bottom()), #c0);
+                    __mesh.add_triangle(__b, __b + 1, __b + 2);
+                    __mesh.add_triangle(__b, __b + 2, __b + 3);
+                }
+            });
+        } else {
+            out.extend(quote! {
+                {
+                    let __y0 = __r.top() + #f0 * __r.height();
+                    let __y1 = __r.top() + #f1 * __r.height();
+                    let __b = __mesh.vertices.len() as u32;
+                    __mesh.colored_vertex(egui::pos2(__r.left(), __y0), #c0);
+                    __mesh.colored_vertex(egui::pos2(__r.right(), __y0), #c0);
+                    __mesh.colored_vertex(egui::pos2(__r.right(), __y1), #c1);
+                    __mesh.colored_vertex(egui::pos2(__r.left(), __y1), #c1);
+                    __mesh.add_triangle(__b, __b + 1, __b + 2);
+                    __mesh.add_triangle(__b, __b + 2, __b + 3);
+                }
+            });
+        }
+    }
+    out
+}
+
+// Unsupported declarations survive as inert `let` bindings (token streams carry no `//` comments),
+// visible in expanded.rs, underscore-prefixed so they never warn. The Lab 2 convention, reused.
+fn inert_bindings(reasons: &[String]) -> TokenStream2 {
+    let mut out = TokenStream2::new();
+    for (i, r) in reasons.iter().enumerate() {
+        let name = quote::format_ident!("_egui_rsx_unsupported_{}", i);
+        out.extend(quote! { let #name = #r; });
+    }
+    out
+}
+
 // --- CSS: parse + compile-time cascade -------------------------------------
 
 type Color = (u8, u8, u8, u8);
@@ -366,6 +666,43 @@ struct ComputedStyle {
     border_radius: Option<f32>,
     padding: Option<f32>,
     font_size: Option<f32>,
+    // Lab 3. `None` = property absent (inherit prior cascade); `Some(vec![])` = explicit `none`.
+    box_shadow: Option<Vec<ShadowLayer>>,
+    gradient: Option<Gradient>,
+}
+
+// One CSS `box-shadow` layer: `[inset] <ox> <oy> [blur] [spread] <color>`. XP/98 bevels are all
+// inset, blur 0, spread 0 — offsets alone carve the 1-2px light/dark edge bands.
+#[derive(Clone)]
+struct ShadowLayer {
+    inset: bool,
+    ox: f32,
+    oy: f32,
+    blur: f32,
+    spread: f32,
+    color: Color,
+}
+
+// A `linear-gradient(<dir>, <stop>, ...)`. Only axis-aligned (vertical/horizontal) directions;
+// any off-axis angle snaps to the nearest axis (documented limit). Multi-stop = stacked quads.
+#[derive(Clone)]
+enum GradientDir {
+    TopToBottom,
+    BottomToTop,
+    LeftToRight,
+    RightToLeft,
+}
+
+#[derive(Clone)]
+struct GradientStop {
+    color: Color,
+    pos: Option<f32>, // 0..=1; `None` = auto (endpoints default 0/1, interior interpolated)
+}
+
+#[derive(Clone)]
+struct Gradient {
+    dir: GradientDir,
+    stops: Vec<GradientStop>,
 }
 
 // Three interaction states baked per element. `hover`/`active` are the same cascade re-run with
@@ -553,6 +890,27 @@ fn apply(st: &mut ComputedStyle, name: &str, value: &str) {
                 st.background_color = Some(c);
             }
         }
+        // `background` shorthand: linear-gradient -> gradient (clears solid); else a solid color.
+        "background" => {
+            let v = value.trim();
+            if v.starts_with("linear-gradient") {
+                if let Some(g) = parse_linear_gradient(v) {
+                    st.gradient = Some(g);
+                    st.background_color = None;
+                }
+            } else if v == "none" {
+                st.gradient = None;
+                st.background_color = None;
+            } else if let Some(c) = parse_color(v) {
+                st.background_color = Some(c);
+                st.gradient = None;
+            }
+        }
+        "box-shadow" => {
+            if let Some(layers) = parse_box_shadow(value) {
+                st.box_shadow = Some(layers);
+            }
+        }
         "color" => {
             if let Some(c) = parse_color(value) {
                 st.color = Some(c);
@@ -586,9 +944,13 @@ fn apply(st: &mut ComputedStyle, name: &str, value: &str) {
     }
 }
 
-// `#rgb`, `#rrggbb`, `#rrggbbaa`. Alpha defaults to 255.
+// `#rgb`, `#rrggbb`, `#rrggbbaa`, or one of the named colors xp.css uses. Alpha defaults to 255.
 fn parse_color(s: &str) -> Option<Color> {
-    let h = s.trim().strip_prefix('#')?;
+    let s = s.trim();
+    if let Some(c) = named_color(s) {
+        return Some(c);
+    }
+    let h = s.strip_prefix('#')?;
     let byte = |x: &str| u8::from_str_radix(x, 16).ok();
     match h.len() {
         3 => {
@@ -608,6 +970,19 @@ fn parse_color(s: &str) -> Option<Color> {
     }
 }
 
+// The subset of CSS named colors xp.css/98.css reference. Everything else must be hex.
+fn named_color(s: &str) -> Option<Color> {
+    Some(match s {
+        "white" => (255, 255, 255, 255),
+        "black" => (0, 0, 0, 255),
+        "grey" | "gray" => (128, 128, 128, 255),
+        "silver" => (192, 192, 192, 255),
+        "lightblue" => (173, 216, 230, 255),
+        "transparent" => (0, 0, 0, 0),
+        _ => return None,
+    })
+}
+
 fn parse_px(s: &str) -> Option<f32> {
     s.trim().trim_end_matches("px").trim().parse().ok()
 }
@@ -624,6 +999,179 @@ fn parse_border(s: &str) -> (Option<f32>, Option<Color>) {
         }
     }
     (width, color)
+}
+
+// Split on top-level commas only (parens protect nested lists like `rgb(a,b,c)` or gradient
+// stops). Used by both the box-shadow layer list and the gradient stop list.
+fn split_top_commas(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for ch in s.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            ')' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+// `[inset] <ox> <oy> [blur] [spread] <color>` per comma-separated layer. `none` -> empty stack.
+// blur/spread are captured but only enforced at lowering time (blur > 0 is unsupported -> inert).
+fn parse_box_shadow(value: &str) -> Option<Vec<ShadowLayer>> {
+    let v = value.trim();
+    if v == "none" {
+        return Some(vec![]);
+    }
+    let mut layers = Vec::new();
+    for part in split_top_commas(v) {
+        let mut inset = false;
+        let mut nums: Vec<f32> = Vec::new();
+        let mut color: Option<Color> = None;
+        for tok in part.split_whitespace() {
+            if tok == "inset" {
+                inset = true;
+            } else if let Some(px) = parse_px(tok) {
+                nums.push(px);
+            } else if let Some(c) = parse_color(tok) {
+                color = Some(c);
+            }
+        }
+        if nums.len() < 2 {
+            continue; // need at least ox, oy
+        }
+        layers.push(ShadowLayer {
+            inset,
+            ox: nums[0],
+            oy: nums[1],
+            blur: nums.get(2).copied().unwrap_or(0.0),
+            spread: nums.get(3).copied().unwrap_or(0.0),
+            color: color.unwrap_or((0, 0, 0, 255)),
+        });
+    }
+    Some(layers)
+}
+
+fn parse_linear_gradient(v: &str) -> Option<Gradient> {
+    let inner = v
+        .trim()
+        .strip_prefix("linear-gradient")?
+        .trim()
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let parts = split_top_commas(inner);
+    if parts.len() < 2 {
+        return None;
+    }
+    // First part is a direction only if it is not itself a color stop.
+    let (dir, stop_parts): (GradientDir, &[String]) = match parse_gradient_dir(&parts[0]) {
+        Some(d) => (d, &parts[1..]),
+        None => (GradientDir::TopToBottom, &parts[..]),
+    };
+    let mut stops = Vec::new();
+    for p in stop_parts {
+        let toks: Vec<&str> = p.split_whitespace().collect();
+        let color = parse_color(toks.first()?)?;
+        let pos = toks
+            .get(1)
+            .and_then(|t| t.strip_suffix('%'))
+            .and_then(|n| n.trim().parse::<f32>().ok())
+            .map(|x| x / 100.0);
+        stops.push(GradientStop { color, pos });
+    }
+    if stops.len() < 2 {
+        return None;
+    }
+    Some(Gradient { dir, stops })
+}
+
+fn parse_gradient_dir(s: &str) -> Option<GradientDir> {
+    let s = s.trim();
+    match s {
+        "to bottom" | "180deg" => return Some(GradientDir::TopToBottom),
+        "to top" | "0deg" => return Some(GradientDir::BottomToTop),
+        "to right" | "90deg" => return Some(GradientDir::LeftToRight),
+        "to left" | "270deg" => return Some(GradientDir::RightToLeft),
+        _ => {}
+    }
+    // Any other explicit angle: snap to the nearest axis (vertical/horizontal support only).
+    let a = s.strip_suffix("deg")?.trim().parse::<f32>().ok()?;
+    let a = ((a % 360.0) + 360.0) % 360.0;
+    Some(if a < 45.0 || a >= 315.0 {
+        GradientDir::BottomToTop
+    } else if a < 135.0 {
+        GradientDir::LeftToRight
+    } else if a < 225.0 {
+        GradientDir::TopToBottom
+    } else {
+        GradientDir::RightToLeft
+    })
+}
+
+// Resolve every stop's position (fill auto endpoints + interior gaps) and clamp to non-decreasing,
+// then re-express as a fraction along the VISUAL axis (top->bottom / left->right) so the mesh
+// builder is direction-agnostic. Returns points sorted by visual fraction.
+fn gradient_points(g: &Gradient) -> Vec<(f32, Color)> {
+    let n = g.stops.len();
+    let mut pos: Vec<Option<f32>> = g.stops.iter().map(|s| s.pos).collect();
+    if pos[0].is_none() {
+        pos[0] = Some(0.0);
+    }
+    if pos[n - 1].is_none() {
+        pos[n - 1] = Some(1.0);
+    }
+    let mut i = 0;
+    while i < n {
+        if pos[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let start = i - 1;
+        let sv = pos[start].unwrap();
+        let mut j = i;
+        while pos[j].is_none() {
+            j += 1;
+        }
+        let ev = pos[j].unwrap();
+        let gap = (j - start) as f32;
+        for k in i..j {
+            pos[k] = Some(sv + (ev - sv) * ((k - start) as f32) / gap);
+        }
+        i = j;
+    }
+    let reversed = matches!(g.dir, GradientDir::BottomToTop | GradientDir::RightToLeft);
+    let mut maxp = 0.0f32;
+    let mut pts: Vec<(f32, Color)> = g
+        .stops
+        .iter()
+        .enumerate()
+        .map(|(k, s)| {
+            let mut p = pos[k].unwrap();
+            if p < maxp {
+                p = maxp;
+            } else {
+                maxp = p;
+            }
+            let vf = if reversed { 1.0 - p } else { p };
+            (vf, s.color)
+        })
+        .collect();
+    pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    pts
 }
 
 // --- shared helpers --------------------------------------------------------

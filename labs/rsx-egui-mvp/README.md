@@ -122,6 +122,59 @@ The unstyled `view` (no header) takes the exact Lab 1 emission path (`Frame::gro
 `ui.label`), so screenshots 01/02/03 stay byte-identical — the styled path is gated on
 `StyleCtx::styles.is_some()`.
 
+## Lab 3 — XP/Luna look (`box-shadow` bevels + `linear-gradient`)
+
+Two new properties, lowered to painter calls (egui `Frame` has one shadow + one stroke, so the
+XP/98 multi-layer bevels can't be Frame fields). Same compile-time cascade as Lab 2 — every value
+is a baked literal. Driven by `demo/xp.css`; the scene is `demo/src/lib.rs::view_xp`.
+
+| property | lowering |
+|---|---|
+| `box-shadow: [inset] <ox> <oy> [blur] [spread] <color>, ...` (inset, blur 0) | `ui.painter().rect_filled` 1-2px edge bands INSIDE the allocated rect, submitted in **reverse** declaration order (CSS paints first-declared on top; egui paints last-submitted on top) |
+| `box-shadow` (non-inset, blur 0) on a container | solid rects offset outside the rect, drawn into a reserved paint slot BEHIND the frame |
+| `box-shadow` blur > 0, spread ≠ 0, outset-on-button, gradient-on-button | unsupported → inert `let _egui_rsx_unsupported_N = "<reason>";` binding (Lab 1 convention) |
+| `background: linear-gradient(<dir>, <stop>%, ...)` (vertical/horizontal) | an `egui::Mesh` of per-vertex-colored quads (one quad per stop pair) set into a reserved slot behind the frame |
+
+Bevel edge direction: `inset 1px 1px` exposes a band on the **top+left** edges; `inset -1px -1px`
+on **bottom+right**. A raised button is light top-left / dark bottom-right; `:active` swaps the
+colors (sunken). The button picks its bevel stack from the egui `Response` at render time
+(`is_pointer_button_down_on()` → `:active`, `hovered()` → `:hover`, else base), since the compile-
+time cascade already baked a distinct stack into each of `s.base`/`s.hover`/`s.active`.
+
+Gradient direction: `180deg`/`to bottom` → top-to-bottom, `0deg`/`to top`, `90deg`/`to right`,
+`270deg`/`to left`; any other angle snaps to the nearest axis (vertical/horizontal only). Stops with
+`%` positions honored; auto positions default endpoints to 0/1 and interpolate interior gaps.
+
+Every rule in `demo/xp.css` carries a comment naming the xp.css selector (and expanded CSS variable)
+it came from, so the translation is auditable line by line.
+
+### Gotchas hit in Lab 3
+
+16. **`Frame` can't carry the XP look, so box-shadow is painter calls around the allocated rect.**
+    egui `Frame` has exactly one shadow and one stroke. The 98/XP bevel is a 4-layer inset stack.
+    Lowering: `Frame::show` returns `InnerResponse`; take `.response.rect` and paint 1-2px edge
+    bands with `ui.painter().rect_filled(..)` after the frame returns (inside/on top for insets).
+17. **Paint-behind needs a reserved index.** A gradient background must sit *under* the content, but
+    egui paints in submission order and you don't know the rect until after `Frame::show`. Reserve a
+    slot with `let __bg = ui.painter().add(egui::Shape::Noop);` BEFORE the frame, then
+    `ui.painter().set(__bg, mesh)` after — the same trick `Frame` uses internally for its own fill.
+18. **CSS shadow z-order is reverse of egui's.** CSS renders the first-declared box-shadow layer on
+    top; egui renders the last-submitted shape on top. So bevel layers are submitted in reverse
+    declaration order — the outer 1px layer lands on top of the inner 2px layer, giving the correct
+    2-tone edge.
+19. **Gradient = `Mesh` with `colored_vertex`.** `epaint::Mesh::colored_vertex(pos, color)` +
+    `add_triangle` builds per-vertex-colored quads (uv defaults to `WHITE_UV`, so no texture). One
+    quad per consecutive stop pair; `Shape::Mesh(Arc<Mesh>)` and `Mesh: Into<Shape>` so
+    `painter().set(idx, mesh)` just works.
+20. **Suppress egui's own button frame before painting a bevel.** A styled button with box-shadow
+    zeroes `widgets.{inactive,hovered,active}.{bg_stroke, corner_radius, expansion}` in the scoped
+    visuals override, so only the hand-painted bevel shows and the rect doesn't grow on hover
+    (`expansion`) and misalign the bands.
+21. **Held-press screenshot needs raw pointer events.** `Node::click()` sends down+up in one call,
+    so it never leaves the button `:active`. For `08-xp-pressed.png` the test sends
+    `PointerMoved(center)` + `PointerButton { pressed: true }` (no release) and renders that frame,
+    where `is_pointer_button_down_on()` is true and the sunken bevel paints.
+
 ## Running
 
 ```
@@ -151,6 +204,9 @@ changed.
 | `screenshots/03-if-branch.png` | `count: 3`, plus the `high` label from the `if count > 2` branch |
 | `screenshots/04-styled.png` | Lab 2 styled view: `#ece9d8` panel, `#0054e3` border, white-on-blue `.title`, `#333` labels, `#f0f0ea` button |
 | `screenshots/05-styled-hover.png` | button hovered → fill repaints `#f0f0ea` → `#fff7e0` (egui_kittest `Node::hover()` works) |
+| `screenshots/06-xp-window.png` | Lab 3 XP window: Luna blue vertical-gradient title bar, raised bevel `OK` button, etched groupbox |
+| `screenshots/07-xp-hover.png` | `OK` button hovered (fill lifts `#dfdfdf` → `#e8e8e0`) |
+| `screenshots/08-xp-pressed.png` | `OK` button held down → bevel inverts (sunken): light now bottom-right, dark top-left |
 
 `04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
 pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the
