@@ -141,7 +141,9 @@ fn ground_grab_is_unchanged_by_the_air_case() {
 fn command_latch_freezes_then_explodes_on_the_timer_frame() {
     let t = falcon_tune();
     // timer 2: frozen (no boom) on step 1, explode on step 2 (resolve_grab decrements once/step).
-    let c1 = step(&command_latch(2, 40.0), &[&IDLE, &IDLE], &t);
+    let mut latched = command_latch(2, 40.0);
+    latched.fighters[0].air_jumps = 0; // spent before the dive: proves the connect restores it
+    let c1 = step(&latched, &[&IDLE, &IDLE], &t);
     assert_eq!(
         c1.fighters[0].state,
         CharState::GrabHold,
@@ -157,8 +159,22 @@ fn command_latch_freezes_then_explodes_on_the_timer_frame() {
     let c2 = step(&c1, &[&IDLE, &IDLE], &t);
     assert_eq!(
         c2.fighters[0].state,
-        CharState::Helpless,
-        "attacker special-falls after the boom"
+        CharState::Air,
+        "a CONNECTED dive flips away actionable, not Helpless (that's the whiff)"
+    );
+    assert!(
+        c2.fighters[0].vel.y < 0.0,
+        "flyaway hop rises, vel.y={}",
+        c2.fighters[0].vel.y
+    );
+    assert!(
+        c2.fighters[0].vel.x < 0.0,
+        "flyaway drifts away from the facing (facing 1.0), vel.x={}",
+        c2.fighters[0].vel.x
+    );
+    assert_eq!(
+        c2.fighters[0].air_jumps, t.max_air_jumps as u8,
+        "the air jump restores on a successful dive"
     );
     assert!(!c2.fighters[0].dive_latch, "latch flag cleared");
     assert_eq!(c2.fighters[1].state, CharState::Launched, "victim launched");

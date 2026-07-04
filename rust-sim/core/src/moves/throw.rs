@@ -55,6 +55,11 @@ pub(crate) const KNOCKDOWN_LOCK: i64 = 6; // floored frames before any getup opt
 /// read as a hug, short enough to be a real move. NOT escapable (no mash chips it).
 pub(crate) const CMD_LATCH_FRAMES: i64 = 34;
 
+/// Backward drift (px/s) of the attacker's post-explosion flyaway flip -- up at `airjump_v`,
+/// away from the facing at this. Enough to visibly flip off the victim, small next to
+/// `air_speed` (~600) so it never reads as a launch.
+pub(crate) const CMD_FLYAWAY_X: f32 = 160.0;
+
 // Direction-only throw select: the grabber's stick alone picks + fires the throw, no button.
 pub(crate) const THROW_DEFLECT_THRESH: f32 = 0.4; // stick magnitude that counts as a throw pick
 pub(crate) const GRAB_HOLD_GRACE: i64 = 3; // frames of a fresh hold where the stick is ignored --
@@ -257,13 +262,19 @@ pub(crate) fn resolve_grab(
                 v.ground_plat = -1;
                 v.grab_link = -1;
                 v.grab_timer = 0;
-                // attacker: special-fall (Helpless), like every up-B that ends airborne.
-                g.state = CharState::Helpless;
+                // attacker: a CONNECTED dive is the one up-B ending that is NOT special-fall --
+                // in every game this move appears in, landing the grab flips you away actionable
+                // with your recovery restored. Air (not Helpless), an airjump-height flyaway
+                // hop away from the facing, and the air jump back. The WHIFF path (SpecialU
+                // running out with no catch) still falls to Helpless in `za_warudo`.
+                g.state = CharState::Air;
                 g.frame = 0;
                 g.grab_link = -1;
                 g.grab_timer = 0;
                 g.dive_latch = false;
-                g.vel = Vector2::ZERO;
+                g.vel = Vector2::new(-g.facing * CMD_FLYAWAY_X, t.airjump_v);
+                g.air_jumps = t.max_air_jumps as u8;
+                g.air_dodges = t.max_air_dodges as u8;
                 return Some(g.pos); // the shell paints the cheesy fireball at the pair
             }
             return None;
