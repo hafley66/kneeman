@@ -5,10 +5,10 @@ edition = "2021"
 publish = false
 
 [dependencies]
-egui = "=0.35.0"
+egui = "=0.33.3"
 egui-rsx-macro = { path = "../macro" }
 
 [dev-dependencies]
 # wgpu -> Metal headless renderer on this mac; snapshot -> image/png plumbing.
-egui_kittest = { version = "=0.35.0", features = ["wgpu", "snapshot"] }
+egui_kittest = { version = "=0.33.3", features = ["wgpu", "snapshot"] }
 image = { version = "=0.25.10", features = ["png"] }
