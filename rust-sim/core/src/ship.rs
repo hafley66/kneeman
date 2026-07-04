@@ -1,28 +1,31 @@
 //! The parked ship (plans/lovers-ship.md): who's steering this frame (helm aim + throttle) and
 //! the booster exhaust knockback volume. Split out of `lib.rs` (R5).
 
-use crate::state::airborne;
 use crate::{hurtbox, stage, CharState, InputFrame, SimState, Tune, Vector2};
 
-/// Helm: the hull is a station. The lowest-index fighter standing ON the ship
-/// (ground_ink == SHIP_SLOT) with a deflected c-stick pilots this frame: c-stick direction is
-/// desired travel, deflection is throttle. Aim survives idle frames (the engine marker stays
-/// where you left it); thrust does not. Runs before the FSM phase so the exhaust and the
-/// za_warudo Strong-lane gate both see this frame's steering.
+/// Helm: the hull's ONE station (plans/lovers-ship.md "v3 simplification"), not the hull surface
+/// -- only the fighter SEATED there (`Fighter.station >= 0`; occupying is `station::occupy`, gated
+/// on interact-in-reach) pilots this frame. A groundling merely standing on the hull is not seated
+/// and never steers (keeps smashes instead, the za_warudo Strong lane). Attack = boost: the
+/// c-stick is AIM ONLY now (sticky -- survives idle frames, the engine marker stays where you left
+/// it), and thrust is 1.0 while the seated pilot holds attack, 0.0 otherwise (thrust does not
+/// survive idle frames, unlike aim). Runs before the FSM phase so the exhaust below sees this
+/// frame's steering. At most one fighter can ever be seated (one station, `occupy`'s one-rider
+/// check), so the first stationed rider found is THE pilot -- no priority tie-break needed.
 pub(crate) fn steer_from_riders(n: &mut SimState, np: usize, inputs: &[&InputFrame]) {
     n.helm.thrust = 0.0;
     for p in 0..np {
-        let f = &n.fighters[p];
-        if airborne(f.state) || f.ground_ink != stage::SHIP_SLOT as i8 {
+        if n.fighters[p].station < 0 {
             continue;
         }
         let c = Vector2::new(inputs[p].cx, inputs[p].cy);
         let len = c.length();
-        if len < 0.4 {
-            continue;
+        if len >= 0.4 {
+            n.helm.aim = c / len; // aim only: sticky, no thrust from the stick anymore
         }
-        n.helm.aim = c / len;
-        n.helm.thrust = len.min(1.0);
+        if inputs[p].attack || inputs[p].attack_held {
+            n.helm.thrust = 1.0; // attack IS the boost while seated
+        }
         break;
     }
 }

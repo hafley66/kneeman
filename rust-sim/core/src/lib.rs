@@ -191,9 +191,9 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     maybe_spawn_item(&mut n, t);
     let np = (n.active as usize).min(inputs.len());
 
-    // helm: who's piloting the parked ship this frame (c-stick steer from whoever stands on the
-    // hull). Runs before the FSM phase so the exhaust below and the za_warudo Strong-lane gate
-    // both see this frame's steering.
+    // helm: who's piloting the parked ship this frame (c-stick aims, attack thrusts -- only the
+    // fighter SEATED at the station, `Fighter.station >= 0`; plans/lovers-ship.md "v3
+    // simplification"). Runs before the FSM phase so the exhaust below sees this frame's steering.
     steer_from_riders(&mut n, np, inputs);
 
     // Phase 1: each fighter's FSM scans its raw input and emits a pure "next action" (Act). The input

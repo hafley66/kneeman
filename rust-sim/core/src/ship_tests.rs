@@ -42,6 +42,19 @@ fn crewed() -> (SimState, Tune) {
     (s, t)
 }
 
+/// Fighter 0 seated at the ship's one station (spawn + an attack-press occupy); fighter 1 parked
+/// on the main stage. The occupy press itself never leaks into a steer/thrust read: `station` is
+/// still -1 when `ship::steer_from_riders` runs at the top of THIS same step (steer runs before
+/// the FSM phase that actuates `Act::Occupy`), so the seat only starts piloting next frame.
+fn seated() -> (SimState, Tune) {
+    let (mut s, t) = crewed();
+    spawn_station(&mut s, 0).expect("station seeds next to the hull");
+    let attack = InputFrame { attack: true, ..IDLE };
+    s = step(&s, &[&attack, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, 0, "seated for the steer/thrust tests");
+    (s, t)
+}
+
 #[test]
 fn hull_is_enterable_terrain() {
     // dropped over the center: falls THROUGH the top hatch and lands inside the bowl.
@@ -61,27 +74,63 @@ fn hull_is_enterable_terrain() {
 }
 
 #[test]
-fn deckhand_cstick_steers_not_smashes() {
+fn groundling_on_hull_smashes_not_steers() {
+    // v3 simplification (plans/lovers-ship.md): the gate is OCCUPYING the seat, not standing on
+    // the hull. A fighter merely settled on the hull surface (never interacted with the station)
+    // keeps its Strong lane and never pilots the ship.
     let (mut s, t) = crewed();
-    let steer = InputFrame { cx: 1.0, ..IDLE };
-    s = step(&s, &[&steer, &IDLE], &t);
-    assert!((s.helm.aim - Vector2::new(1.0, 0.0)).length() < 1e-4);
-    assert!((s.helm.thrust - 1.0).abs() < 1e-4);
-    // the flick routed to the helm, not the Strong lane: no smash comes out
+    let flick = InputFrame { cx: 1.0, ..IDLE };
+    s = step(&s, &[&flick, &IDLE], &t);
+    assert_eq!(s.helm.thrust, 0.0, "standing on the hull alone does not steer");
+    let mut smashed = false;
     for _ in 0..20 {
         s = step(&s, &[&IDLE, &IDLE], &t);
-        assert!(
-            !matches!(
-                s.fighters[0].state,
-                CharState::Fsmash | CharState::Usmash | CharState::Dsmash
-            ),
-            "helm flick must not smash, got {:?}",
-            s.fighters[0].state
-        );
+        smashed |= s.fighters[0].state == CharState::Fsmash;
     }
-    // throttle dies with the stick, aim is sticky (the engine marker stays put)
+    assert!(smashed, "off the seat, standing on the hull still buys a smash");
+}
+
+#[test]
+fn seated_cstick_aims_without_thrust() {
+    // Seated: the c-stick is AIM ONLY now (sticky -- survives an idle frame). No thrust from the
+    // stick alone; that is attack's job (see `seated_attack_thrusts`).
+    let (mut s, t) = seated();
+    let steer = InputFrame { cx: 1.0, ..IDLE };
+    s = step(&s, &[&steer, &IDLE], &t);
+    assert!(
+        (s.helm.aim - Vector2::new(1.0, 0.0)).length() < 1e-4,
+        "c-stick sets the aim"
+    );
+    assert_eq!(s.helm.thrust, 0.0, "c-stick alone no longer thrusts");
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    assert!(
+        (s.helm.aim - Vector2::new(1.0, 0.0)).length() < 1e-4,
+        "aim is sticky: survives the idle frame"
+    );
     assert_eq!(s.helm.thrust, 0.0);
-    assert!((s.helm.aim - Vector2::new(1.0, 0.0)).length() < 1e-4);
+}
+
+#[test]
+fn seated_attack_thrusts() {
+    // Attack = the boost while seated. Aim is set by an earlier c-stick flick and held; the
+    // attack press/hold is what drives thrust to 1.0, and thrust drops the instant it's released
+    // (it does not survive an idle frame the way aim does).
+    let (mut s, t) = seated();
+    let aim_in = InputFrame { cx: 1.0, ..IDLE };
+    s = step(&s, &[&aim_in, &IDLE], &t);
+    let boost = InputFrame {
+        attack: true,
+        attack_held: true,
+        ..IDLE
+    };
+    s = step(&s, &[&boost, &IDLE], &t);
+    assert_eq!(s.helm.thrust, 1.0, "attack while seated is the boost");
+    assert!(
+        (s.helm.aim - Vector2::new(1.0, 0.0)).length() < 1e-4,
+        "aim held from the earlier flick"
+    );
+    s = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(s.helm.thrust, 0.0, "thrust dies immediately on release");
 }
 
 #[test]
@@ -101,15 +150,22 @@ fn groundling_cstick_never_steers() {
 
 #[test]
 fn booster_blasts_down_the_exhaust() {
-    let (mut s, t) = crewed();
-    // victim hovers at the LEFT rim, outside the hull — dead center of the exhaust
-    // sector once the pilot steers RIGHT (flame out the back).
+    let (mut s, t) = seated();
+    // aim RIGHT first (flame out the back, left) -- a separate frame from the boost so the
+    // victim's position below isn't perturbed by an extra gravity frame first.
+    let aim_in = InputFrame { cx: 1.0, ..IDLE };
+    s = step(&s, &[&aim_in, &IDLE], &t);
+    // victim hovers at the LEFT rim, outside the hull — dead center of the exhaust sector.
     s.fighters[1].pos = Vector2::new(SHIP_HOME.x - SHIP_R - 60.0, SHIP_HOME.y);
     s.fighters[1].vel = Vector2::ZERO;
     s.fighters[1].state = CharState::Air;
     s.fighters[1].ground_plat = -1;
-    let steer = InputFrame { cx: 1.0, ..IDLE };
-    s = step(&s, &[&steer, &IDLE], &t);
+    let boost = InputFrame {
+        attack: true,
+        attack_held: true,
+        ..IDLE
+    };
+    s = step(&s, &[&boost, &IDLE], &t);
     let v = &s.fighters[1];
     assert_eq!(v.state, CharState::Launched, "exhaust launches");
     assert_eq!(v.hitstun, t.booster_stun);
@@ -122,7 +178,8 @@ fn booster_blasts_down_the_exhaust() {
 
 #[test]
 fn idle_engine_does_not_blast() {
-    let (mut s, t) = crewed();
+    // Seated but not pressing attack: no thrust, no blast.
+    let (mut s, t) = seated();
     s.fighters[1].pos = Vector2::new(SHIP_HOME.x - SHIP_R - 60.0, SHIP_HOME.y);
     s.fighters[1].vel = Vector2::ZERO;
     s.fighters[1].state = CharState::Air;

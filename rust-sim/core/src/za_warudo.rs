@@ -66,8 +66,6 @@ struct Reads {
     c_edge: bool,
     /// held item is an aiming item -- it claims the c-stick as its gun sight
     aims_held: bool,
-    /// grounded on the ship's hull slot -- c-stick is the helm, not a smash/aerial macro
-    at_helm: bool,
     /// empty-handed with an AC core badge -- c-stick is the arm-gun trigger
     ac_armed: bool,
 }
@@ -89,7 +87,6 @@ impl Reads {
             c_edge: c_deflected && !n.cstick_held,
             aims_held: n.holding >= 0
                 && crate::item::item_logic(items[n.holding as usize].kind).aims,
-            at_helm: !airborne(n.state) && n.ground_ink == crate::stage::SHIP_SLOT as i8,
             ac_armed: n.holding < 0 && n.has_badge(Badge::AcCore),
         }
     }
@@ -239,11 +236,13 @@ pub(crate) fn reduce_next_state(
     // armed (plans/body-bus.md step 7) — the stick is the gun sight, not a macro.
     // holding ANY item, the c-stick is never a smash macro: aiming items use it as the
     // sight, everything else c-flicks a THROW in that direction (Smash smash-throw).
-    // standing on the ship's hull, the c-stick is the HELM (station tradeoff: crew keep
-    // tilts and jabs, trade smashes for the engine — see the steer pass in step()).
+    // a SEATED station pilot never reaches this arm at all -- `n.station >= 0` freezes the
+    // whole FSM into `stationed_step` above, before the buffer/lane code below ever runs, so
+    // a groundling merely standing on the hull (not seated) keeps smashes (plans/lovers-ship.md
+    // "v3 simplification": the gate is occupancy, not standing).
     // an attached AC core claims the empty-handed c-stick as its arm-gun trigger (a held
     // item's own c-stick semantics still win — hands beat shoulders).
-    if r.c_edge && n.holding < 0 && !r.at_helm && !r.ac_armed {
+    if r.c_edge && n.holding < 0 && !r.ac_armed {
         if airborne(n.state) || n.state == CharState::JumpSquat {
             n.record(Lane::Aerial, Action::Aerial, r.c, t);
         } else {
@@ -354,7 +353,6 @@ pub(crate) fn reduce_next_state(
     // shoots — a mech strafes and fires; only stun/grab shut the trigger off.
     if act == Act::None
         && r.ac_armed
-        && !r.at_helm
         && r.c_deflected
         && n.arm_cd == 0
         && n.hitstun == 0
