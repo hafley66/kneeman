@@ -151,3 +151,107 @@ pub fn view_xp_pseudo(ui: &mut egui::Ui) {
         }
     }
 }
+
+// ===========================================================================
+// Lab 6: components.
+//
+// A component is a plain function following a fixed convention, so the macro can lower
+// `<XpButton label="OK" />` to `xp_button(ui, XpButtonProps { label: "OK", ..Default::default() },
+// |_ui: &mut egui::Ui| {})` without any runtime crate. Convention:
+//
+//   fn name:    <PascalCase>  -> snake_case function name  (XpButton -> xp_button)
+//   props type: <PascalCase> + "Props"                     (XpButton -> XpButtonProps)
+//   signature:  fn name(ui: &mut egui::Ui, props: NameProps, children: impl FnOnce(&mut egui::Ui))
+//
+// The Props struct MUST impl Default so unspecified fields fall back. Children render via the
+// trailing FnOnce closure; the macro emits it as `|_ui: &mut egui::Ui| { ...children stmts... }`
+// (named `_ui` when there are no children, plain `ui` when there are). Inside a component's own
+// egui_rsx! block, splice children with a raw expr `{ children(ui) }` -- the macro lowers that to
+// `children(ui);` as a statement inside whatever Frame closure wraps it.
+//
+// Field values pass through VERBATIM. The macro never injects `.into()`, so Props field types
+// must match what the user wrote at the call site. `label: "OK"` (a `&'static str` literal in
+// rsx) requires `label: &'static str` in the Props struct; for owned `String`, the user writes
+// `label: { "OK".to_string() }` explicitly. No silent conversions.
+// ===========================================================================
+
+/// Top-level window chrome: Luna-gradient title bar (`.title-bar`) + body container
+/// (`.window-body`). Children render inside the body. The title text is a string literal prop
+/// (`&'static str`) to avoid per-frame allocation.
+#[derive(Default)]
+pub struct XpWindowProps {
+    pub title: &'static str,
+}
+
+pub fn xp_window(
+    ui: &mut egui::Ui,
+    props: XpWindowProps,
+    children: impl FnOnce(&mut egui::Ui),
+) {
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "window",
+            div { class: "title-bar",
+                label { class: "title-text", "{props.title}" }
+            }
+            div { class: "window-body",
+                { children(ui) }
+            }
+        }
+    }
+}
+
+/// XP-styled button. Pure presentational for Lab 6 slice 1 (no onclick prop yet); click
+/// interactivity lands with the `#[component]` attribute in a later slice.
+#[derive(Default)]
+pub struct XpButtonProps {
+    pub label: &'static str,
+}
+
+pub fn xp_button(
+    ui: &mut egui::Ui,
+    props: XpButtonProps,
+    _children: impl FnOnce(&mut egui::Ui),
+) {
+    egui_rsx! {
+        stylesheet: "xp.css",
+        button { "{props.label}" }
+    }
+}
+
+/// Fieldset-style group box (`.groupbox`) with an etched 2-tone border + caption (`.legend`).
+/// Children render after the legend in source order.
+#[derive(Default)]
+pub struct XpGroupBoxProps {
+    pub legend: &'static str,
+}
+
+pub fn xp_group_box(
+    ui: &mut egui::Ui,
+    props: XpGroupBoxProps,
+    children: impl FnOnce(&mut egui::Ui),
+) {
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "groupbox",
+            label { class: "legend", "{props.legend}" }
+            { children(ui) }
+        }
+    }
+}
+
+/// Component scene (Lab 6). The same visual shape as `view_xp` (window + title bar + button +
+/// groupbox) but composed from the three `Xp*` components above instead of inlined rsx. Proves
+/// the macro lowers `<XpWindow>...</XpWindow>` to plain function calls, that children flow via
+/// the trailing FnOnce closure, and that nested components (XpGroupBox inside XpWindow) compose.
+pub fn view_components(ui: &mut egui::Ui) {
+    egui_rsx! {
+        stylesheet: "xp.css",
+        XpWindow { title: "Component scene",
+            XpGroupBox { legend: "Buttons",
+                XpButton { label: "OK" }
+                XpButton { label: "Cancel" }
+            }
+        }
+    }
+}

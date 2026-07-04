@@ -424,6 +424,103 @@ test asserts >30 pure-black pixels (the ::after checkmark) AND >10 `#0a0a0a` pix
     circuits on the empty ComputedStyle. So adding pseudo support to `emit_element` doesn't
     change the output for elements without pseudo rules — screenshots 01-09 stay byte-identical.
 
+## Lab 6 — components (`<PascalCase />` invocation)
+
+Closes the `compile_error!` from Labs 1-5. dioxus-rsx parses an UppercaseIdent path followed by
+`{ ... }` as a `BodyNode::Component`; Lab 6 finally lowers it. A component is a plain function
+following a fixed naming convention so the macro can emit a call without any runtime crate
+(no `Properties` trait, no `VComponent`, no virtual-dom reconciliation).
+
+### Convention
+
+```
+    DEFINITION                          INVOCATION (rsx)
+    ----------                          ----------------
+    #[derive(Default)]                  egui_rsx! {
+    struct XpButtonProps {                stylesheet: "xp.css",
+        pub label: &'static str,          XpWindow { title: "Demo",
+    }                                       XpGroupBox { legend: "Buttons",
+    fn xp_button(                              XpButton { label: "OK" }
+        ui: &mut egui::Ui,                  }
+        props: XpButtonProps,             }
+        _children: impl FnOnce(&mut egui::Ui),
+    ) { ... }                           }
+```
+
+| step | what the macro emits |
+|---|---|
+| name | `<PascalCase>` → snake_case fn (`XpButton` → `xp_button`) + `<PascalCase>Props` type |
+| fields | `name: value` pairs become struct-literal initializers; values pass through verbatim (no `.into()`) |
+| spread | `..expr` (the dioxus spread syntax) replaces `..Default::default()` for pre-built props |
+| default | absent fields get `..Default::default()` so `Props` MUST impl Default |
+| children | trailing `\|ui: &mut egui::Ui\| { ...children stmts... }` closure |
+| empty children | same closure shape, body is `{}` |
+| `key:` | reserved (dioxus reconciliation hook); silently dropped since egui-rsx has no runtime vdom |
+| quoted names (`"data-x": ...`) | `compile_error!` — can't map a string to a Rust field name |
+
+Inside a component's own egui_rsx! block, splice children with a raw expr `{ children(ui) }` —
+the macro lowers that to a single `children(ui);` statement inside whatever Frame closure wraps
+it. Edition-2021 disjoint captures mean the closure consumes `children` by move (FnOnce), and the
+parent Frame's `FnOnce` receiver accepts that.
+
+### Demo
+
+`view_components` (screenshot 12) composes the three `Xp*` components defined in `demo/src/lib.rs`:
+
+```rust
+XpWindow { title: "Component scene",
+    XpGroupBox { legend: "Buttons",
+        XpButton { label: "OK" }
+        XpButton { label: "Cancel" }
+    }
+}
+```
+
+The render test asserts: (1) the Luna-gradient title bar paints a blue band (proves `XpWindow`
+ran and applied `.title-bar`), (2) the title text is white, (3) the egui widget tree contains
+labels "OK", "Cancel", and "Buttons" (kittest widget query, robust to anti-aliasing). 01-11 stay
+byte-identical; 12 is new.
+
+### Gotchas hit in Lab 6
+
+47. **dioxus-rsx uses BRACE syntax for components, not JSX angle brackets.** `<XpButton />` is
+    a parse error. Component invocation is `XpButton { ... }` (uppercase ident + brace). The
+    angle-bracket form is JSX/TS, not rsx. Wasted a build cycle writing `<XpWindow>...</XpWindow>`
+    before reading `node.rs:87-95`.
+
+48. **Snake-case conversion is per-uppercase-letter.** `XpGroupBox` → `xp_group_box`, NOT
+    `xp_groupbox`. The convention splits on every uppercase letter, so `GroupBox` becomes
+    `group_box`. Acronyms get per-letter splits too: `HTMLParser` → `h_t_m_l_parser`. Acceptable
+    for the lab; component names tend to be CamelCase. The fn MUST be named to match or you get
+    `cannot find function xp_group_box in this scope` at the call site.
+
+49. **Children closure parameter MUST be named `ui`.** The macro emits children stmts against
+    the ambient `ui`. If the closure parameter is `_ui` or `_`, the children capture the OUTER
+    `ui` and you hit `cannot borrow value as mutable more than once at a time` because the
+    `name(ui, ...)` call owns the same `&mut`. Naming the param `ui` shadows; the children bind
+    to the parameter; the closure captures nothing from outside.
+
+50. **`Props` field types must match the literal form, no `.into()`.** The macro never injects
+    `.into()` — `label: "OK"` (a `&'static str` literal in rsx) requires `label: &'static str`
+    in the Props struct. For owned `String`, the user writes `label: { "OK".to_string() }`
+    explicitly via the `{expr}` raw-expr form. The lab demo uses `&'static str` for all string
+    props to avoid per-frame allocation.
+
+51. **`key:` is silently dropped.** dioxus uses `key` for virtual-dom reconciliation; egui-rsx
+    has no runtime vdom, so the macro skips it. Writing `key: "my-key"` on a component doesn't
+    error, but doesn't do anything either. The unit test `component_emits_function_call` checks
+    that the key's value doesn't leak into the Props initializer.
+
+52. **`Custom(...)` quoted attribute names error.** `"data-x": "foo"` (with the quoted name) is
+    valid rsx for HTML elements, but for components it's a `compile_error!` — there's no Rust
+    field name to map a quoted string to. The user must use plain identifiers.
+
+53. **Pixel-exact color asserts fail on small anti-aliased text.** The groupbox legend "Buttons"
+    is 12px in `#003c74`; pure `(0, 60, 116)` has 0 hits in the rendered image because every
+    glyph pixel is AA-shifted. The render test uses a kittest widget query (`get_by_label`) to
+    check the label exists instead of pixel-counting. Pixel asserts are reliable for solid fills
+    (backgrounds, bevels) but unreliable for thin text strokes.
+
 ## Running
 
 ```
@@ -459,6 +556,7 @@ changed.
 | `screenshots/09-flex-layout.png` | Lab 4 flexbox: column-flex root, full-width header (stretch), row-flex toolbar, content-row with `.fixed` (100px) beside `.grow` (`flex-grow:1` fills the remainder) |
 | `screenshots/10-xp-glyph.png` | Lab 5 slice 2: `background-image: svg-load("checkmark.svg", 4)` rasterized at macro time, baked bytes uploaded once via `ctx.load_texture`, painted as a textured mesh. The 7x7 source checkmark hits a 28x28 cell |
 | `screenshots/11-xp-pseudo.png` | Lab 5 slice 3: `.checkbox::before` paints the etched 13x13 box (white fill + 4-layer inset bevel); `.checkbox::after` paints the 14x14 checkmark via svg-load. Block-flow stacking (box, label, check); CSS absolute positioning out of scope |
+| `screenshots/12-components.png` | Lab 6: `XpWindow { ... XpGroupBox { ... XpButton { ... } } }` composed via component invocation. Each `<PascalCase />` lowers to a plain function call (`xp_window(ui, XpWindowProps { .. }, \|ui\| { ... })`); same visual shape as 06-xp-window but factored into reusable components |
 
 `04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
 pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the

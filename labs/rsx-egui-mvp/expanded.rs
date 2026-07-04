@@ -1,11 +1,10 @@
-// GENERATED — real macro expansion of the STYLED egui_rsx! blocks in demo/src/lib.rs. Regenerate:
+// GENERATED -- real macro expansion of every STYLED egui_rsx! block in demo/src/lib.rs. Regenerate:
 //   rm -f expanded.rs && touch demo/src/lib.rs && EGUI_RSX_DUMP="$PWD/expanded.rs" cargo build -p egui-rsx-demo
-// `view_styled` (Lab 2: baked CSS literals) is written first, then `view_xp` (Lab 3) is appended.
-// Lab 3 shows the two new lowerings as plain egui: a reserved Shape::Noop slot filled with a
-// per-vertex-colored Mesh (linear-gradient), and ui.painter().rect_filled edge bands in reverse
-// declaration order (inset box-shadow bevels), selected per interaction state for the button.
+// Each styled view is dumped as its own fn so the file reads top-to-bottom as one Rust source.
+// styles.css views come first (truncate + banner), other stylesheets append. Same-stem dumps get
+// a numeric suffix so the file is always valid (no duplicate fn names).
 
-fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
+fn view_styles_1(ui: &mut egui::Ui) {
     egui::Frame::new()
         .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
         .stroke(
@@ -145,7 +144,7 @@ fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
         );
 }
 
-fn view_xp(ui: &mut egui::Ui) {
+fn view_xp_1(ui: &mut egui::Ui) {
     {
         let __ir = egui::Frame::new()
             .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
@@ -1074,7 +1073,7 @@ fn view_xp(ui: &mut egui::Ui) {
     }
 }
 
-fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
+fn view_flex_1(ui: &mut egui::Ui) {
     {
         let __ir = egui::Frame::new()
             .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
@@ -1460,7 +1459,7 @@ fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
     }
 }
 
-fn view_xp(ui: &mut egui::Ui) {
+fn view_xp_2(ui: &mut egui::Ui) {
     {
         let __ir = egui::Frame::new()
             .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
@@ -2193,7 +2192,7 @@ fn view_xp(ui: &mut egui::Ui) {
     }
 }
 
-fn view_xp(ui: &mut egui::Ui) {
+fn view_xp_3(ui: &mut egui::Ui) {
     {
         let __ir = egui::Frame::new()
             .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
@@ -2858,4 +2857,790 @@ fn view_xp(ui: &mut egui::Ui) {
                 egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
             );
     }
+}
+
+fn view_xp_4(ui: &mut egui::Ui) {
+    {
+        let __ir = egui::Frame::new()
+            .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
+            .inner_margin(egui::Margin::same(3i8))
+            .show(
+                ui,
+                |ui| {
+                    let _egui_rsx_class = "window";
+                    {
+                        let __bg = ui.painter().add(egui::Shape::Noop);
+                        let __ir = egui::Frame::new()
+                            .inner_margin(egui::Margin::same(4i8))
+                            .show(
+                                ui,
+                                |ui| {
+                                    let _egui_rsx_class = "title-bar";
+                                    ui.label(
+                                        egui::RichText::new(::std::format!("{0:}", props.title))
+                                            .color(
+                                                egui::Color32::from_rgba_unmultiplied(
+                                                    255u8,
+                                                    255u8,
+                                                    255u8,
+                                                    255u8,
+                                                ),
+                                            )
+                                            .size(13f32),
+                                    );
+                                },
+                            );
+                        let __r = __ir.response.rect;
+                        let mut __mesh = egui::Mesh::default();
+                        {
+                            let __y0 = __r.top() + 0f32 * __r.height();
+                            let __y1 = __r.top() + 0.08f32 * __r.height();
+                            let __b = __mesh.vertices.len() as u32;
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        9u8,
+                                        151u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        9u8,
+                                        151u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        83u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        83u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh.add_triangle(__b, __b + 1, __b + 2);
+                            __mesh.add_triangle(__b, __b + 2, __b + 3);
+                        }
+                        {
+                            let __y0 = __r.top() + 0.08f32 * __r.height();
+                            let __y1 = __r.top() + 0.4f32 * __r.height();
+                            let __b = __mesh.vertices.len() as u32;
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        83u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        83u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        80u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        80u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh.add_triangle(__b, __b + 1, __b + 2);
+                            __mesh.add_triangle(__b, __b + 2, __b + 3);
+                        }
+                        {
+                            let __y0 = __r.top() + 0.4f32 * __r.height();
+                            let __y1 = __r.top() + 0.88f32 * __r.height();
+                            let __b = __mesh.vertices.len() as u32;
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        80u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        80u8,
+                                        238u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        102u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        102u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh.add_triangle(__b, __b + 1, __b + 2);
+                            __mesh.add_triangle(__b, __b + 2, __b + 3);
+                        }
+                        {
+                            let __y0 = __r.top() + 0.88f32 * __r.height();
+                            let __y1 = __r.top() + 0.95f32 * __r.height();
+                            let __b = __mesh.vertices.len() as u32;
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        102u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        102u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        91u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        91u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh.add_triangle(__b, __b + 1, __b + 2);
+                            __mesh.add_triangle(__b, __b + 2, __b + 3);
+                        }
+                        {
+                            let __y0 = __r.top() + 0.95f32 * __r.height();
+                            let __y1 = __r.top() + 0.96f32 * __r.height();
+                            let __b = __mesh.vertices.len() as u32;
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        91u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        91u8,
+                                        255u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        61u8,
+                                        215u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        61u8,
+                                        215u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh.add_triangle(__b, __b + 1, __b + 2);
+                            __mesh.add_triangle(__b, __b + 2, __b + 3);
+                        }
+                        {
+                            let __y0 = __r.top() + 0.96f32 * __r.height();
+                            let __y1 = __r.top() + 1f32 * __r.height();
+                            let __b = __mesh.vertices.len() as u32;
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        61u8,
+                                        215u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y0),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        61u8,
+                                        215u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.right(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        61u8,
+                                        215u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh
+                                .colored_vertex(
+                                    egui::pos2(__r.left(), __y1),
+                                    egui::Color32::from_rgba_unmultiplied(
+                                        0u8,
+                                        61u8,
+                                        215u8,
+                                        255u8,
+                                    ),
+                                );
+                            __mesh.add_triangle(__b, __b + 1, __b + 2);
+                            __mesh.add_triangle(__b, __b + 2, __b + 3);
+                        }
+                        ui.painter().set(__bg, __mesh);
+                    }
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::same(8i8))
+                        .show(
+                            ui,
+                            |ui| {
+                                let _egui_rsx_class = "window-body";
+                                { children(ui) };
+                            },
+                        );
+                },
+            );
+        let __r = __ir.response.rect;
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.top()),
+                    egui::pos2(__r.left() + 2f32, __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.top()),
+                    egui::pos2(__r.right(), __r.top() + 2f32),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.right() + -2f32, __r.top()),
+                    egui::pos2(__r.right(), __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.bottom() + -2f32),
+                    egui::pos2(__r.right(), __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.top()),
+                    egui::pos2(__r.left() + 1f32, __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.top()),
+                    egui::pos2(__r.right(), __r.top() + 1f32),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.right() + -1f32, __r.top()),
+                    egui::pos2(__r.right(), __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.bottom() + -1f32),
+                    egui::pos2(__r.right(), __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+            );
+    }
+}
+
+fn view_xp_5(ui: &mut egui::Ui) {
+    {
+        let __prev_visuals = ui.visuals().clone();
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+            223u8,
+            223u8,
+            223u8,
+            255u8,
+        );
+        ui.visuals_mut().widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(
+            223u8,
+            223u8,
+            223u8,
+            255u8,
+        );
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+            232u8,
+            232u8,
+            224u8,
+            255u8,
+        );
+        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(
+            232u8,
+            232u8,
+            224u8,
+            255u8,
+        );
+        ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+            214u8,
+            210u8,
+            202u8,
+            255u8,
+        );
+        ui.visuals_mut().widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(
+            214u8,
+            210u8,
+            202u8,
+            255u8,
+        );
+        ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
+        ui.visuals_mut().widgets.inactive.expansion = 0.0;
+        ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
+        ui.visuals_mut().widgets.hovered.expansion = 0.0;
+        ui.visuals_mut().widgets.active.bg_stroke = egui::Stroke::NONE;
+        ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::ZERO;
+        ui.visuals_mut().widgets.active.expansion = 0.0;
+        let __resp = ui
+            .button(
+                egui::RichText::new(::std::format!("{0:}", props.label))
+                    .color(
+                        egui::Color32::from_rgba_unmultiplied(34u8, 34u8, 34u8, 255u8),
+                    ),
+            );
+        let __r = __resp.rect;
+        if __resp.is_pointer_button_down_on() {
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + 2f32, __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + 2f32),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + -2f32, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + -2f32),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + 1f32, __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + 1f32),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + -1f32, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + -1f32),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+                );
+        } else if __resp.hovered() {
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + 2f32, __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + 2f32),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + -2f32, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + -2f32),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + 1f32, __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + 1f32),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + -1f32, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + -1f32),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+                );
+        } else {
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + 2f32, __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + 2f32),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(223u8, 223u8, 223u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + -2f32, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + -2f32),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.left() + 1f32, __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.top()),
+                        egui::pos2(__r.right(), __r.top() + 1f32),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.right() + -1f32, __r.top()),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+                );
+            ui.painter()
+                .rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(__r.left(), __r.bottom() + -1f32),
+                        egui::pos2(__r.right(), __r.bottom()),
+                    ),
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_rgba_unmultiplied(10u8, 10u8, 10u8, 255u8),
+                );
+        }
+        let _ = __resp;
+        *ui.visuals_mut() = __prev_visuals;
+    }
+}
+
+fn view_xp_6(ui: &mut egui::Ui) {
+    {
+        let __ir = egui::Frame::new()
+            .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
+            .inner_margin(egui::Margin::same(8i8))
+            .show(
+                ui,
+                |ui| {
+                    let _egui_rsx_class = "groupbox";
+                    ui.label(
+                        egui::RichText::new(::std::format!("{0:}", props.legend))
+                            .color(
+                                egui::Color32::from_rgba_unmultiplied(
+                                    0u8,
+                                    60u8,
+                                    116u8,
+                                    255u8,
+                                ),
+                            )
+                            .size(12f32),
+                    );
+                    { children(ui) };
+                },
+            );
+        let __r = __ir.response.rect;
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.top()),
+                    egui::pos2(__r.left() + 1f32, __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.top()),
+                    egui::pos2(__r.right(), __r.top() + 1f32),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(128u8, 128u8, 128u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.right() + -1f32, __r.top()),
+                    egui::pos2(__r.right(), __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+            );
+        ui.painter()
+            .rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(__r.left(), __r.bottom() + -1f32),
+                    egui::pos2(__r.right(), __r.bottom()),
+                ),
+                egui::CornerRadius::ZERO,
+                egui::Color32::from_rgba_unmultiplied(255u8, 255u8, 255u8, 255u8),
+            );
+    }
+}
+
+fn view_xp_7(ui: &mut egui::Ui) {
+    xp_window(
+        ui,
+        XpWindowProps {
+            title: "Component scene",
+            ..::core::default::Default::default()
+        },
+        |ui: &mut egui::Ui| {
+            xp_group_box(
+                ui,
+                XpGroupBoxProps {
+                    legend: "Buttons",
+                    ..::core::default::Default::default()
+                },
+                |ui: &mut egui::Ui| {
+                    xp_button(
+                        ui,
+                        XpButtonProps {
+                            label: "OK",
+                            ..::core::default::Default::default()
+                        },
+                        |ui: &mut egui::Ui| {},
+                    );
+                    xp_button(
+                        ui,
+                        XpButtonProps {
+                            label: "Cancel",
+                            ..::core::default::Default::default()
+                        },
+                        |ui: &mut egui::Ui| {},
+                    );
+                },
+            );
+        },
+    );
 }

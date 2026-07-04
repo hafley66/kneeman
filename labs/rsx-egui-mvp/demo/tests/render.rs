@@ -5,7 +5,10 @@
 //! three PNGs into ../screenshots/ as the committed proof.
 
 use egui_kittest::{kittest::Queryable as _, Harness};
-use egui_rsx_demo::{update, view, view_flex, view_styled, view_xp, view_xp_glyph, view_xp_pseudo, AppState, Msg};
+use egui_rsx_demo::{
+    update, view, view_components, view_flex, view_styled, view_xp, view_xp_glyph, view_xp_pseudo,
+    AppState, Msg,
+};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -460,4 +463,61 @@ fn xp_pseudo_scene() {
         white_hits > 50,
         "white pixels (title text + ::before box fill) must appear; found {white_hits}"
     );
+}
+
+// --- Lab 6: components (XpWindow + XpGroupBox + XpButton via `<PascalCase />` invocation) ---
+
+#[test]
+fn component_scene() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 260.0))
+        .wgpu()
+        .build_ui(|ui| view_components(ui));
+
+    let dir = screenshots_dir();
+
+    for _ in 0..8 {
+        harness.run();
+    }
+    let img = harness.render().expect("render components");
+    img.save(dir.join("12-components.png"))
+        .expect("save 12-components");
+
+    // The component scene has the same visual shape as view_xp: a Luna-gradient title bar with
+    // white text, two raised bevel buttons inside a groupbox with a legend. Assert the scene
+    // painted each piece via color/pixel counts.
+
+    // 1. The title text "Component scene" is white. Find white pixels in the title-bar gradient
+    //    band -- the gradient itself is blue, body labels are #222222, so white pixels only come
+    //    from the title text.
+    let white_hits: u32 = img
+        .pixels()
+        .filter(|p| p.0 == [255, 255, 255, 255])
+        .count() as u32;
+    assert!(
+        white_hits > 20,
+        "title text (white) must paint; found {white_hits} white pixels"
+    );
+
+    // 2. The Luna gradient paints a solid band of blue. is_blue matches the gradient endpoints
+    //    (#0997ff, #003dd7) and intermediates.
+    let is_blue = |p: [u8; 4]| {
+        p[2] as i32 > 150 && p[2] as i32 > p[0] as i32 + 30 && p[2] as i32 > p[1] as i32 + 20
+    };
+    let blue_hits: u32 = img.pixels().filter(|p| is_blue(p.0)).count() as u32;
+    assert!(
+        blue_hits > 500,
+        "Luna title-bar gradient must paint a blue band; found {blue_hits} blue pixels"
+    );
+
+    // 3. Both buttons are present in the egui tree, AND the legend label "Buttons" rendered.
+    // Kittest queries the widget tree (not pixels), so this is robust to anti-aliasing. The
+    // legend text color (#003c74) is too AA-shifted at 12px to pixel-count reliably (verified:
+    // pure (0,60,116) has 0 hits while AA-shifted neighbors like (13,69,121) appear ~5x each),
+    // so the widget query is the right granularity.
+    let _ok_rect = harness.get_by_label("OK").rect();
+    let _cancel_rect = harness.get_by_label("Cancel").rect();
+    let _legend_rect = harness.get_by_label("Buttons").rect();
+    // Touching each label is enough; .rect() panics if the label is missing. The legend "Buttons"
+    // only exists because XpGroupBox rendered it -- proves the component ran.
 }

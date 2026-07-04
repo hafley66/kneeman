@@ -18,8 +18,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use dioxus_rsx::{
-    AttributeName, AttributeValue, BodyNode, CallBody, Element, ElementName, ForLoop, HotLiteral,
-    IfChain, PartialClosure, TextNode,
+    AttributeName, AttributeValue, BodyNode, CallBody, Component, Element, ElementName, ForLoop,
+    HotLiteral, IfChain, PartialClosure, TextNode,
 };
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
@@ -130,38 +130,39 @@ fn build_ctx(parsed: &RsxInput) -> Result<StyleCtx, TokenStream2> {
 }
 
 // Wrap the emitted statements in a plausible fn so they parse as a syn::File, then prettyplease
-// them. Purely for the checked-in expanded.rs; never runs during normal expansion. The fn shape
-// mirrors the caller so the dump reads as real source. Keyed by stylesheet stem: `styles` (Lab 2)
-// truncates the file, everything else appends.
+// them. Purely for the checked-in expanded.rs; never runs during normal expansion. The stylesheet
+// stem becomes the fn suffix (`view_xp_1`, `view_flex_1`, `view_styles_1`) and a process-local
+// counter disambiguates same-stem dumps so the file is always valid Rust (no duplicate fn names).
+// `styles` stem owns the file: first call truncates + writes the regen banner; everything else
+// appends.
 fn dump_expansion(expanded: &TokenStream2, path: &std::ffi::OsStr, stem: &str) {
-    let wrapped = if stem == "xp" {
-        quote! {
-            // Real expansion of `egui_rsx! { stylesheet: "xp.css", .. }` (demo::view_xp). Note the
-            // baked box-shadow bevels (ui.painter().rect_filled edge bands, reverse declaration
-            // order) and the gradient Mesh (per-vertex colored quads set into a reserved slot).
-            fn view_xp(ui: &mut egui::Ui) {
-                #expanded
-            }
-        }
-    } else {
-        quote! {
-            // Real expansion of `egui_rsx! { stylesheet: "styles.css", .. }` (demo::view_styled).
-            // `ui`/`state`/`out` are the ambient scope the macro closes over.
-            fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
-                #expanded
-            }
+    use std::sync::{LazyLock, Mutex};
+    static COUNTS: LazyLock<Mutex<HashMap<String, usize>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let n = {
+        let mut map = COUNTS.lock().unwrap();
+        let slot = map.entry(stem.to_string()).or_insert(0);
+        let cur = *slot;
+        *slot += 1;
+        cur
+    };
+    let fn_name = format!("view_{}_{}", stem, n + 1);
+    let fn_ident = Ident::new(&fn_name, proc_macro2::Span::call_site());
+    let wrapped = quote! {
+        fn #fn_ident(ui: &mut egui::Ui) {
+            #expanded
         }
     };
     if let Ok(file) = syn::parse2::<syn::File>(wrapped) {
         let text = prettyplease::unparse(&file);
-        if stem == "styles" {
+        let is_first_styles = stem == "styles" && n == 0;
+        if is_first_styles {
             const BANNER: &str = "\
-// GENERATED — real macro expansion of the STYLED egui_rsx! blocks in demo/src/lib.rs. Regenerate:\n\
+// GENERATED -- real macro expansion of every STYLED egui_rsx! block in demo/src/lib.rs. Regenerate:\n\
 //   rm -f expanded.rs && touch demo/src/lib.rs && EGUI_RSX_DUMP=\"$PWD/expanded.rs\" cargo build -p egui-rsx-demo\n\
-// `view_styled` (Lab 2: baked CSS literals) is written first, then `view_xp` (Lab 3) is appended.\n\
-// Lab 3 shows the two new lowerings as plain egui: a reserved Shape::Noop slot filled with a\n\
-// per-vertex-colored Mesh (linear-gradient), and ui.painter().rect_filled edge bands in reverse\n\
-// declaration order (inset box-shadow bevels), selected per interaction state for the button.\n\n";
+// Each styled view is dumped as its own fn so the file reads top-to-bottom as one Rust source.\n\
+// styles.css views come first (truncate + banner), other stylesheets append. Same-stem dumps get\n\
+// a numeric suffix so the file is always valid (no duplicate fn names).\n\n";
             let _ = std::fs::write(path, format!("{BANNER}{text}"));
         } else {
             use std::io::Write as _;
@@ -197,12 +198,123 @@ fn emit_node(node: &BodyNode, ctx: &StyleCtx) -> TokenStream2 {
             let expr = &expr.expr;
             quote! { #expr; }
         }
-        BodyNode::Component(comp) => {
-            quote_spanned! { comp.name.span() =>
-                compile_error!("egui_rsx!: components are out of scope; use div/button/label/for/if");
+        BodyNode::Component(comp) => emit_component(comp, ctx),
+    }
+}
+
+// Lab 6: component invocation. `<XpButton label="OK" />` lowers to a plain function call against
+// the ambient `ui`, following the convention:
+//   fn name: <PascalCase>  ->  snake_case function name  (XpButton  ->  xp_button)
+//   props:    <PascalCase> + "Props"                     (XpButton  ->  XpButtonProps)
+//   call shape: name_snake(ui, NameProps { ..fields, ..Default::default() }, children_closure)
+//
+// The Props struct MUST impl Default so unspecified fields fall back. The function's third arg
+// receives children as `impl FnOnce(&mut egui::Ui)`; absent children pass `|_ui: &mut egui::Ui| {}`.
+// Spread (`<Foo ..some_props />`) replaces `..Default::default()` with `..some_props` -- useful
+// for pre-built props or builder patterns. Field values pass through verbatim (literals, exprs,
+// event closures); the macro never injects `.into()` so Props field types must match what the user
+// wrote (use `&'static str` for string-literal props, not `String`, unless the user writes `.into()`
+// themselves via `label: {"OK".to_string()}`).
+//
+// `key:` is reserved (dioxus reconciliation hook); ignored here since egui-rsx has no runtime
+// virtual-dom. `Custom(...)` quoted attribute names (`"data-x": ...`) error -- they cannot map to a
+// Rust struct field name.
+fn emit_component(comp: &Component, ctx: &StyleCtx) -> TokenStream2 {
+    let last_seg = match comp.name.segments.last() {
+        Some(s) => s,
+        None => {
+            return quote_spanned! { comp.name.span() =>
+                compile_error!("egui_rsx!: component path is empty");
+            };
+        }
+    };
+    let pascal = last_seg.ident.to_string();
+    let snake = to_snake_case(&pascal);
+    let fn_ident = Ident::new(&snake, last_seg.ident.span());
+    let props_ident = Ident::new(&format!("{pascal}Props"), last_seg.ident.span());
+
+    // Fold the explicit `name: value` fields into struct-literal initializers.
+    let mut field_tokens = TokenStream2::new();
+    for attr in &comp.fields {
+        if attr.name.is_likely_key() {
+            continue;
+        }
+        match (&attr.name, &attr.value) {
+            (AttributeName::BuiltIn(name), value) => {
+                let v = attr_value_tokens(value);
+                field_tokens.extend(quote! { #name: #v, });
+            }
+            (AttributeName::Custom(s), _) => {
+                return quote_spanned! { s.span() =>
+                    compile_error!(
+                        "egui_rsx!: quoted attribute names are not supported on components \
+                        (use a plain identifier so it maps to a Props struct field)"
+                    );
+                };
+            }
+            (AttributeName::Spread(_), _) => {
+                unreachable!("dioxus-rsx routes `..expr` into Component::spreads, not fields")
             }
         }
     }
+
+    // Spread replaces Default as the fallback for unspecified fields. First spread wins (dioxus
+    // rejects additional spreads at parse time; comp.spreads[1..] would already have errored).
+    let spread = match comp.spreads.first() {
+        Some(s) => {
+            let expr = &s.expr;
+            quote! { ..#expr }
+        }
+        None => quote! { ..::core::default::Default::default() },
+    };
+
+    // Children -> trailing closure. Empty children emit an explicit no-op. The closure parameter
+    // MUST be named `ui` (not `_ui`): the children stmts the macro emits all reference the ambient
+    // `ui`, so the parameter has to shadow it. Otherwise the closure captures the outer `ui` and
+    // conflicts with the `name(ui, ...)` call that owns the same borrow. The type annotation makes
+    // inference resolve cleanly against the component's third-arg `impl FnOnce(&mut egui::Ui)`.
+    let children_body = if comp.children.roots.is_empty() {
+        quote! {}
+    } else {
+        emit_roots(&comp.children.roots, ctx)
+    };
+
+    quote! {
+        #fn_ident(ui, #props_ident { #field_tokens #spread }, |ui: &mut egui::Ui| {
+            #children_body
+        });
+    }
+}
+
+// AttrValue -> tokens for a struct-literal field. Every variant passes through verbatim; no
+// `.into()` is injected. `Shorthand(ident)` is dioxus's bare-ident form (`disabled,`); emit the
+// ident itself as the value, mirroring `disabled: disabled`.
+fn attr_value_tokens(v: &AttributeValue) -> TokenStream2 {
+    match v {
+        AttributeValue::AttrLiteral(lit) => lit.to_token_stream(),
+        AttributeValue::AttrExpr(expr) => expr.to_token_stream(),
+        AttributeValue::EventTokens(closure) => closure.to_token_stream(),
+        AttributeValue::Shorthand(ident) => ident.to_token_stream(),
+        AttributeValue::IfExpr(ifexpr) => ifexpr.to_token_stream(),
+    }
+}
+
+// PascalCase -> snake_case. "XpButton" -> "xp_button", "HTMLParser" -> "h_t_m_l_parser" (acceptable
+// for the lab; component names tend to be CamelCase not acronym-heavy). Single-segment names only;
+// paths (`a::b::Comp`) keep the last segment's ident.
+fn to_snake_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 4);
+    for (i, ch) in s.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
@@ -2598,5 +2710,63 @@ mod tests {
         assert!(!pre.cleaned.contains("::before"));
         assert!(!pre.cleaned.contains("var("));
         assert!(!pre.cleaned.contains("calc("));
+    }
+
+    // --- Lab 6: component invocation ---
+
+    #[test]
+    fn snake_case_basic() {
+        assert_eq!(to_snake_case("XpButton"), "xp_button");
+        assert_eq!(to_snake_case("XpGroupBox"), "xp_group_box");
+        assert_eq!(to_snake_case("Button"), "button");
+        assert_eq!(to_snake_case("X"), "x");
+        assert_eq!(to_snake_case("Already_snake"), "already_snake");
+        assert_eq!(to_snake_case("lowercase"), "lowercase");
+    }
+
+    #[test]
+    fn snake_case_acronyms_split() {
+        // Acronym-heavy names split per-letter (HTMLParser -> h_t_m_l_parser). Acceptable for the
+        // lab; component names tend to be CamelCase. Documented in the macro doc comment.
+        assert_eq!(to_snake_case("HTMLParser"), "h_t_m_l_parser");
+        assert_eq!(to_snake_case("URL"), "u_r_l");
+    }
+
+    // Parse a component invocation and check the macro emits the expected call shape. We don't
+    // invoke emit_component directly (it needs a full Component parse); instead parse a small
+    // rsx body and check the emitted token stream contains the expected pieces. This mirrors how
+    // the rest of the macro is exercised (full expansion via the demo crate's render tests).
+    #[test]
+    fn component_emits_function_call() {
+        use dioxus_rsx::CallBody;
+        let input: TokenStream2 = quote! {
+            XpButton { label: "OK", key: "ignored" }
+        };
+        let parsed: CallBody = syn::parse2(input).expect("parse component");
+        let roots = &parsed.body.roots;
+        assert_eq!(roots.len(), 1, "one top-level component");
+        match &roots[0] {
+            BodyNode::Component(c) => {
+                // emit_component should produce a call to xp_button with the right Props type and
+                // a Default-spread. The key: field must be dropped (reserved).
+                let ctx = StyleCtx { styles: None };
+                let out = emit_component(c, &ctx);
+                let s = out.to_string();
+                assert!(s.contains("xp_button"), "snake-case fn name; got: {s}");
+                assert!(s.contains("XpButtonProps"), "PascalCase Props struct; got: {s}");
+                assert!(s.contains("label"), "label field present; got: {s}");
+                assert!(
+                    s.contains("Default :: default") || s.contains("Default::default"),
+                    "Default spread for unspecified fields; got: {s}"
+                );
+                assert!(
+                    !s.contains("ignored"),
+                    "key: value must not propagate to Props; got: {s}"
+                );
+                // children closure present (empty body still emits the closure with annotated type)
+                assert!(s.contains("& mut egui :: Ui"), "closure type annotation; got: {s}");
+            }
+            other => panic!("expected Component, got {other:?}"),
+        }
     }
 }
