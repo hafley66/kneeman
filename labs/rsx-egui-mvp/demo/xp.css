@@ -94,3 +94,25 @@ label { color: #222222; font-size: 12px; }
    div; emit_element honors `width`/`height` via ui.set_min_size so an empty content-less div
    still gets a sized cell. Source SVG: gui/icon/checkmark.svg (copied verbatim into demo/). */
 .check { width: 28px; height: 28px; background-image: svg-load("checkmark.svg", 4); }
+
+/* Lab 5 slice 3 demo: ::before/::after pseudo-elements. .checkbox is a div with a label inside;
+   ::before paints the 13x13 etched checkbox SQUARE (white fill + 4-layer inset bevel = the
+   --border-field stack from gui/_variables.scss) at the top of the cell (block-flow); ::after
+   paints a 7x7 checkmark texture at the bottom. The macro pre-pass extracts the pseudo rules
+   (simplecss 0.2.2 has no pseudo-element support), resolves var()/calc() in their decls, matches
+   each pseudo's base selector against the element, and folds matching decls into ElemStyles'
+   before/after slots. emit_pseudo renders each slot as a virtual child div. */
+.checkbox::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: var(--button-highlight);
+  box-shadow: inset -1px -1px var(--button-highlight), inset 1px 1px var(--button-shadow),
+              inset -2px -2px var(--button-face), inset 2px 2px var(--window-frame);
+}
+.checkbox::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background-image: svg-load("checkmark.svg", 2);
+}

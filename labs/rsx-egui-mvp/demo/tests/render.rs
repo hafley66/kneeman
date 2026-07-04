@@ -5,7 +5,7 @@
 //! three PNGs into ../screenshots/ as the committed proof.
 
 use egui_kittest::{kittest::Queryable as _, Harness};
-use egui_rsx_demo::{update, view, view_flex, view_styled, view_xp, view_xp_glyph, AppState, Msg};
+use egui_rsx_demo::{update, view, view_flex, view_styled, view_xp, view_xp_glyph, view_xp_pseudo, AppState, Msg};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -404,5 +404,60 @@ fn xp_glyph_scene() {
     assert!(
         black_hits < total / 4,
         "check glyph must be small relative to the scene; black_hits={black_hits} total={total}"
+    );
+}
+
+// --- Lab 5 slice 3: ::before/::after pseudo-elements (etched box + checkmark glyph) ---
+
+#[test]
+fn xp_pseudo_scene() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 220.0))
+        .wgpu()
+        .build_ui(|ui| view_xp_pseudo(ui));
+
+    let dir = screenshots_dir();
+
+    for _ in 0..8 {
+        harness.run();
+    }
+    let img = harness.render().expect("render pseudo");
+    img.save(dir.join("11-xp-pseudo.png"))
+        .expect("save 11-xp-pseudo");
+
+    // ::after proves itself the same way as slice 2's checkmark: pure-black pixels from the SVG
+    // fill (the only pure-black source in the scene).
+    let black_hits: u32 = img
+        .pixels()
+        .filter(|p| p.0 == [0, 0, 0, 255])
+        .count() as u32;
+    assert!(
+        black_hits > 30,
+        "::after checkmark must paint: expected >30 pure-black pixels (7x7 SVG at 1x = ~25 black), found {black_hits}"
+    );
+
+    // ::before proves itself via its etched bevel stack: the 4-layer inset box-shadow includes
+    // `inset 2px 2px var(--window-frame)` = #0a0a0a on the inside-right/bottom edges. Count
+    // window-frame pixels; the title-bar gradient has none, body labels are #222222, only the
+    // ::before bevel produces this exact color.
+    let frame_color = [10u8, 10, 10, 255];
+    let frame_hits: u32 = img
+        .pixels()
+        .filter(|p| p.0 == frame_color)
+        .count() as u32;
+    assert!(
+        frame_hits > 10,
+        "::before etched bevel must paint window-frame (#0a0a0a) inside-right/bottom edges; found {frame_hits} pixels"
+    );
+
+    // Sanity: the title text is white, the ::before box fill is white. Both contribute. The
+    // scene should have meaningful white pixels, ruling out the failure where neither painted.
+    let white_hits: u32 = img
+        .pixels()
+        .filter(|p| p.0 == [255, 255, 255, 255])
+        .count() as u32;
+    assert!(
+        white_hits > 50,
+        "white pixels (title text + ::before box fill) must appear; found {white_hits}"
     );
 }

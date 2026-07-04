@@ -211,12 +211,22 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
         "div" => {
             let class = class_markers(el);
             let children = emit_roots(&el.children, ctx);
+            // Lab 5 slice 3: emit ::before pseudo at the top of the content area (block-flow
+            // stacking). Pulled out before the styled/unstyled branch so both paths support it.
+            let before_paint = styled
+                .and_then(|s| s.before.as_ref().map(|p| emit_pseudo(p)))
+                .unwrap_or_default();
+            let after_paint = styled
+                .and_then(|s| s.after.as_ref().map(|p| emit_pseudo(p)))
+                .unwrap_or_default();
             let Some(s) = styled else {
                 // Unstyled (Lab 1): `Frame::group`, byte-identical output.
                 return quote! {
                     egui::Frame::group(ui.style()).show(ui, |ui| {
                         #class
+                        #before_paint
                         #children
+                        #after_paint
                     });
                 };
             };
@@ -245,8 +255,16 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
                 _ => quote! {},
             };
             // Fast path: a plain styled Frame (Lab 2 shape) when no gradient/shadow/image/size is
-            // present, so screenshots 04/05 stay byte-identical.
-            if !need_behind && !has_image && inset.is_empty() && reasons.is_empty() && set_size.is_empty() {
+            // present, so screenshots 04/05 stay byte-identical. (before/after pseudos still need
+            // the slow path because they reserve their own paint slots inside the closure.)
+            if !need_behind
+                && !has_image
+                && inset.is_empty()
+                && reasons.is_empty()
+                && set_size.is_empty()
+                && before_paint.is_empty()
+                && after_paint.is_empty()
+            {
                 return quote! {
                     #frame.show(ui, |ui| {
                         #class
@@ -287,7 +305,9 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
                     let __ir = #frame.show(ui, |ui| {
                         #set_size
                         #class
+                        #before_paint
                         #children
+                        #after_paint
                     });
                     let __r = __ir.response.rect;
                     #behind
@@ -823,6 +843,81 @@ fn behind_mesh(gradient: &Option<Gradient>, outset: &[ShadowLayer]) -> TokenStre
     }
 }
 
+// Lab 5 slice 3: emit a pseudo-element (::before/::after) as a virtual child div with its own
+// Frame, sized via set_min_size to its width/height, painted inside the parent element's content
+// area. Block-flow stacking: ::before paints at the top (call BEFORE emitting the parent's
+// children), ::after at the bottom (call AFTER). Each pseudo is wrapped in its own `{ ... }`
+// block so the inner names (`__bg`, `__img_slot`, `__r`) don't collide with the parent's.
+//
+// Reuses the Lab 3 + Lab 5 machinery (gradient/outset mesh behind, background-image texture,
+// inset bevels on top). content: "..." is parsed but the literal text is currently dropped
+// (egui labels would need to draw inside the pseudo's Frame; out of MVP scope).
+fn emit_pseudo(style: &ComputedStyle) -> TokenStream2 {
+    let frame = container_frame(style);
+    let (inset, outset, reasons) = split_shadow(&style.box_shadow);
+    let has_gradient = style.gradient.is_some();
+    let has_image = style.background_image.is_some();
+    let need_behind = has_gradient || !outset.is_empty();
+    let set_size = match (style.width, style.height) {
+        (Some(Len::Points(w)), Some(Len::Points(h))) => {
+            quote! { ui.set_min_size(egui::vec2(#w, #h)); }
+        }
+        (Some(Len::Points(w)), None) => quote! { ui.set_min_width(#w); },
+        (None, Some(Len::Points(h))) => quote! { ui.set_min_height(#h); },
+        _ => quote! {},
+    };
+    // If nothing styles the pseudo, emit nothing (don't even allocate a Frame).
+    let has_anything = need_behind
+        || has_image
+        || !inset.is_empty()
+        || !reasons.is_empty()
+        || style.background_color.is_some()
+        || style.border_width.is_some()
+        || style.border_color.is_some()
+        || style.border_radius.is_some()
+        || style.padding.is_some()
+        || !set_size.is_empty();
+    if !has_anything {
+        return quote! {};
+    }
+    let reserve_bg = if need_behind {
+        quote! { let __bg = ui.painter().add(egui::Shape::Noop); }
+    } else {
+        quote! {}
+    };
+    let reserve_img = if has_image {
+        quote! { let __img_slot = ui.painter().add(egui::Shape::Noop); }
+    } else {
+        quote! {}
+    };
+    let behind = if need_behind {
+        behind_mesh(&style.gradient, &outset)
+    } else {
+        quote! {}
+    };
+    let image_paint = if has_image {
+        texture_paint(&style.background_image)
+    } else {
+        quote! {}
+    };
+    let inset_paint = bevel_calls(&inset);
+    let unsupported = inert_bindings(&reasons);
+    quote! {
+        {
+            #reserve_bg
+            #reserve_img
+            let __ir = #frame.show(ui, |ui| {
+                #set_size
+            });
+            let __r = __ir.response.rect;
+            #behind
+            #image_paint
+            #inset_paint
+            #unsupported
+        }
+    }
+}
+
 // Lab 5 slice 2: paint a rasterized SVG texture into the reserved `__img_slot`. The bytes are
 // baked as a `&[u8]` literal; an `OnceLock<TextureHandle>` static (unique per call site via a
 // thread-local counter) caches the upload so the texture is created once on the first frame and
@@ -1012,11 +1107,15 @@ struct Gradient {
 
 // Three interaction states baked per element. `hover`/`active` are the same cascade re-run with
 // the matching pseudo-class asserted, so a `button:hover` rule (higher specificity) overlays the
-// plain `button` rule in the hover slot.
+// plain `button` rule in the hover slot. Lab 5 slice 3: `before`/`after` hold optional computed
+// styles for `::before`/`::after` pseudo-elements matched against this element (NULL if no pseudo
+// rule matches). Pseudo styles cascade independently of base/hover/active.
 struct ElemStyles {
     base: ComputedStyle,
     hover: ComputedStyle,
     active: ComputedStyle,
+    before: Option<ComputedStyle>,
+    after: Option<ComputedStyle>,
 }
 
 struct StyleCtx {
@@ -1061,7 +1160,52 @@ fn compute_styles(css: &str, roots: &[BodyNode]) -> HashMap<*const Element, Elem
         let base = cascade(&sheet, &order, &arena, idx, false, false);
         let hover = cascade(&sheet, &order, &arena, idx, true, false);
         let active = cascade(&sheet, &order, &arena, idx, false, true);
-        styles.insert(arena[idx].ptr, ElemStyles { base, hover, active });
+        // Lab 5 slice 3: walk pseudo rules in source order, match each base against the element,
+        // fold matching declarations into before/after slots. Pseudos don't vary by :hover/:active
+        // (the demo doesn't exercise that; if needed, re-run with pseudo_class asserted).
+        let mut before = ComputedStyle::default();
+        let mut after = ComputedStyle::default();
+        let mut has_before = false;
+        let mut has_after = false;
+        for p in &pre.pseudo {
+            // Parse the base selector each call (cheap; simplecss parsing is fast). Skip on parse
+            // failure (unknown pseudo-class in the base e.g. `:checked` would silently drop it,
+            // matching how simplecss treats unknown pseudo-classes in the main cascade).
+            if let Some(sel) = simplecss::Selector::parse(&p.base) {
+                let node = MatchNode {
+                    arena: &arena,
+                    idx,
+                    hover: false,
+                    active: false,
+                };
+                if sel.matches(&node) {
+                    let slot = match p.pseudo.as_str() {
+                        "before" => {
+                            has_before = true;
+                            &mut before
+                        }
+                        "after" => {
+                            has_after = true;
+                            &mut after
+                        }
+                        _ => continue,
+                    };
+                    for (name, value) in &p.decls {
+                        apply(slot, name, value);
+                    }
+                }
+            }
+        }
+        styles.insert(
+            arena[idx].ptr,
+            ElemStyles {
+                base,
+                hover,
+                active,
+                before: has_before.then_some(before),
+                after: has_after.then_some(after),
+            },
+        );
     }
     styles
 }
@@ -1739,6 +1883,8 @@ fn preprocess_stylesheet(css: &str) -> Preprocessed {
         }
         // `::before`/`::after` rule: split each comma-group member; members with a pseudo-element
         // become PseudoRules, members without stay as a kept rule (xp.css never mixes these).
+        // Decls are stored RAW here; var()/calc() resolution happens in a second pass below,
+        // once the :root vars fixpoint has been computed (vars can reference each other).
         if let Some(split) = split_pseudo(trimmed) {
             for (base, pseudo_name) in split {
                 pseudo.push(PseudoRule {
@@ -1754,6 +1900,15 @@ fn preprocess_stylesheet(css: &str) -> Preprocessed {
 
     // Custom props can reference other props (--x: var(--y)); resolve the fixpoint before using.
     let resolved_vars = resolve_vars_fixpoint(&vars);
+
+    // Second pass over pseudo rules: resolve var()/calc() in every declaration now that the vars
+    // fixpoint has settled. The cascade-time apply() then sees only concrete literals, matching
+    // the invariant for kept rules (which were resolved inline into the cleaned text above).
+    for p in pseudo.iter_mut() {
+        for (_k, v) in p.decls.iter_mut() {
+            *v = resolve_value(v, &resolved_vars);
+        }
+    }
 
     let mut cleaned = String::with_capacity(css.len());
     for (sel, decls) in &kept {

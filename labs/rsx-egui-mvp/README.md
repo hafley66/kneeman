@@ -369,6 +369,61 @@ the texture-stretching failure mode).
     `__bg` slot reserved before `__img_slot`). Without the reservation the texture paint would
     submit AFTER the children and render on top of them.
 
+### Slice 3 — `::before` / `::after` pseudo-elements (shipped)
+
+Closes the third gap from the Lab 3 generator-feasibility verdict. The macro pre-pass (slice 1)
+already extracted `::before`/`::after` rules into a typed `PseudoRule { base, pseudo, decls }`
+list; slice 3 wires that list into the cascade and emits each pseudo as a virtual child div.
+
+| step | what happens |
+|---|---|
+| preprocess | peel `::before`/`::after` rules (slice 1); resolve var/calc in their decls |
+| cascade | per element, parse each pseudo's `base` selector, match via simplecss, fold matching decls into `ElemStyles.before`/`after` slots |
+| emit | `emit_element` calls `emit_pseudo` for each non-empty slot, before/after the children (block-flow stacking) |
+| paint | `emit_pseudo` reuses the Lab 3 + Lab 5 machinery (gradient/outset mesh, bg-image texture, inset bevels) inside a Frame sized via `ui.set_min_size` |
+
+`demo/xp.css` exercises both: `.checkbox::before` paints the etched 13x13 checkbox square
+(white fill + 4-layer inset bevel = the `--border-field` stack from `_variables.scss`);
+`.checkbox::after` paints a 14x14 checkmark glyph via `svg-load("checkmark.svg", 2)`. The render
+test asserts >30 pure-black pixels (the ::after checkmark) AND >10 `#0a0a0a` pixels
+(`var(--window-frame)`, which only the ::before bevel produces) — proves both pseudos painted.
+
+### Gotchas hit in Lab 5 (slice 3)
+
+41. **simplecss 0.2.2 has no `:root` AND no `::before`/`::after`.** Both get warned-and-dropped
+    at selector.rs:317-320. The slice 1 pre-pass extracts `:root` for vars; slice 3 finally
+    consumes the pseudo-element rules it also extracted (the `PseudoRule` list was carried unused
+    through slices 1+2). Both extractions MUST be text-level: once simplecss parses, the rules
+    are gone.
+
+42. **Pseudo-element matching re-parses the base selector per element per rule.** `Selector::parse`
+    returns Option; unknown pseudo-classes in the base (e.g. `input:checked + label` for the
+    xp.css checkbox pattern) cause simplecss to silently drop the selector, so the pseudo never
+    matches. The demo works around this by using a plain class selector (`.checkbox`). Real
+    `:checked` support would need either a richer parser or a special-case matcher.
+
+43. **Block-flow stacking only.** `::before` paints at the top of the parent's content area,
+    `::after` at the bottom — Rust's default top-down layout. CSS `position: absolute` with
+    `top`/`left` (the xp.css pattern for overlaying the checkmark on the box) is out of scope.
+    The demo therefore stacks: box, label, check — visually not a real checkbox, but it proves
+    the pseudo-element pipeline end-to-end.
+
+44. **`content: "..."` is parsed but the literal text is dropped.** MVP pseudos render only the
+    styled box (Frame + bg-image + bevels); no text inside the pseudo's Frame. Adding a label
+    inside emit_pseudo is a small extension but deferred — xp.css's pseudos use `content: ""`
+    (empty) anyway, so no demo rule exercises it.
+
+45. **Cargo doesn't track files proc-macros read at expansion time.** Editing `demo/xp.css`
+    alone does NOT trigger a rebuild of the demo crate — the macro reads the file during
+    expansion, but cargo has no way to know. You must `touch demo/src/lib.rs` to force
+    re-expansion. (Same applies to any svg-load path change.) This bit me during slice 3
+    debugging: a CSS edit appeared to do nothing until I touched the source.
+
+46. **Pseudo slots default to None and emit nothing.** If no `::before`/`::after` rule matches,
+    `ElemStyles.before`/`after` stay `Option<ComputedStyle>::None`, and `emit_pseudo` short-
+    circuits on the empty ComputedStyle. So adding pseudo support to `emit_element` doesn't
+    change the output for elements without pseudo rules — screenshots 01-09 stay byte-identical.
+
 ## Running
 
 ```
@@ -403,6 +458,7 @@ changed.
 | `screenshots/08-xp-pressed.png` | `OK` button held down → bevel inverts (sunken): light now bottom-right, dark top-left |
 | `screenshots/09-flex-layout.png` | Lab 4 flexbox: column-flex root, full-width header (stretch), row-flex toolbar, content-row with `.fixed` (100px) beside `.grow` (`flex-grow:1` fills the remainder) |
 | `screenshots/10-xp-glyph.png` | Lab 5 slice 2: `background-image: svg-load("checkmark.svg", 4)` rasterized at macro time, baked bytes uploaded once via `ctx.load_texture`, painted as a textured mesh. The 7x7 source checkmark hits a 28x28 cell |
+| `screenshots/11-xp-pseudo.png` | Lab 5 slice 3: `.checkbox::before` paints the etched 13x13 box (white fill + 4-layer inset bevel); `.checkbox::after` paints the 14x14 checkmark via svg-load. Block-flow stacking (box, label, check); CSS absolute positioning out of scope |
 
 `04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
 pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the

@@ -128,3 +128,26 @@ pub fn view_xp_glyph(ui: &mut egui::Ui) {
         }
     }
 }
+
+/// Pseudo-element scene (Lab 5 slice 3). A `.checkbox` div whose `::before` paints the etched
+/// 13x13 checkbox square (white fill + 4-layer inset bevel) and `::after` paints a 7x7 checkmark
+/// glyph via svg-load. The macro pre-pass extracts the ::before/::after rules (simplecss 0.2.2
+/// has no pseudo-element support), resolves var()/calc() in their decls, matches the base
+/// selector `.checkbox` against the div, and folds the decls into ElemStyles' before/after slots.
+/// emit_element emits each slot as a virtual child div (block-flow stacking: ::before above the
+/// label, ::after below).
+pub fn view_xp_pseudo(ui: &mut egui::Ui) {
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "window",
+            div { class: "title-bar",
+                label { class: "title-text", "Pseudo-element demo" }
+            }
+            div { class: "window-body",
+                div { class: "checkbox",
+                    label { "Enable XP look" }
+                }
+            }
+        }
+    }
+}
