@@ -95,7 +95,10 @@ contacts -> filters -> generic impulse solve -> overrides
    (plans/lovers-ship.md v3).
 6. **Unpark the ship.** Density > 0 + exhaust reaction impulse; the hull is now just a
    free body -- stage bounce fell out of step 2, riders out of step 4, seats already
-   rotate with the hull.
+   rotate with the hull. ZERO GRAVITY (directed 2026-07-04): the hull's gravity term
+   is 0 -- it moves like a topdown Zelda thing in space, thrust along helm.aim is the
+   only force, coasting otherwise. No hover-vs-gravity mechanism; this is the
+   mode_gravity x body_scale product from trait-math.md with the body factor at zero.
 7. **Fracture pass.** Per-joint impulse magnitude (collide() output) vs
    StrokeProps.break_impulse -> split event -> connectivity (plans/lovers-ship.md).
    Event-driven only. First new SimState field of the arc (severed-joint state).
