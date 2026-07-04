@@ -133,15 +133,13 @@ pub(crate) fn reduce_next_state(
         *f = n;
         return Act::None;
     }
-    // stationed (plans/lovers-ship.md): `crate::station` freezes the FSM + pins `pos` to the anchor
-    // (like `Grabbed`), above the launch check so a rider tagged this frame frees rather than re-pins.
+    // stationed: freeze + pin to anchor (like `Grabbed`); above launch so a tagged rider frees.
     if n.station >= 0 {
         crate::station::stationed_step(&mut n, i, paths, t); // pin to the anchor, or release on jump
         *f = n;
         return Act::None;
     }
-    // launched: skip the state machine, run the knockback slide (the old training-dummy physics).
-    // Friction bleeds horizontal, gravity arcs it down, feet settle on the floor, hitstun ticks.
+    // launched: skip the state machine, run the knockback slide (see `hitstun_slide`'s doc).
     if n.hitstun > 0 {
         hitstun_slide(f, n, paths, i, t, r.sgn, r.mag, zone);
         return Act::None;
@@ -391,14 +389,10 @@ pub(crate) fn reduce_next_state(
     // ── integrate + collide ─────────────────────────────────────────────────
     integrate_collide(&mut n, f.pos, paths, i, t, r.sgn);
 
-    // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not
-    // here). `zone` is `None` under `ZoneMode::Off` (nobody KOs at the edges this frame); a
-    // `zone_exempt` character never KOs here regardless of mode.
-    if let Some(z) = zone {
-        if !t.zone_exempt && out_of_zone(n.pos, &z) {
-            *f = respawn(&n, t);
-            return Act::None;
-        }
+    // blast zone -> respawn. `zone` None = ZoneMode::Off; a zone_exempt char never KOs here.
+    if zone.is_some_and(|z| !t.zone_exempt && out_of_zone(n.pos, &z)) {
+        *f = respawn(&n, t);
+        return Act::None;
     }
 
     // frame counter resets on transition (or a forced re-enter), else advances
@@ -574,11 +568,9 @@ fn hitstun_slide(
             }
         }
     }
-    if let Some(z) = zone {
-        if !t.zone_exempt && out_of_zone(n.pos, &z) {
-            *f = respawn(&n, t);
-            return;
-        }
+    if zone.is_some_and(|z| !t.zone_exempt && out_of_zone(n.pos, &z)) {
+        *f = respawn(&n, t);
+        return;
     }
     *f = n;
 }

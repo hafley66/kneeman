@@ -104,15 +104,9 @@ fn zone_exempt_item_kind_survives_out_of_bounds_where_a_non_exempt_kind_despawns
     let out_of_bounds_item = Item {
         kind: ItemKind::BobGun,
         pos: Vector2::new(BLAST_LEFT - 100.0, GROUND_Y),
-        vel: Vector2::ZERO,
-        owner: -1,
         gas: 4.0,
         gas_max: 4.0,
-        timer: 0,
-        facing: 1.0,
-        tool: ToolKind::TrailPen,
-        stroke: 0,
-        thrown: false,
+        ..Item::EMPTY
     };
     s.items[0] = out_of_bounds_item; // exempt kind (bomb.zone_exempt = true)
     s.items[1] = Item {
