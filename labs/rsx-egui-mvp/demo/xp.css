@@ -1,7 +1,22 @@
 /* Lab 3 stylesheet — the XP/Luna look, resolved at MACRO-EXPANSION time (same pipeline as Lab 2).
    Every rule names the xp.css selector it was derived from so the translation is auditable.
    Source tree: /Users/chrishafley/projects/instant/node_modules/xp.css (READ-ONLY reference).
-   New Lab 3 properties: `box-shadow` (inset bevel stacks) and `background: linear-gradient(...)`. */
+   Lab 3 properties: `box-shadow` (inset bevel stacks) and `background: linear-gradient(...)`.
+   Lab 5: the `:root` block + `var()` + `calc()` are resolved by the macro pre-pass BEFORE
+   simplecss sees the sheet, so every declaration value reaches the property parsers as a
+   concrete literal. The `button` rule's outer bevel uses `calc(var(--bevel) * -1)` to prove the
+   calc evaluator handles sign flips on a px variable — resolves to `-1px`, byte-identical to the
+   pre-Lab-5 literal. */
+
+/* :root <- gui/_variables.scss `:root` block (subset; values copied verbatim). These resolve at
+   macro time and never reach simplecss — `:root` is not a pseudo-class simplecss 0.2.2 knows. */
+:root {
+  --window-frame: #0a0a0a;
+  --button-highlight: #ffffff;
+  --button-shadow: #808080;
+  --button-face: #dfdfdf;
+  --bevel: 1px;
+}
 
 /* .window <- gui/_window.scss .window `box-shadow: var(--border-window-outer), var(--border-window-inner)`
    expanded from gui/_variables.scss (window borders flip button-face/highlight):
@@ -31,15 +46,17 @@
 .window-body { padding: 8px; }
 
 /* button <- gui/_buttons.scss `box-shadow: var(--border-raised-outer), var(--border-raised-inner)`
-   expanded from gui/_variables.scss:
-   --border-raised-outer: inset -1px -1px window-frame(#0a0a0a), inset 1px 1px button-highlight(#fff)
-   --border-raised-inner: inset -2px -2px button-shadow(#808080), inset 2px 2px button-face(#dfdfdf)
+   expanded from gui/_variables.scss. The outer bevel is rewritten via var()+calc() to exercise the
+   Lab 5 resolver: `calc(var(--bevel) * -1)` flips the 1px sign to land at -1px, identical to the
+   pre-Lab-5 literal. Inner bevel stays literal (2px) so a regression in EITHER path is visible.
    background = --button-face; text color hand-picked (98 buttons use inherited window text #222). */
 button {
-  background: #dfdfdf;
+  background: var(--button-face);
   color: #222222;
-  box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #ffffff,
-              inset -2px -2px #808080, inset 2px 2px #dfdfdf;
+  box-shadow: inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) var(--window-frame),
+              inset var(--bevel) var(--bevel) var(--button-highlight),
+              inset -2px -2px var(--button-shadow),
+              inset 2px 2px var(--button-face);
 }
 
 /* button:hover <- NOT in xp.css (98/Luna buttons don't hover-highlight); demo-only fill lift so the

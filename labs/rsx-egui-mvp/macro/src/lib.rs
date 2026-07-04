@@ -926,7 +926,11 @@ struct NodeInfo {
 }
 
 fn compute_styles(css: &str, roots: &[BodyNode]) -> HashMap<*const Element, ElemStyles> {
-    let sheet = simplecss::StyleSheet::parse(css);
+    // Lab 5 pre-pass: extract :root vars and ::before/::after rules, then resolve var()/calc() in
+    // every remaining declaration. simplecss sees only the cleaned text; pseudo rules (and the
+    // resolved vars map) are kept on the StyleCtx for slice 3 to consume.
+    let pre = preprocess_stylesheet(css);
+    let sheet = simplecss::StyleSheet::parse(&pre.cleaned);
 
     // Apply rules low-specificity -> high so higher specificity overwrites; stable sort keeps
     // source order for ties (later-wins). simplecss specificity is [id, class, type].
@@ -1434,6 +1438,512 @@ fn gradient_points(g: &Gradient) -> Vec<(f32, Color)> {
     pts
 }
 
+// --- Lab 5: var() + calc() + ::before/::after pre-pass ---------------------
+
+// CSS custom properties (`--foo: bar`) and `calc()` resolve at MACRO time. The expansion still
+// bakes concrete literals. xp.css writes bevels as `var(--border-raised-outer),
+// var(--border-raised-inner)` and the radio/checkbox spacing as `calc(var(--radio-total-width-
+// precalc))`; both flatten here so simplecss and the property parsers see only concrete values.
+//
+// simplecss 0.2.2 has no `:root` pseudo-class and no `::before`/`::after` pseudo-element support
+// (selector.rs:317-320: unknown pseudo-classes log a warning and the rule is dropped). So a text
+// pre-pass extracts both before handing the rest to simplecss. Pseudo-element rules are stored
+// here for slice 3 to consume; var+calc land in slice 1.
+
+type Vars = HashMap<String, String>;
+
+// A pseudo-element rule peeled off in the pre-pass. `base` is the selector with the trailing
+// `::name` removed; `pseudo` is "before" or "after"; `decls` are the rule's declarations.
+#[allow(dead_code)] // consumed by slice 3 (pseudo-element emission)
+struct PseudoRule {
+    base: String,
+    pseudo: String,
+    decls: Vec<(String, String)>,
+}
+
+#[allow(dead_code)] // `vars` consumed by slice 2 (svg-load path lookups); `pseudo` by slice 3
+struct Preprocessed {
+    vars: Vars,
+    pseudo: Vec<PseudoRule>,
+    // The stylesheet text with :root blocks and pseudo-element rules removed, and every remaining
+    // declaration value resolved (var substituted, calc evaluated). This is what simplecss parses.
+    cleaned: String,
+}
+
+// Top-level pre-pass. Tokenize -> classify -> resolve -> emit cleaned text.
+fn preprocess_stylesheet(css: &str) -> Preprocessed {
+    let rules = scan_rule_blocks(css);
+    let mut vars: Vars = Vars::new();
+    let mut pseudo: Vec<PseudoRule> = Vec::new();
+    let mut kept: Vec<(String, Vec<(String, String)>)> = Vec::new();
+
+    for (sel_text, body_text) in &rules {
+        let decls = parse_decls(body_text);
+        let trimmed = sel_text.trim();
+        // `:root` selector: peel `--x: y;` into Vars, drop the block. simplecss would drop it
+        // anyway (no `:root` pseudo-class); this rescues the custom properties.
+        if trimmed == ":root" || trimmed.starts_with(":root,") || trimmed.split(',').any(|p| p.trim() == ":root") {
+            for (k, v) in decls {
+                if k.trim().starts_with("--") {
+                    vars.insert(k.trim().to_string(), v.trim().to_string());
+                }
+            }
+            continue;
+        }
+        // `::before`/`::after` rule: split each comma-group member; members with a pseudo-element
+        // become PseudoRules, members without stay as a kept rule (xp.css never mixes these).
+        if let Some(split) = split_pseudo(trimmed) {
+            for (base, pseudo_name) in split {
+                pseudo.push(PseudoRule {
+                    base,
+                    pseudo: pseudo_name,
+                    decls: decls.clone(),
+                });
+            }
+            continue;
+        }
+        kept.push((trimmed.to_string(), decls));
+    }
+
+    // Custom props can reference other props (--x: var(--y)); resolve the fixpoint before using.
+    let resolved_vars = resolve_vars_fixpoint(&vars);
+
+    let mut cleaned = String::with_capacity(css.len());
+    for (sel, decls) in &kept {
+        cleaned.push_str(sel);
+        cleaned.push_str(" { ");
+        for (k, v) in decls {
+            let resolved = resolve_value(v, &resolved_vars);
+            cleaned.push_str(k);
+            cleaned.push_str(": ");
+            cleaned.push_str(&resolved);
+            cleaned.push_str("; ");
+        }
+        cleaned.push_str("}\n");
+    }
+
+    Preprocessed { vars: resolved_vars, pseudo, cleaned }
+}
+
+// Tokenize a stylesheet into (selector_text, body_text) pairs. Brace-aware (nested braces in
+// declarations are tracked); comment-aware. At-rules (`@media`, `@keyframes`) are skipped with
+// their outermost brace block so they don't pollute the rule list. ASCII-only assumption (xp.css
+// and the demo CSS are ASCII).
+fn scan_rule_blocks(css: &str) -> Vec<(String, String)> {
+    let mut rules = Vec::new();
+    let bytes = css.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    let mut cur_sel = String::new();
+    while i < n {
+        // skip comments
+        if bytes[i..].starts_with(b"/*") {
+            match css[i + 2..].find("*/") {
+                Some(end) => { i += 2 + end + 2; continue; }
+                None => break,
+            }
+        }
+        if bytes[i] == b'@' {
+            // at-rule: skip selector + its block (or single statement if no block)
+            cur_sel.clear();
+            // advance past selector up to `{` or `;`
+            while i < n && bytes[i] != b'{' && bytes[i] != b';' {
+                if bytes[i..].starts_with(b"/*") {
+                    match css[i + 2..].find("*/") {
+                        Some(end) => { i += 2 + end + 2; continue; }
+                        None => { i = n; break; }
+                    }
+                }
+                i += 1;
+            }
+            if i < n && bytes[i] == b'{' {
+                // skip the brace-balanced block
+                let mut depth: i32 = 1;
+                i += 1;
+                while i < n && depth > 0 {
+                    if bytes[i..].starts_with(b"/*") {
+                        match css[i + 2..].find("*/") {
+                            Some(end) => { i += 2 + end + 2; continue; }
+                            None => { i = n; break; }
+                        }
+                    }
+                    if bytes[i] == b'{' { depth += 1; }
+                    else if bytes[i] == b'}' { depth -= 1; }
+                    if depth > 0 { i += 1; }
+                }
+                if i < n { i += 1; }
+            } else if i < n && bytes[i] == b';' {
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'{' {
+            let body_start = i + 1;
+            let mut depth: i32 = 1;
+            i += 1;
+            while i < n && depth > 0 {
+                if bytes[i..].starts_with(b"/*") {
+                    match css[i + 2..].find("*/") {
+                        Some(end) => { i += 2 + end + 2; continue; }
+                        None => { i = n; break; }
+                    }
+                }
+                if bytes[i] == b'{' { depth += 1; }
+                else if bytes[i] == b'}' { depth -= 1; }
+                if depth > 0 { i += 1; }
+            }
+            let body = css[body_start..i.min(n)].trim().to_string();
+            rules.push((std::mem::take(&mut cur_sel), body));
+            if i < n { i += 1; }
+        } else {
+            cur_sel.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    rules
+}
+
+// Parse `--x: y; foo: bar;` into owned (name, value) pairs. Strips comments first; splits on `;`
+// then on the first `:`. Empty entries dropped. No value parsing here — values stay as strings so
+// the caller can resolve var/calc before re-emitting.
+fn parse_decls(body: &str) -> Vec<(String, String)> {
+    // strip comments
+    let mut clean = String::with_capacity(body.len());
+    let mut s = body;
+    while let Some(start) = s.find("/*") {
+        clean.push_str(&s[..start]);
+        let rest = &s[start + 2..];
+        match rest.find("*/") {
+            Some(end) => { s = &rest[end + 2..]; }
+            None => { s = ""; }
+        }
+    }
+    clean.push_str(s);
+
+    let mut out = Vec::new();
+    for decl in clean.split(';') {
+        let decl = decl.trim();
+        if decl.is_empty() { continue; }
+        if let Some((k, v)) = decl.split_once(':') {
+            out.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    out
+}
+
+// Split a selector like `input[type="checkbox"]:checked + label::after` into a list of
+// (base, pseudo_name) pairs, one per comma-group member that has a pseudo-element. Members
+// without a pseudo-element are dropped (xp.css never mixes pseudo + non-pseudo in one selector;
+// if it did, we'd lose the non-pseudo half — documented limit). Handles `::before`/`::after`
+// (CSS3) and `:before`/`:after` (CSS2). Returns None if no member has a pseudo-element.
+fn split_pseudo(sel: &str) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for member in sel.split(',') {
+        let m = member.trim();
+        // rfind for the rightmost pseudo so `:hover::before` splits at `::before`, not `:hover`.
+        // The pseudo must be terminal (no following combinator) — verified by checking the suffix
+        // after the match is empty.
+        let mut matched = false;
+        for pseudo in ["before", "after"] {
+            let needle = format!("::{pseudo}");
+            if let Some(idx) = m.rfind(&needle) {
+                if m[idx + needle.len()..].trim().is_empty() {
+                    let base = m[..idx].trim_end().to_string();
+                    if !base.is_empty() {
+                        out.push((base, pseudo.to_string()));
+                        matched = true;
+                    }
+                    break;
+                }
+            }
+            let needle = format!(":{pseudo}");
+            if let Some(idx) = m.rfind(&needle) {
+                if m[idx + needle.len()..].trim().is_empty() {
+                    let base = m[..idx].trim_end().to_string();
+                    if !base.is_empty() {
+                        out.push((base, pseudo.to_string()));
+                        matched = true;
+                    }
+                    break;
+                }
+            }
+        }
+        let _ = matched;
+    }
+    if out.is_empty() { None } else { Some(out) }
+}
+
+// Iterate var() resolution over the Vars map until it stabilizes or a depth limit fires (cheap
+// cycle guard). xp.css nests at most 2 levels (--radio-total-width -> precalc -> raw).
+fn resolve_vars_fixpoint(vars: &Vars) -> Vars {
+    let mut out = vars.clone();
+    for _ in 0..8 {
+        let mut changed = false;
+        let keys: Vec<String> = out.keys().cloned().collect();
+        for k in keys {
+            let v = out[&k].clone();
+            let resolved = substitute_vars(&v, &out);
+            if resolved != v {
+                out.insert(k, resolved);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    out
+}
+
+// Replace `var(--x)` and `var(--x, fallback)` with the resolved value. Unresolved vars with no
+// fallback are left as `var(--x)` so the property parser sees the failure mode and rejects it.
+// Fallbacks are themselves recursively substituted (so chained `var(--x, var(--y, 6px))` works).
+fn substitute_vars(s: &str, vars: &Vars) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let n = bytes.len();
+    let mut i = 0;
+    while i < n {
+        if bytes[i..].starts_with(b"var(") {
+            let start = i + 4;
+            let mut depth: i32 = 1;
+            let mut j = start;
+            while j < n && depth > 0 {
+                if bytes[j] == b'(' { depth += 1; }
+                else if bytes[j] == b')' { depth -= 1; }
+                if depth > 0 { j += 1; }
+            }
+            let inner = &s[start..j.min(n)];
+            i = if j < n { j + 1 } else { j };
+            let parts = split_top_commas(inner);
+            let (name, fallback): (String, Option<String>) = match parts.as_slice() {
+                [] => (String::new(), None),
+                [only] => (only.clone(), None),
+                [first, rest @ ..] => (first.clone(), Some(rest.join(","))),
+            };
+            let name = name.trim();
+            if let Some(v) = vars.get(name) {
+                out.push_str(v);
+            } else if let Some(fb) = fallback {
+                out.push_str(&substitute_vars(fb.trim(), vars));
+            } else {
+                // unresolved and no fallback: leave the literal so the value is visibly bad
+                out.push_str("var(");
+                out.push_str(inner);
+                out.push(')');
+            }
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+// Resolve a single value: substitute vars, then evaluate each top-level calc(...) to a concrete
+// number+unit. calc-inside-calc is handled because substitute_vars runs first (a calc containing
+// a var resolves the var, then we evaluate the calc).
+fn resolve_value(s: &str, vars: &Vars) -> String {
+    let with_vars = substitute_vars(s, vars);
+    let bytes = with_vars.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(with_vars.len());
+    let mut i = 0;
+    while i < n {
+        if bytes[i..].starts_with(b"calc(") {
+            let start = i + 5;
+            let mut depth: i32 = 1;
+            let mut j = start;
+            while j < n && depth > 0 {
+                if bytes[j] == b'(' { depth += 1; }
+                else if bytes[j] == b')' { depth -= 1; }
+                if depth > 0 { j += 1; }
+            }
+            let inner = &with_vars[start..j.min(n)];
+            i = if j < n { j + 1 } else { j };
+            if let Some((num, unit)) = eval_calc_expr(inner) {
+                out.push_str(&format_number(num));
+                if !unit.is_empty() {
+                    out.push_str(&unit);
+                }
+            } else {
+                out.push_str("calc(");
+                out.push_str(inner);
+                out.push(')');
+            }
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+// calc() evaluator. Grammar:
+//   expr   := term (('+' | '-') term)*
+//   term   := factor (('*' | '/') factor)*
+//   factor := ['-' | '+'] number [unit] | '(' expr ')'
+// Unit handling: the first non-empty unit seen on either operand wins (xp.css calc operands are
+// uniformly px). Mixed-unit arithmetic is the caller's problem; we don't error.
+#[derive(Debug, Clone)]
+enum CalcTok {
+    Num(f32, String),
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    LParen,
+    RParen,
+}
+
+fn eval_calc_expr(s: &str) -> Option<(f32, String)> {
+    // Flatten nested calc(): CSS `calc(calc(x) op y)` == `calc((x) op y)`. Replace the inner
+    // `calc(` with `(` so the existing tokenizer + paren-aware parser handles nesting for free.
+    let flattened = s.replace("calc(", "(");
+    let tokens = tokenize_calc(&flattened);
+    let mut pos = 0;
+    let result = parse_calc_expr(&tokens, &mut pos)?;
+    // leftover tokens = unbalanced -> the input was malformed; fail.
+    if pos != tokens.len() { return None; }
+    Some(result)
+}
+
+fn tokenize_calc(s: &str) -> Vec<CalcTok> {
+    let mut toks = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match c {
+            b' ' | b'\t' | b'\n' | b'\r' => { i += 1; }
+            b'+' => { toks.push(CalcTok::Plus); i += 1; }
+            b'*' => { toks.push(CalcTok::Star); i += 1; }
+            b'/' => { toks.push(CalcTok::Slash); i += 1; }
+            b'(' => { toks.push(CalcTok::LParen); i += 1; }
+            b')' => { toks.push(CalcTok::RParen); i += 1; }
+            b'-' => {
+                // Distinguish a leading sign on a number from a binary minus. After a Num or `)`,
+                // `-` is binary; otherwise it's a sign consumed with the following number.
+                let is_binary = matches!(toks.last(), Some(CalcTok::Num(_, _)) | Some(CalcTok::RParen));
+                if is_binary {
+                    toks.push(CalcTok::Minus);
+                    i += 1;
+                } else {
+                    let (n, unit, next) = read_number(&s[i..]);
+                    toks.push(CalcTok::Num(n, unit));
+                    i += next;
+                }
+            }
+            b'0'..=b'9' | b'.' => {
+                let (n, unit, next) = read_number(&s[i..]);
+                toks.push(CalcTok::Num(n, unit));
+                i += next;
+            }
+            _ => break, // unknown char: stop tokenizing; eval_calc_expr will fail on partial parse
+        }
+    }
+    toks
+}
+
+fn read_number(s: &str) -> (f32, String, usize) {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    let mut sign = 1.0f32;
+    if bytes.first() == Some(&b'-') { sign = -1.0; i += 1; }
+    else if bytes.first() == Some(&b'+') { i += 1; }
+    let start = i;
+    while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+        i += 1;
+    }
+    let n: f32 = sign * s[start..i].parse().unwrap_or(0.0);
+    let unit_start = i;
+    while i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'%') {
+        i += 1;
+    }
+    let unit = s[unit_start..i].to_string();
+    (n, unit, i)
+}
+
+fn parse_calc_expr(toks: &[CalcTok], pos: &mut usize) -> Option<(f32, String)> {
+    let (mut val, mut unit) = parse_calc_term(toks, pos)?;
+    while *pos < toks.len() {
+        match &toks[*pos] {
+            CalcTok::Plus => {
+                *pos += 1;
+                let (rhs, u2) = parse_calc_term(toks, pos)?;
+                if unit.is_empty() { unit = u2; }
+                val += rhs;
+            }
+            CalcTok::Minus => {
+                *pos += 1;
+                let (rhs, u2) = parse_calc_term(toks, pos)?;
+                if unit.is_empty() { unit = u2; }
+                val -= rhs;
+            }
+            _ => break,
+        }
+    }
+    Some((val, unit))
+}
+
+fn parse_calc_term(toks: &[CalcTok], pos: &mut usize) -> Option<(f32, String)> {
+    let (mut val, mut unit) = parse_calc_factor(toks, pos)?;
+    while *pos < toks.len() {
+        match &toks[*pos] {
+            CalcTok::Star => {
+                *pos += 1;
+                let (rhs, u2) = parse_calc_factor(toks, pos)?;
+                if unit.is_empty() { unit = u2; }
+                val *= rhs;
+            }
+            CalcTok::Slash => {
+                *pos += 1;
+                let (rhs, _) = parse_calc_factor(toks, pos)?;
+                // CSS calc: division by zero makes the whole declaration invalid. Fail rather
+                // than silently produce Inf/NaN/0.
+                if rhs == 0.0 { return None; }
+                val /= rhs;
+            }
+            _ => break,
+        }
+    }
+    Some((val, unit))
+}
+
+fn parse_calc_factor(toks: &[CalcTok], pos: &mut usize) -> Option<(f32, String)> {
+    if *pos >= toks.len() { return None; }
+    match &toks[*pos] {
+        CalcTok::Num(n, u) => {
+            let v = (*n, u.clone());
+            *pos += 1;
+            Some(v)
+        }
+        CalcTok::LParen => {
+            *pos += 1;
+            let v = parse_calc_expr(toks, pos)?;
+            // Require the matching `)` — an unbalanced paren must fail the whole eval, otherwise
+            // `(2 + 3` would parse as a valid 5 with a leftover `(` the top-level check doesn't
+            // catch (pos hits end simultaneously with skipping the close).
+            if matches!(toks.get(*pos), Some(CalcTok::RParen)) {
+                *pos += 1;
+            } else {
+                return None;
+            }
+            Some(v)
+        }
+        _ => None,
+    }
+}
+
+fn format_number(n: f32) -> String {
+    // Trim trailing zeros so expanded.rs reads cleanly: 4.0 -> "4", 4.5 -> "4.5". Negative zero
+    // normalizes to "0" so two paths to the same value produce identical baked literals.
+    let n = if n == 0.0 { 0.0 } else { n };
+    if n.fract() == 0.0 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
 // --- shared helpers --------------------------------------------------------
 
 fn element_name(el: &Element) -> String {
@@ -1506,4 +2016,185 @@ fn class_markers(el: &Element) -> TokenStream2 {
         }
     }
     out
+}
+
+// --- Lab 5 tests (no-wgpu, fast) ------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn var_basic_lookup() {
+        let mut v = Vars::new();
+        v.insert("--face".to_string(), "#dfdfdf".to_string());
+        assert_eq!(substitute_vars("var(--face)", &v), "#dfdfdf");
+        assert_eq!(substitute_vars("a var(--face) b", &v), "a #dfdfdf b");
+    }
+
+    #[test]
+    fn var_fallback_when_unresolved() {
+        let v = Vars::new();
+        // unresolved with fallback uses the fallback
+        assert_eq!(substitute_vars("var(--missing, 6px)", &v), "6px");
+        // unresolved with no fallback leaves the literal so the failure is visible downstream
+        assert_eq!(substitute_vars("var(--missing)", &v), "var(--missing)");
+    }
+
+    #[test]
+    fn var_chain_resolves_through_fixpoint() {
+        // mirrors xp.css's --radio-total-width: calc(var(--radio-total-width-precalc)) where
+        // precalc = width + label-spacing
+        let mut v = Vars::new();
+        v.insert("--radio-width".into(), "12px".into());
+        v.insert("--radio-label-spacing".into(), "6px".into());
+        v.insert(
+            "--radio-total-width-precalc".into(),
+            "var(--radio-width) + var(--radio-label-spacing)".into(),
+        );
+        v.insert(
+            "--radio-total-width".into(),
+            "calc(var(--radio-total-width-precalc))".into(),
+        );
+        let resolved = resolve_vars_fixpoint(&v);
+        // The fixpoint must chase the chain: precalc resolves to "12px + 6px" (string concat at
+        // this stage), then --radio-total-width resolves to calc(12px + 6px). resolve_value then
+        // evaluates the calc to 18px.
+        assert_eq!(resolved.get("--radio-total-width").unwrap(), "calc(12px + 6px)");
+        assert_eq!(resolve_value("var(--radio-total-width)", &resolved), "18px");
+    }
+
+    #[test]
+    fn calc_precedence_and_signs() {
+        // xp.css uses `-1 * var(--x)` and `var(--a) / 2 - var(--b) / 2`. Verify precedence.
+        assert_eq!(eval_calc_expr("2 + 3 * 4").unwrap().0, 14.0); // 2 + (3*4)
+        assert_eq!(eval_calc_expr("2 * 3 + 4").unwrap().0, 10.0); // (2*3) + 4
+        assert_eq!(eval_calc_expr("(2 + 3) * 4").unwrap().0, 20.0); // parens override
+        assert_eq!(eval_calc_expr("-1 * 12").unwrap().0, -12.0); // sign prefix
+        assert_eq!(eval_calc_expr("12 / 2").unwrap().0, 6.0);
+        assert_eq!(eval_calc_expr("12 / 2 - 4 / 2").unwrap().0, 4.0); // 6 - 2
+        assert_eq!(eval_calc_expr("-1 * (12 + 6)").unwrap().0, -18.0); // sign + parens
+    }
+
+    #[test]
+    fn calc_unit_carry() {
+        // first non-empty unit wins; xp.css calc operands are uniformly px
+        let (n, u) = eval_calc_expr("1px * -1").unwrap();
+        assert_eq!(n, -1.0);
+        assert_eq!(u, "px");
+        let (n, u) = eval_calc_expr("12px + 6px").unwrap();
+        assert_eq!(n, 18.0);
+        assert_eq!(u, "px");
+        // unitless result stays unitless
+        let (n, u) = eval_calc_expr("2 + 2").unwrap();
+        assert_eq!(n, 4.0);
+        assert_eq!(u, "");
+    }
+
+    #[test]
+    fn calc_division_by_zero_fails() {
+        // CSS calc: a /0 makes the declaration invalid. Returns None so the value resolver leaves
+        // the literal calc() in place (visible in expanded.rs as a deliberate-failure marker).
+        assert!(eval_calc_expr("12 / 0").is_none());
+        assert!(eval_calc_expr("12 / (2 - 2)").is_none());
+    }
+
+    #[test]
+    fn calc_malformed_returns_none() {
+        // unbalanced parens, leftover tokens, unknown chars all fail
+        assert!(eval_calc_expr("(2 + 3").is_none());
+        assert!(eval_calc_expr("2 +").is_none());
+        assert!(eval_calc_expr("2 + + 3").is_none()); // dangling operator
+        assert!(eval_calc_expr("foo").is_none());
+    }
+
+    #[test]
+    fn resolve_value_handles_var_inside_calc() {
+        let mut v = Vars::new();
+        v.insert("--bevel".into(), "1px".into());
+        v.insert("--w".into(), "12px".into());
+        // the exact shape from xp.css's button bevel rewrite: calc(var(--bevel) * -1)
+        assert_eq!(resolve_value("calc(var(--bevel) * -1)", &v), "-1px");
+        // nested calc inside calc (after var substitution): outer calc evaluates the whole thing
+        assert_eq!(
+            resolve_value("calc(calc(12px + 6px) / 2)", &v),
+            "9px"
+        );
+        // var outside calc stays a literal substitution
+        assert_eq!(resolve_value("var(--w)", &v), "12px");
+    }
+
+    #[test]
+    fn format_number_trims_and_normalizes_zero() {
+        assert_eq!(format_number(4.0), "4");
+        assert_eq!(format_number(4.5), "4.5");
+        assert_eq!(format_number(-1.0), "-1");
+        // negative zero normalizes so two resolution paths produce identical baked literals
+        assert_eq!(format_number(-0.0), "0");
+        assert_eq!(format_number(0.0), "0");
+    }
+
+    #[test]
+    fn split_pseudo_extracts_before_and_after() {
+        // single selector with ::after
+        let s = split_pseudo("label::after").unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].0, "label");
+        assert_eq!(s[0].1, "after");
+
+        // CSS2 single-colon syntax also supported
+        let s = split_pseudo("label:before").unwrap();
+        assert_eq!(s[0].0, "label");
+        assert_eq!(s[0].1, "before");
+
+        // pseudo-class preceding the pseudo-element does not confuse the splitter
+        let s = split_pseudo("input:checked + label::after").unwrap();
+        assert_eq!(s[0].0, "input:checked + label");
+        assert_eq!(s[0].1, "after");
+
+        // no pseudo-element -> None
+        assert!(split_pseudo("label:hover").is_none());
+        assert!(split_pseudo("button").is_none());
+    }
+
+    #[test]
+    fn scan_rule_blocks_skips_comments_and_at_rules() {
+        let css = "/* leading comment */\n\
+                   button { color: red; /* inline */ }\n\
+                   @media screen { .x { color: blue; } }\n\
+                   .y { color: green; }";
+        let rules = scan_rule_blocks(css);
+        // at-rule block must not appear as a rule; the two real rules survive
+        let sels: Vec<&str> = rules.iter().map(|(s, _)| s.trim()).collect();
+        assert!(sels.contains(&"button"));
+        assert!(sels.contains(&".y"));
+        assert!(!sels.iter().any(|s| s.contains("@media")));
+        assert!(!sels.iter().any(|s| s.contains(".x")));
+    }
+
+    #[test]
+    fn preprocess_resolves_var_calc_and_strips_root_and_pseudo() {
+        // An end-to-end pre-pass check: the cleaned text has no `:root`, no `::before`, no
+        // `var(`, no `calc(` — every value is a concrete literal ready for simplecss.
+        let css = "\
+            :root { --face: #dfdfdf; --bevel: 1px; }\n\
+            button { background: var(--face); box-shadow: inset calc(var(--bevel) * -1) 0 #000; }\n\
+            label::before { content: \"\"; }";
+        let pre = preprocess_stylesheet(css);
+
+        // :root extracted
+        assert_eq!(pre.vars.get("--face").unwrap(), "#dfdfdf");
+        assert_eq!(pre.vars.get("--bevel").unwrap(), "1px");
+        // ::before rule peeled off
+        assert_eq!(pre.pseudo.len(), 1);
+        assert_eq!(pre.pseudo[0].base, "label");
+        assert_eq!(pre.pseudo[0].pseudo, "before");
+        // cleaned text has the resolved literals and none of the Lab 5 syntax
+        assert!(pre.cleaned.contains("background: #dfdfdf"));
+        assert!(pre.cleaned.contains("inset -1px 0 #000"));
+        assert!(!pre.cleaned.contains(":root"));
+        assert!(!pre.cleaned.contains("::before"));
+        assert!(!pre.cleaned.contains("var("));
+        assert!(!pre.cleaned.contains("calc("));
+    }
 }

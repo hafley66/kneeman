@@ -227,6 +227,80 @@ the cell rect (which stretches with `align-items: stretch`). Wrapping the Frame 
     (the whole run draws into one cell); per-iteration items land in a later lab. `flex-wrap` and
     multi-line layout are out of scope.
 
+## Lab 5 — xp.css surface (`var()` + `calc()`, `svg-load()`, `::before`/`::after`)
+
+Closes the three gaps the Lab 3 generator-feasibility verdict called out as blocking unattended
+xp.css translation: CSS custom properties + `calc()`, the `svg-load()` glyph pipeline, and
+pseudo-elements. All three flatten in a proc-macro **pre-pass** before `simplecss` sees the
+stylesheet, so every declaration value still reaches the property parsers as a concrete literal.
+The baked-identifier invariant (no runtime cascade) holds.
+
+Slice 1 (`var()` + `calc()`) is shipped. Slice 2 (`svg-load`) and slice 3 (`::before`/`::after`)
+land in the same lab, appended below.
+
+### Slice 1 — `var()` + `calc()` resolver (shipped)
+
+`simplecss` 0.2.2 has no `:root` pseudo-class and no pseudo-element support (selector.rs:317-320:
+unknown pseudo-classes log a warning and the rule is dropped wholesale). So `:root { --x: y; }`
+blocks and `::before`/`::after` rules would silently vanish before reaching the cascade. Lab 5
+runs its own text pre-pass (`preprocess_stylesheet`) that tokenizes the stylesheet brace-by-brace
+(ignoring comments and at-rules), extracts `:root` declarations into a `Vars` map, peels
+`::before`/`::after` rules into a `pseudo` list, and resolves `var()` + `calc()` in every
+remaining declaration value before re-emitting the cleaned text for `simplecss`.
+
+| value shape | resolution |
+|---|---|
+| `var(--x)` | looked up in the `:root` map; left verbatim if unresolved (visible failure) |
+| `var(--x, fallback)` | fallback used when `--x` is unset; recursively substituted |
+| `calc(<expr>)` | evaluated to a concrete `<number><unit?>`; first non-empty operand unit wins |
+| nested `calc(calc(x) op y)` | flattened: inner `calc(` rewritten to `(` before tokenizing |
+| custom prop referencing another prop | resolved by a fixpoint (depth-limited at 8 iterations) |
+
+calc grammar: standard precedence (`* /` over `+ -`), parens, leading sign on numbers,
+`(<unit>? number | number <unit>)`. Division by zero fails the calc (matches CSS: the whole
+declaration is invalid). Malformed expressions (unbalanced parens, dangling operators) also fail.
+
+`demo/xp.css` exercises the resolver end-to-end: the `:root` block defines `--button-face`,
+`--window-frame`, `--button-highlight`, `--button-shadow`, `--bevel: 1px`, and the `button` rule's
+outer bevel is rewritten as `inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) var(--window-frame)`.
+The cleaned text reaches the property parsers as `inset -1px -1px #0a0a0a` — byte-identical to the
+pre-Lab-5 literal. Screenshots 06/07/08 and `expanded.rs` are byte-identical to their pre-Lab-5
+committed versions (the strongest proof the resolver is value-preserving).
+
+### Gotchas hit in Lab 5 (slice 1)
+
+28. **`simplecss` 0.2.2 silently drops `:root` and `::before`/`::after` rules.** selector.rs:317-320
+    logs `':root' is not supported. Selector skipped.` and returns `None`; the rule body is parsed
+    (declarations consumed) but discarded. So the pre-pass MUST extract both before handing the
+    rest to `simplecss` — there's no way to recover them from `StyleSheet::rules` after parsing.
+
+29. **The pre-pass tokenizes the stylesheet brace-by-brace at the byte level.** It is ASCII-only
+    (pushes `bytes[i] as char` into a `String`), which is fine for `xp.css` and the demo CSS
+    (verified: no non-ASCII bytes in either). A non-ASCII stylesheet would need char_indices
+    walking; deferred until it actually bites.
+
+30. **calc div-by-zero fails the whole calc (returns `None`), matching CSS semantics.** The value
+    resolver then leaves the literal `calc(...)` in the cleaned text so the failure is visible
+    downstream (the property parser will reject it). Earlier draft silently produced `0`; that hid
+    the bug.
+
+31. **Nested `calc(calc(x) op y)` flattens by string-replacing inner `calc(` with `(` before
+    tokenizing.** CSS treats `calc(calc(x))` as equivalent to `calc((x))`, so flattening to nested
+    parens is semantically exact for the arithmetic subset supported here. Saves the tokenizer
+    from needing a `calc` keyword token.
+
+32. **Custom properties can reference other custom properties** (`--radio-total-width:
+    calc(var(--radio-total-width-precalc))`, where precalc itself is `var(--a) + var(--b)`).
+    Resolved by a depth-limited fixpoint (8 iterations). The fixpoint runs over the `Vars` map
+    *before* `var()` substitution in declaration values, so by the time declaration values are
+    resolved, every var chain has already bottomed out at concrete literals (or its own `calc()`
+    string, which `resolve_value` then evaluates).
+
+33. **`-1px + 1px` must produce `0`, not `-0`.** `format_number` normalizes negative zero to `"0"`
+    so two resolution paths to the same value produce identical baked literals — important for
+    `expanded.rs` determinism. Without this, `var(--zero)` where `--zero: calc(1px - 1px)` would
+    bake as `-0px` and break byte-stability of the expansion.
+
 ## Running
 
 ```
