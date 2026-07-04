@@ -5,13 +5,10 @@
 //! (item.rs) stays the one shared crossed-from-above sweep; this module is what a caller
 //! does with the `FloorHit` it returns.
 //!
-//! NOTE (plan-vs-code, see this step's agent report): `plans/body-unify.md` describes
-//! steps 1-2 (`body/contact.rs`'s `Contact`/`Material`/`SideGate`/`material_of`, and
-//! `integrate_ink` rewired onto them) as already landed, to be mirrored here. Neither
-//! exists in this worktree -- `body.rs` is still one file, and `integrate_ink` still
-//! locks on a hardcoded `INK_SETTLE_SPEED` gate, not a restitution row. This module is
-//! therefore self-contained: its own `ItemMaterial` row, not `body::contact::Material`,
-//! and it does not touch `stage::integrate_ink` (out of scope for this step regardless).
+//! Shares `body::contact::Material` with the ink lane (steps 1-2): one material row
+//! type for every body class, per-kind rows lowered here. (This step was built on a
+//! pre-steps-1-2 base with its own local row struct; unified onto `contact::Material`
+//! at merge.)
 //!
 //! `Land::Detonate` (Bomb/Rocket) and `Land::Ignore` (bolts) are unchanged by this step:
 //! they never reach `resolve_floor_contact` -- Detonate's landing check in
@@ -19,19 +16,10 @@
 //! Ignore kinds never produce a `FloorHit` at all (`item_landing`'s own early-out). Only
 //! `Land::Settle` kinds (every held tool + badge) are rewired here.
 
+use crate::body::contact::{Material, SideGate};
 use crate::body::FloorHit;
 use crate::geo;
 use crate::{ItemKind, Vector2};
-
-/// The continuous solve inputs for a free item's OWN floor contact (it is the moving
-/// body here, not a surface -- there is no gate: the surface's own solid/soft/one-way
-/// policy is already resolved by `item_landing`'s shared sweep before this ever runs).
-/// A data row, not a match in the integrator.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ItemMaterial {
-    pub restitution: f32,
-    pub friction: f32,
-}
 
 /// Below this rebound speed (px/s -- Item's native unit) the generic solve's bounce
 /// reads as at-rest, so the settle override bakes the item into a resting ground
@@ -50,15 +38,20 @@ const ITEM_BOUNCE_FRICTION: f32 = 0.8;
 /// but restitution 0 collapses it to the old hardcoded settle exactly. The pen is the
 /// one row picked to plausibly bounce (a dropped or thrown pen skips once before it
 /// rests); everything else stays a dead stop until a future kind's row asks for more.
-pub(crate) fn item_material(kind: ItemKind) -> ItemMaterial {
+/// The gate is the SURFACE side's policy, already resolved by `item_landing`'s shared
+/// sweep before this row is ever read -- items are the moving body here, so their own
+/// gate is always `Solid`.
+pub(crate) fn item_material(kind: ItemKind) -> Material {
     match kind {
-        ItemKind::Pen => ItemMaterial {
+        ItemKind::Pen => Material {
             restitution: 0.2,
             friction: ITEM_BOUNCE_FRICTION,
+            gate: SideGate::Solid,
         },
-        _ => ItemMaterial {
+        _ => Material {
             restitution: 0.0,
             friction: ITEM_BOUNCE_FRICTION,
+            gate: SideGate::Solid,
         },
     }
 }

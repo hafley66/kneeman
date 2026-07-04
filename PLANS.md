@@ -137,3 +137,9 @@ Treat that one point as open; everything else in docs/ is settled.
 | Ally ink pass-through (Splatoon vs Melee) | parked decision, ink-billiards |
 | Tetris piece representation (4 InkPaths vs shape-bitmap) | open question, ink-billiards |
 | Random tool roll on pen spawn | waits on a second pen tool |
+
+
+# HUMAN INPUT PLANS:
+1. badge idea: wall jump badge, hitting opposite facing direction in the air will spawn a vertical ink plat in front of you in facing and then read ur side press as a wall jump, so the user gets to pick where wall jump happens. they have to be passable veritcals which means you can tech/wall jump or press toward them while passing or being close and wall hang (cling to wall and dont move, resets jump). 
+  - this neccesites making ink more flexible, and vertical blue ink _possible_ but dont make the purple impassable vertical ink from the OG ink gun, keep that, wewant both kinds. solid blue = passable, purple is not, invincible "stage" ink has infinite health and no hurtbox
+2. 
