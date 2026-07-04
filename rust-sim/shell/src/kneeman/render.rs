@@ -21,6 +21,28 @@ use super::{fx_jitter, gv, KneeMan};
 const FIRE_TEX: &str = "res://assets/fx/fire.png";
 
 impl KneeMan {
+    /// The blast frame as VISIBLE hard red walls (2026-07-04 director's call): the same
+    /// `BLAST_*` rect the KO check and the hull's wall bounce read, drawn as four translucent
+    /// red lines behind everything else -- the ship visibly caroms off exactly the line
+    /// painted here, and fighters die crossing it, so the boundary is one honest rectangle.
+    pub(super) fn draw_blast_walls(&mut self, origin: Vector2) {
+        let lo = gv(sim::Vector2::new(sim::BLAST_LEFT, sim::BLAST_TOP)) - origin;
+        let hi = gv(sim::Vector2::new(sim::BLAST_RIGHT, sim::BLAST_Y)) - origin;
+        let red = Color::from_rgba(1.0, 0.18, 0.16, 0.65);
+        let corners = [
+            Vector2::new(lo.x, lo.y),
+            Vector2::new(hi.x, lo.y),
+            Vector2::new(hi.x, hi.y),
+            Vector2::new(lo.x, hi.y),
+        ];
+        for i in 0..4 {
+            self.base_mut()
+                .draw_line_ex(corners[i], corners[(i + 1) % 4], red)
+                .width(6.0)
+                .done();
+        }
+    }
+
     /// One-way gate ticks for one ink segment: a gated stroke (`gate_side != Off`) shows WHICH
     /// side passes -- short bright ticks pointing along the oriented pass normal
     /// (`segment_gate_normal` of the RAW drawing-order endpoints, sign-flipped for PassBackward
@@ -107,10 +129,10 @@ impl KneeMan {
         // whenever zoom is still catching up to a fresh target.
         let half_w = view.x * 0.5 / fit;
         let half_h = view.y * 0.5 / fit;
-        // Clamp against the frame's LIVE zone rect, not the static blast frame: the zone-material
-        // hull extends it (`ZoneRect::extended`, same resolution the sim's KO check uses), so the
-        // camera keeps following a pilot flying the ship past where the static kill line used to
-        // be -- while parked this is byte-identical to the old static clamp.
+        // Clamp against the frame's LIVE zone rect (`ZoneRect::extended`, same resolution the
+        // sim's KO check uses): identical to the static blast frame unless zone-pen ink is
+        // down. The ship no longer extends it -- the hull BOUNCES off the blast walls instead
+        // (integrate_ink), so the whole flight stays inside this rect anyway.
         let zone = sim::zone::ZoneRect::extended(sim::ink_blast_zone(&s.paths));
         let (cx0, cx1) = (zone.lo.x + half_w, zone.hi.x - half_w);
         let (cy0, cy1) = (zone.lo.y + half_h, zone.hi.y - half_h);
@@ -130,12 +152,28 @@ impl KneeMan {
         // LOCAL fighter is never allowed off-frame (the ship pickle: pilot far off-left, opponent
         // on the stage -- the pack midpoint at the zoom floor loses both). After the zone clamp,
         // pull the center just far enough that the local player stays inside the view with a
-        // margin; this deliberately WINS over the zone-edge clamp.
+        // margin; this deliberately WINS over the zone-edge clamp. ONLY while the local fighter
+        // is inside the live zone rect, though: a launch PAST the kill line must not drag the
+        // camera into the void and whip it back across the world on respawn (2026-07-04: "camera
+        // is wonky when im outside blast zone space") -- outside the zone the old stop-at-the-
+        // edge behavior holds, and you fly off-screen to die like always. The ship can't carry
+        // you out anymore either: the hull bounces off the blast walls, staying in-rect.
+        let local_sim = s.fighters[self.local_handle.min(active - 1)].pos;
+        let local_inside = local_sim.x >= zone.lo.x
+            && local_sim.x <= zone.hi.x
+            && local_sim.y >= zone.lo.y
+            && local_sim.y <= zone.hi.y;
         let m = 90.0_f32; // world-px margin from the view edge
-        let (lx0, lx1) = (local.x - half_w + m, local.x + half_w - m);
-        let (ly0, ly1) = (local.y - half_h + m, local.y + half_h - m);
-        let cx = if lx0 <= lx1 { cx.clamp(lx0, lx1) } else { local.x };
-        let cy = if ly0 <= ly1 { cy.clamp(ly0, ly1) } else { local.y };
+        let (cx, cy) = if local_inside {
+            let (lx0, lx1) = (local.x - half_w + m, local.x + half_w - m);
+            let (ly0, ly1) = (local.y - half_h + m, local.y + half_h - m);
+            (
+                if lx0 <= lx1 { cx.clamp(lx0, lx1) } else { local.x },
+                if ly0 <= ly1 { cy.clamp(ly0, ly1) } else { local.y },
+            )
+        } else {
+            (cx, cy)
+        };
         let target = Vector2::new(cx, cy);
         let zoom = Vector2::splat(fit);
         let k = 0.12; // ease factor per frame

@@ -1296,10 +1296,8 @@ fn integrate_collide(
                 }
             }
         } else {
-            let p = PLATFORMS[n.ground_plat.clamp(0, PLATFORMS.len() as i32 - 1) as usize];
-            n.pos.x += n.vel.x * DT;
-            n.pos.y = p.y;
-            n.vel.y = 0.0;
+            // planted on a platform: pin y, slide x, fall out past the lip (physics.rs doc)
+            crate::physics::special_plat_pin(n, t);
         }
     } else if is_ledge(n.state) {
         // hanging / climbing: position is fixed (set on grab and at climb end)

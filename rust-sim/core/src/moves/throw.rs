@@ -95,7 +95,12 @@ fn release_grab(g: &mut Fighter, v: &mut Fighter) {
     g.grab_link = -1;
     g.grab_timer = 0;
     g.dive_latch = false;
-    v.state = CharState::Stand;
+    // The victim is let go AT THE SLAVE POS -- held off its feet, possibly past the edge of
+    // whatever it was standing on when caught (its ground refs were cleared at the catch).
+    // Air is the honest state: standing ground re-derives on the next landing sweep; a Stand
+    // here could read "grounded" hanging in space (the drift assert the net replay fixture
+    // tripped the day the falcon row armed).
+    v.state = CharState::Air;
     v.frame = 0;
     v.grab_link = -1;
     v.grab_timer = 0;
@@ -174,6 +179,10 @@ pub(crate) fn resolve_grab(
             v.grab_timer = CMD_LATCH_FRAMES;
             v.vel = Vector2::ZERO;
             v.hitstun = 0;
+            // held = off your feet: stale ground refs on a teleported victim read "grounded"
+            // hanging in space and trip `on_real_floor`'s drift assert.
+            v.ground_plat = -1;
+            v.ground_ink = -1;
         }
         return None;
     }
@@ -199,6 +208,8 @@ pub(crate) fn resolve_grab(
             v.grab_timer = t.grab_hold;
             v.vel = Vector2::ZERO;
             v.hitstun = 0;
+            v.ground_plat = -1; // held = off your feet (see the dive-catch comment above)
+            v.ground_ink = -1;
         }
         return None;
     }
@@ -211,6 +222,12 @@ pub(crate) fn resolve_grab(
         if g.dive_latch {
             v.state = CharState::Grabbed;
             v.pos = g.pos; // hug: pin the victim onto the grabber (both frozen)
+            // The pin TELEPORTS the victim to the grabber -- usually mid-air, always off its own
+            // floor -- so stale ground refs would read "grounded" hanging in space and trip
+            // `on_real_floor`'s drift assert (found by the net replay fixture the day row 1
+            // armed the dive).
+            v.ground_plat = -1;
+            v.ground_ink = -1;
             v.vel = Vector2::ZERO;
             v.facing = -g.facing;
             g.grab_timer -= 1; // no mash term: a command grab is not shakeable
@@ -251,9 +268,13 @@ pub(crate) fn resolve_grab(
             }
             return None;
         }
-        // slave the victim to the grabber's front, facing back at them.
+        // slave the victim to the grabber's front, facing back at them. The slave pos can hang
+        // past a platform edge the victim was standing on -- clear its ground refs like the
+        // dive latch does, or the stale "grounded" read trips `on_real_floor`'s drift assert.
         v.state = CharState::Grabbed;
         v.pos = Vector2::new(g.pos.x + g.facing * GRAB_HELD_X, g.pos.y);
+        v.ground_plat = -1;
+        v.ground_ink = -1;
         v.vel = Vector2::ZERO;
         v.facing = -g.facing;
 

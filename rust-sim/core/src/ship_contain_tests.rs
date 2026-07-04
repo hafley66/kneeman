@@ -237,38 +237,33 @@ fn struck_hull_never_rotates() {
 }
 
 #[test]
-fn flying_hull_carries_the_blast_zone_with_its_crew() {
-    // "ship does not contain ink that is blast-zone expandable": the hull is zone-maker material
-    // now (`bake_ship` sets `props.zone`), and `ink_blast_zone` counts baked zone strokes even
-    // mid-flight -- so under `ZoneMode::InkExtends` (the default) the KO rect follows the flying
-    // ship and crew riding it past the static frame are NOT blast-KO'd.
-    let t = tune(); // zone_mode: InkExtends by default
+fn flying_hull_bounces_off_the_blast_walls() {
+    // The blast frame is HARD WALLS for the ship (2026-07-04 director's call, replacing the
+    // same-day zone-carrying experiment): a hull flying at the left blast line reflects off it
+    // (with its own bounce row) instead of leaving the arena, so the ship and its crew never
+    // cross a kill line. The fighters' static KO rect is unchanged (`zone_mode: Static`).
+    let t = tune();
     let mut s = SimState::spawn();
-    // teleport the flying ship far past the static left blast line, crew standing in the bowl
-    let far_left = Vector2::new(BLAST_LEFT - 900.0, SHIP_HOME.y);
-    s.paths[SHIP_SLOT].pos = far_left;
-    s.paths[SHIP_SLOT].vel = Vector2::new(-2.0, 0.0); // mid-flight, not parked
-    let bowl_floor = ink_floor_y_at(&s.paths[SHIP_SLOT], far_left.x).expect("bowl floor");
-    s.fighters[0].pos = Vector2::new(far_left.x, bowl_floor);
-    s.fighters[0].vel = Vector2::ZERO;
-    s.fighters[0].state = CharState::Stand;
-    s.fighters[0].ground_ink = SHIP_SLOT as i8;
-    s.fighters[0].ground_plat = 0;
+    // park the hull just inside the left blast line, flying hard left
+    s.paths[SHIP_SLOT].pos = Vector2::new(BLAST_LEFT + SHIP_R + 40.0, SHIP_HOME.y);
+    s.paths[SHIP_SLOT].vel = Vector2::new(-8.0, 0.0); // native px/frame
     s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
     s.fighters[1].state = CharState::Stand;
     s.fighters[1].ground_plat = 0;
-    for f in 0..10 {
+    let mut bounced = false;
+    for _ in 0..120 {
         s = step(&s, &[&IDLE, &IDLE], &t);
-        // a blast KO respawns at a stage spawn point with fresh i-frames; neither may happen
-        assert_eq!(
-            s.fighters[0].invuln, 0,
-            "crew riding the ship past the static frame is not KO'd (frame {f})"
-        );
+        let (center, radius) = s.paths[SHIP_SLOT].bound_circle();
         assert!(
-            (s.fighters[0].pos.x - far_left.x).abs() < 200.0,
-            "crew stays with the ship, not respawned: x={}",
-            s.fighters[0].pos.x
+            center.x - radius >= BLAST_LEFT - 1.0,
+            "the hull never crosses the blast wall: left edge at {}",
+            center.x - radius
         );
+        if s.paths[SHIP_SLOT].vel.x > 0.0 {
+            bounced = true;
+            break;
+        }
     }
+    assert!(bounced, "the wall reflected the hull's velocity");
 }
 

@@ -4,8 +4,25 @@
 
 use crate::{
     CharState, Fighter, InputFrame, Lane, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, FPS,
-    GROUND_Y, LEDGE_HANG_DY, PX_PER_UNIT,
+    GROUND_Y, LEDGE_HANG_DY, PLATFORMS, PX_PER_UNIT,
 };
+
+/// One frame of a GROUNDED special's platform pin (the planted punch): slide x by the move's
+/// own velocity, hold y on the platform top -- but a `move_x` that carries the fighter past
+/// the lip FALLS OUT as an aerial special (coyote grace armed) instead of pinning a "grounded"
+/// fighter in space past the span (found by the net replay fixture: a grounded neutral-B
+/// sliding off the right platform's edge tripped `on_real_floor`'s drift assert).
+pub(crate) fn special_plat_pin(n: &mut Fighter, t: &Tune) {
+    let p = PLATFORMS[n.ground_plat.clamp(0, PLATFORMS.len() as i32 - 1) as usize];
+    n.pos.x += n.vel.x * DT;
+    if n.pos.x < p.left || n.pos.x > p.right {
+        n.ground_plat = -1;
+        n.coyote = t.coyote_frames as u8;
+    } else {
+        n.pos.y = p.y;
+        n.vel.y = 0.0;
+    }
+}
 
 pub(crate) const DASH_THRESH: f32 = 0.5; // |stick| past this from neutral = dash (keyboard digital is always 1.0)
 pub(crate) const WALK_THRESH: f32 = 0.25; // |stick| past this but under DASH = walk (needs analog stick)

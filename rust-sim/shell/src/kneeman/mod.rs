@@ -651,6 +651,7 @@ impl INode2D for KneeMan {
         self.detect_blast_bangs(&s, active);
         self.detect_state_fx(&s, active);
 
+        self.draw_blast_walls(origin);
         self.draw_bangs(origin);
         self.draw_puffs(origin);
         self.draw_flashes(origin);

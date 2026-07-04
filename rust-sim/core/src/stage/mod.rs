@@ -263,10 +263,11 @@ impl Helm {
 /// shoulder. The step-5 `PassBackward` experiment (exit-only rim) is retired: the HATCH is the
 /// one door, in and out. Lateral tunneling protection for the sloped Floor-class rim segments
 /// comes from `body::sweep_gated_floor_lateral`, which sweeps Solid ink-owned floors as well as
-/// OneWay ones (same dome-shoulder bug, now blocked from inside too). `zone = true`: the hull
-/// is zone-maker material, so under `ZoneMode::InkExtends` the live blast zone follows the
-/// flying ship (`ink_blast_zone` carries baked zone strokes even mid-flight) -- crew riding it
-/// off-map are not KO'd by the static frame.
+/// OneWay ones (same dome-shoulder bug, now blocked from inside too). The hull is NOT zone
+/// material: a same-day experiment made it carry the blast zone in flight, and the playtest
+/// verdict was "wonky" -- instead the blast frame is a set of hard walls the flying hull
+/// BOUNCES off (`integrate_ink`'s baked-body blast-wall reflect), so the ship and its crew
+/// simply never leave the arena.
 pub fn bake_ship() -> InkPath {
     let mut p = InkPath::EMPTY;
     p.props = StrokeProps::PEN;
@@ -274,7 +275,6 @@ pub fn bake_ship() -> InkPath {
     p.props.spin_scale = 0.0; // the row: strikes/grazes never rotate the hull
     p.props.solid = true; // container: no drop-through anywhere on the rim
     p.props.gate_side = GateSide::Off; // blocks both ways; the hatch is the door
-    p.props.zone = true; // the flying ship CARRIES the blast zone (ZoneMode::InkExtends)
     // open polyline: vertex 16 (right of the top gap) around the bottom to vertex 14
     // (left of the gap). Vertex 15 — the exact top — is the hole.
     let mut i = 0;
@@ -938,6 +938,30 @@ pub(crate) fn integrate_ink(p: &mut InkPath, others: &[InkPath; MAX_DRAWN], me: 
     if p.pos.y > BLAST_Y && p.owner >= 0 {
         *p = InkPath::EMPTY; // fell off the world mid-flight: dies like a launched fighter
         return;
+    }
+    // BAKED bodies (owner < 0: the hull) treat the blast frame as HARD WALLS and bounce off
+    // them (2026-07-04 director's call: the ship never leaves the arena; the shell paints the
+    // same frame red so the boundary is visible). Per-edge clamp + reflect with the material's
+    // own restitution row -- axis-aligned walls, so the reflect is one component per edge.
+    if p.owner < 0 {
+        let (center, radius) = p.bound_circle();
+        let bounce = p.props.bounce;
+        if center.x - radius < BLAST_LEFT && p.vel.x < 0.0 {
+            p.pos.x += BLAST_LEFT - (center.x - radius);
+            p.vel.x = -p.vel.x * bounce;
+        }
+        if center.x + radius > BLAST_RIGHT && p.vel.x > 0.0 {
+            p.pos.x -= (center.x + radius) - BLAST_RIGHT;
+            p.vel.x = -p.vel.x * bounce;
+        }
+        if center.y - radius < BLAST_TOP && p.vel.y < 0.0 {
+            p.pos.y += BLAST_TOP - (center.y - radius);
+            p.vel.y = -p.vel.y * bounce;
+        }
+        if center.y + radius > BLAST_Y && p.vel.y > 0.0 {
+            p.pos.y -= (center.y + radius) - BLAST_Y;
+            p.vel.y = -p.vel.y * bounce;
+        }
     }
     if p.vel.y <= 0.0 {
         return; // rising ink can't land

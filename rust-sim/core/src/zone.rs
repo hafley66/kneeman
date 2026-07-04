@@ -43,20 +43,16 @@ pub(crate) fn out_of_zone(p: Vector2, z: &ZoneRect) -> bool {
     p.x < z.lo.x || p.x > z.hi.x || p.y < z.lo.y || p.y > z.hi.y
 }
 
-/// The live blast zone: AABB (min, max corner) of every zone-material stroke -- a player's
-/// STILL zone-pen ink, plus BAKED zone strokes (`owner < 0`, the ship hull) which count even
-/// mid-flight, so the zone FOLLOWS the flying ship and crew riding it off-map are not KO'd by
-/// the static frame. A player's launched zone stroke still stops counting until it re-settles
-/// (a knocked-away zone piece must not drag the KO rect across the arena with it).
+/// The live blast zone: AABB (min, max corner) of every STILL, zone-material player stroke.
 /// `None` when no zone ink exists — callers fall back to the static `BLAST_*` frame.
+/// (Baked strokes are excluded: a 2026-07-04 experiment let the zone-material hull carry the
+/// rect in flight; the playtest verdict was "wonky", so the blast frame is hard walls the
+/// ship bounces off instead -- see `integrate_ink`.)
 pub fn ink_blast_zone(paths: &[InkPath; MAX_DRAWN]) -> Option<(Vector2, Vector2)> {
     let mut zone: Option<(Vector2, Vector2)> = None;
     for p in paths {
-        if !p.active() || p.mass <= 0.0 || !p.props.zone {
+        if !p.active() || p.owner < 0 || p.mass <= 0.0 || p.traveling() || !p.props.zone {
             continue;
-        }
-        if p.owner >= 0 && p.traveling() {
-            continue; // launched player zone ink: dormant until it re-settles
         }
         for i in 0..p.len as usize {
             let w = p.world_pt(i);

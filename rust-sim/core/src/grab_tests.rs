@@ -495,5 +495,17 @@ fn pummel_deals_damage_without_throwing_then_shield_releases() {
     s = step(&s, &[&shield, &IDLE], &t);
     assert_eq!(s.fighters[0].state, CharState::Stand, "shield lets go");
     assert_eq!(s.fighters[0].grab_link, -1, "grabber released");
-    assert_eq!(s.fighters[1].state, CharState::Stand, "victim released too");
+    // Released AT THE SLAVE POS, off its feet: Air is the honest state (the ground refs were
+    // cleared at the catch; standing re-derives on the landing sweep a frame later).
+    assert_eq!(s.fighters[1].state, CharState::Air, "victim released too (airborne, re-lands)");
+    assert_eq!(s.fighters[1].grab_link, -1);
+    // and it lands back on its feet within a few frames instead of floating.
+    for _ in 0..30 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+    }
+    assert!(
+        !airborne(s.fighters[1].state),
+        "released victim re-lands, state={:?}",
+        s.fighters[1].state
+    );
 }

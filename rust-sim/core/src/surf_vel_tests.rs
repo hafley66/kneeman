@@ -164,16 +164,23 @@ fn a_launched_hull_survives_crossing_the_blast_floor() {
     // Companion to the prune exemption above, but for `integrate_ink`'s own BLAST_Y wipe: giving
     // the hull mass makes it strikeable (`PunchableFace::guard` reads `mass > 0` as Open), so a
     // hard enough hit could otherwise send it past this line and delete it outright, permanently,
-    // with no respawn -- unlike a fighter. `owner < 0` must survive the crossing the same way it
-    // survives prune.
+    // with no respawn -- unlike a fighter. `owner < 0` survives AND (2026-07-04, the hard-red-
+    // walls call) BOUNCES: the blast frame is a wall for baked bodies, so the hull reflects
+    // back inside instead of sailing off.
     let t = Tune::default();
     let empty = [InkPath::EMPTY; MAX_DRAWN];
     let mut hull = bake_ship();
     hull.pos = Vector2::new(SHIP_HOME.x, BLAST_Y - 5.0);
     hull.vel = Vector2::new(0.0, 50.0); // native px/frame, well clear of BLAST_Y next step
     integrate_ink(&mut hull, &empty, SHIP_SLOT, &t);
-    assert!(hull.active(), "the hull survives crossing the blast floor, unlike ordinary ink");
-    assert!(hull.pos.y > BLAST_Y, "sanity: it really did cross");
+    assert!(hull.active(), "the hull survives meeting the blast floor, unlike ordinary ink");
+    let (center, radius) = hull.bound_circle();
+    assert!(
+        center.y + radius <= BLAST_Y + 1.0,
+        "the blast floor is a hard wall: the hull is clamped back inside, bottom at {}",
+        center.y + radius
+    );
+    assert!(hull.vel.y < 0.0, "and its velocity reflected off the wall, vel.y={}", hull.vel.y);
 
     // control: an ordinary (owner >= 0) traveling stroke IS wiped crossing the same line --
     // pins that the exemption is scoped to owner, not a change to the wipe itself.

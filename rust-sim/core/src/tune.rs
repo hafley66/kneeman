@@ -347,10 +347,11 @@ impl Default for MatchTune {
             di_max_angle: 18.0, // ~18 deg of trajectory DI, the survival-DI ceiling
             coyote_frames: 9,   // walk off the lip and you keep your real jump for ~9f
             plat_drop_window: 3, // PM-ish: 3f to convert a platform Down tap into a Dtilt
-            // InkExtends: identical to Static until zone ink exists -- and the zone-material
-            // ship hull is INSIDE the static frame while parked, so this only diverges when
-            // zone ink is drawn or the ship flies (the zone follows it; crew aren't KO'd).
-            zone_mode: ZoneMode::InkExtends,
+            // Static: the fixed BLAST_* rect. (A 2026-07-04 experiment shipped InkExtends as
+            // the default so a zone-material hull could carry the KO rect with the flying
+            // ship; playtest verdict was "blast zone is wonky, lets maybe not extend blast
+            // zone yet" -- the ship BOUNCES off the blast walls instead, see `integrate_ink`.)
+            zone_mode: ZoneMode::Static,
             items_on: true,
             item_spawn_interval: 1200, // ~20s between spawns (one item at a time, so keep it rare)
             one_item_at_a_time: true,
@@ -820,7 +821,13 @@ impl Tune {
 }
 
 impl Default for Tune {
+    /// Row 0 is the flat KNEEMAN view; row 1 (the zombie, `char_id` 1 / P2's default) is the
+    /// FALCON row -- KNEEMAN's kit with the up-B command grab (`CharSpec::falcon`). This is the
+    /// "drop it into a roster row" arming the falcon() doc promises: until 2026-07-04 no live
+    /// row carried it, so the grab existed only in tests ("grabboxes aint grab").
     fn default() -> Self {
-        Self::resolve(&CharSpec::KNEEMAN, &MatchTune::default())
+        let mut t = Self::resolve(&CharSpec::KNEEMAN, &MatchTune::default());
+        t.roster[1] = CharSpec::falcon();
+        t
     }
 }
