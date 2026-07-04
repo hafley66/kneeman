@@ -1,0 +1,26 @@
+# lint-remaps-confine.dl -- the item input-remap rows (IntentLane / ItemRemaps, see
+# plans/intent-glyph-widgets.md) live in EXACTLY ONE file until their consumers are
+# designed. Two heads: `diag` fails `dl --check` at pre-commit; `block` bounces a
+# violating edit back at the agent live via the `dl --hook` PostToolUse hook.
+# When the shell glyph widget / FSM gates are ready to consume the rows, EXPAND the
+# allowlist here in the same commit that wires them.
+
+rel allowed(path: file).
+allowed(p) <-
+  scan("WORK", "rust-sim/**/*.rs", p, rev),
+  p =~ /core\/src\/items\/remaps\.rs$/.
+
+rel remap_ref(path: file, line: int).
+remap_ref(p, line) <-
+  scan("WORK", "rust-sim/**/*.rs", p, rev),
+  match(p, rev, /\b(IntentLane|ItemRemaps)\b/, line).
+
+diag(path: p, line: line, severity: "error", code: "remaps-confine",
+     msg: "IntentLane/ItemRemaps outside items/remaps.rs (plans/intent-glyph-widgets.md)") <-
+  remap_ref(p, line), !allowed(p).
+
+rel block(reason: text).
+block("IntentLane/ItemRemaps are confined to rust-sim/core/src/items/remaps.rs (plans/intent-glyph-widgets.md). Do not re-export or reference them elsewhere yet; consumers get wired later behind an allowlist expansion in .dl/lint-remaps-confine.dl.") <-
+  agent_touch(_, _, p),
+  remap_ref(p, _),
+  !allowed(p).

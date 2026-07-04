@@ -11,6 +11,7 @@
 pub(crate) mod behavior;
 
 mod ac_core;
+pub(crate) mod remaps;
 mod bomb;
 mod ink_gun;
 mod laser_gun;
