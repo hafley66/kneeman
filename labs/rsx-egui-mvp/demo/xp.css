@@ -87,3 +87,11 @@ button:active {
 
 /* label <- default window body text (gui/_global.scss body color:#222). */
 label { color: #222222; font-size: 12px; }
+
+/* Lab 5 slice 2 demo: a checkbox-shaped checkmark glyph painted from checkmark.svg via the
+   svg-load() pipeline. The macro rasterizes the 7x7 SVG at 4x -> 28x28, bakes the RGBA bytes as
+   a literal, and the runtime uploads once via ctx.load_texture. The .check div must size to its
+   background-image; display: flex on the row lets Lab 4 honor explicit width/height on the child.
+   Source SVG: gui/icon/checkmark.svg (copied verbatim into demo/). */
+.checkbox-row { display: flex; align-items: center; gap: 8px; }
+.check { width: 28px; height: 28px; background-image: svg-load("checkmark.svg", 4); }

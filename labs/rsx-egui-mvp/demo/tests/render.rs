@@ -5,7 +5,7 @@
 //! three PNGs into ../screenshots/ as the committed proof.
 
 use egui_kittest::{kittest::Queryable as _, Harness};
-use egui_rsx_demo::{update, view, view_flex, view_styled, view_xp, AppState, Msg};
+use egui_rsx_demo::{update, view, view_flex, view_styled, view_xp, view_xp_glyph, AppState, Msg};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -362,5 +362,69 @@ fn flex_layout() {
     assert!(
         grow_hits > fixed_hits,
         "flex-grow:1 must make .grow wider than .fixed (100px); grow={grow_hits} fixed={fixed_hits}"
+    );
+}
+
+// --- Lab 5 slice 2: SVG glyph (background-image: svg-load -> rasterized-then-baked texture) ---
+
+#[test]
+fn xp_glyph_scene() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 200.0))
+        .wgpu()
+        .build_ui(|ui| view_xp_glyph(ui));
+
+    let dir = screenshots_dir();
+
+    // egui_flex stores item sizes across frames; let the layout settle before the proof render.
+    for _ in 0..8 {
+        harness.run();
+    }
+    let img = harness.render().expect("render glyph");
+    img.save(dir.join("10-xp-glyph.png"))
+        .expect("save 10-xp-glyph");
+    let ppp = img.width() as f32 / 320.0;
+
+    // Locate the label to derive the .check cell rect (label is right of .check in the row-flex).
+    let label_rect = harness.get_by_label("Enable XP look").rect();
+    // .checkbox-row is row-flex with gap:8px; .check (28x28) sits to the LEFT of the label.
+    let check_left = label_rect.left() - 8.0 - 28.0;
+    let check_rect = egui::Rect::from_min_size(
+        egui::pos2(check_left, label_rect.center().y - 14.0),
+        egui::vec2(28.0, 28.0),
+    );
+
+    // Count pure-black opaque pixels INSIDE the .check rect. The checkmark SVG fills black on
+    // transparent; alpha-composited over the window bg (#ece9d8) the check pixels land at exactly
+    // #000000 and the rest of the cell is the bg color. Antialiased edges may produce intermediate
+    // greys, so we count exact-black only and require a meaningful count (the rasterized check
+    // occupies a substantial chunk of the 28x28 = 784px cell).
+    let px_left = (check_rect.left() * ppp).round() as i32;
+    let px_top = (check_rect.top() * ppp).round() as i32;
+    let px_right = (check_rect.right() * ppp).round() as i32;
+    let px_bottom = (check_rect.bottom() * ppp).round() as i32;
+    let mut black_hits = 0u32;
+    for y in px_top..px_bottom {
+        for x in px_left..px_right {
+            if x < 0 || y < 0 || x as u32 >= img.width() || y as u32 >= img.height() {
+                continue;
+            }
+            if img.get_pixel(x as u32, y as u32).0 == [0, 0, 0, 255] {
+                black_hits += 1;
+            }
+        }
+    }
+    assert!(
+        black_hits > 100,
+        "svg-load checkmark must rasterize+paint: expected >100 pure-black pixels inside the .check rect, found {black_hits}"
+    );
+
+    // Sanity: the same rect must NOT be entirely black (the cell is mostly the bg color with the
+    // check glyph on top). Catches the failure mode where the texture stretched wrong or the SVG
+    // rasterized all-opaque.
+    let cell_pixels = (px_right - px_left).max(0) as u32 * (px_bottom - px_top).max(0) as u32;
+    assert!(
+        black_hits < cell_pixels,
+        "check cell must have transparent gaps between check strokes, not be solid black"
     );
 }

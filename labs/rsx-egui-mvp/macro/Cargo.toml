@@ -21,3 +21,11 @@ prettyplease = "=0.2.37"
 # CSS parsing + selector matching + specificity at expansion time. Lightweight CSS2 parser (the
 # one resvg/usvg use); no full CSS engine (lightningcss) needed. See README for the choice.
 simplecss = "=0.2.2"
+# Lab 5 slice 2: SVG rasterization for `background-image: svg-load("x.svg")`. The macro reads the
+# SVG, rasterizes via tiny-skia (pure-Rust Skia subset), and bakes the RGBA bytes as a literal
+# `ColorImage` into the expansion. resvg orchestrates usvg (SVG tree) + tiny-skia (rasterizer);
+# all three are pure-Rust, no native deps, so they build on any host (proc-macros always build for
+# the HOST triple, never the wasm target — these never appear in the wasm binary).
+resvg = "=0.47.0"
+usvg = "=0.47.0"
+tiny-skia = "=0.12.0"

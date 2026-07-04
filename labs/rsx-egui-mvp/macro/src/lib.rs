@@ -13,7 +13,9 @@
 //! baked into the egui calls as literals. No runtime cascade, no shadow tree. `:hover`/`:active`
 //! map onto egui per-state widget visuals inside a scoped `ui.visuals_mut()` override.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use dioxus_rsx::{
     AttributeName, AttributeValue, BodyNode, CallBody, Element, ElementName, ForLoop, HotLiteral,
@@ -225,10 +227,11 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
             let frame = container_frame(&s.base);
             let (inset, outset, reasons) = split_shadow(&s.base.box_shadow);
             let has_gradient = s.base.gradient.is_some();
+            let has_image = s.base.background_image.is_some();
             let need_behind = has_gradient || !outset.is_empty();
-            // Fast path: a plain styled Frame (Lab 2 shape) when no gradient/shadow is present, so
-            // screenshots 04/05 stay byte-identical.
-            if !need_behind && inset.is_empty() && reasons.is_empty() {
+            // Fast path: a plain styled Frame (Lab 2 shape) when no gradient/shadow/image is
+            // present, so screenshots 04/05 stay byte-identical.
+            if !need_behind && !has_image && inset.is_empty() && reasons.is_empty() {
                 return quote! {
                     #frame.show(ui, |ui| {
                         #class
@@ -238,9 +241,15 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
             }
             // A gradient/outset background is painted BEHIND: reserve a paint slot before the frame,
             // fill it after (so it sits under the frame + children). Inset bevels paint ON TOP of
-            // the allocated rect after the frame returns.
-            let reserve = if need_behind {
+            // the allocated rect after the frame returns. Lab 5: a background-image reserves a
+            // SECOND slot (so it can sit under the children but over the gradient/outset mesh).
+            let reserve_bg = if need_behind {
                 quote! { let __bg = ui.painter().add(egui::Shape::Noop); }
+            } else {
+                quote! {}
+            };
+            let reserve_img = if has_image {
+                quote! { let __img_slot = ui.painter().add(egui::Shape::Noop); }
             } else {
                 quote! {}
             };
@@ -249,17 +258,24 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
             } else {
                 quote! {}
             };
+            let image_paint = if has_image {
+                texture_paint(&s.base.background_image)
+            } else {
+                quote! {}
+            };
             let inset_paint = bevel_calls(&inset);
             let unsupported = inert_bindings(&reasons);
             quote! {
                 {
-                    #reserve
+                    #reserve_bg
+                    #reserve_img
                     let __ir = #frame.show(ui, |ui| {
                         #class
                         #children
                     });
                     let __r = __ir.response.rect;
                     #behind
+                    #image_paint
                     #inset_paint
                     #unsupported
                 }
@@ -374,9 +390,12 @@ fn build_flex(s: &ComputedStyle) -> TokenStream2 {
 // A `div` child that is itself `display: flex` recurses via `add_flex` so its own flex layout
 // runs (nested flex). Otherwise its children draw inside the cell's content rect via `add_ui`.
 //
-// MVP limits: (1) a flex-child div's box-shadow/gradient (Lab 3) is dropped here -- those paint
-// passes need the emit_element Frame wrapper; the container keeps them. (2) for-loops/if-chains
-// become a single item (the whole run draws into one cell).
+// Lab 5: a flex-child div with `background-image: svg-load(...)` paints its texture INSIDE the
+// `add_ui` closure against the cell rect (`ui.max_rect()` at closure start). Reserve a slot
+// before the children draw, fill it after — same z-ordering trick emit_element uses around
+// Frame::show. (Gradient + box-shadow still dropped here; the FlexItem::frame owns the cell's
+// visual Frame and we can't insert a paint-behind between it and the children without an egui_flex
+// API change. Documented as a Lab 5 limit.)
 fn emit_flex_children(children: &[BodyNode], ctx: &StyleCtx) -> TokenStream2 {
     let mut out = TokenStream2::new();
     for child in children {
@@ -394,6 +413,23 @@ fn emit_flex_children(children: &[BodyNode], ctx: &StyleCtx) -> TokenStream2 {
                     if let Some(g) = s.base.flex_grow {
                         item = quote! { #item.grow(#g) };
                     }
+                    // Lab 5: honor explicit width/height on flex children so a sized div (e.g. a
+                    // 28x28 .check) gets a cell with the right basis. Without this, egui_flex
+                    // treats an empty content-less div as max_content_size and the cell explodes.
+                    if let Some(l) = s.base.width {
+                        let tok = match l {
+                            Len::Points(p) => quote! { egui_flex::Size::Points(#p) },
+                            Len::Percent(p) => quote! { egui_flex::Size::Percent(#p) },
+                        };
+                        item = quote! { #item.width(#tok) };
+                    }
+                    if let Some(l) = s.base.height {
+                        let tok = match l {
+                            Len::Points(p) => quote! { egui_flex::Size::Points(#p) },
+                            Len::Percent(p) => quote! { egui_flex::Size::Percent(#p) },
+                        };
+                        item = quote! { #item.height(#tok) };
+                    }
                 }
                 let nested_flex = styled.map(|s| s.base.display_flex).unwrap_or(false);
                 if nested_flex {
@@ -406,12 +442,32 @@ fn emit_flex_children(children: &[BodyNode], ctx: &StyleCtx) -> TokenStream2 {
                 } else {
                     let class = class_markers(el);
                     let kids = emit_roots(&el.children, ctx);
-                    out.extend(quote! {
-                        __flex.add_ui(#item, |ui| {
-                            #class
-                            #kids
+                    let has_image = styled
+                        .map(|s| s.base.background_image.is_some())
+                        .unwrap_or(false);
+                    if has_image {
+                        // Reserve a paint slot before children draw (slot sits UNDER them in
+                        // z-order), then fill it after children with the textured mesh against
+                        // the cell rect. Texture paint reuses the emit_element texture_paint
+                        // helper; the `__r` it expects is the cell's max_rect at closure entry.
+                        let img = texture_paint(&styled.unwrap().base.background_image);
+                        out.extend(quote! {
+                            __flex.add_ui(#item, |ui| {
+                                let __r = ui.max_rect();
+                                let __img_slot = ui.painter().add(egui::Shape::Noop);
+                                #class
+                                #kids
+                                #img
+                            });
                         });
-                    });
+                    } else {
+                        out.extend(quote! {
+                            __flex.add_ui(#item, |ui| {
+                                #class
+                                #kids
+                            });
+                        });
+                    }
                 }
             }
             other => {
@@ -752,6 +808,48 @@ fn behind_mesh(gradient: &Option<Gradient>, outset: &[ShadowLayer]) -> TokenStre
     }
 }
 
+// Lab 5 slice 2: paint a rasterized SVG texture into the reserved `__img_slot`. The bytes are
+// baked as a `&[u8]` literal; an `OnceLock<TextureHandle>` static (unique per call site via a
+// thread-local counter) caches the upload so the texture is created once on the first frame and
+// reused thereafter. The texture paints INSIDE the element rect (stretch-to-fill); the rect comes
+// from `Frame::show`'s response, same as the gradient mesh and bevel bands.
+//
+// z-order: __img_slot is reserved AFTER __bg and BEFORE Frame::show, so egui paints it after the
+// gradient/outset mesh (covers it) but before the frame fill + children (children render on top).
+fn texture_paint(raster: &Option<Rc<Raster>>) -> TokenStream2 {
+    let Some(raster) = raster else {
+        return TokenStream2::new();
+    };
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tex_name = quote::format_ident!("__egui_rsx_tex_{}", n);
+    let bytes_name = quote::format_ident!("__egui_rsx_tex_bytes_{}", n);
+    let id_str = format!("egui_rsx_svg_{n}");
+    let bytes = &raster.bytes;
+    let w = raster.width as usize;
+    let h = raster.height as usize;
+    quote! {
+        // Per-call-site lazy texture handle. First frame: rasterize (already done at macro time),
+        // upload bytes. Later frames: hit the cache, no allocation.
+        static #tex_name: std::sync::OnceLock<egui::TextureHandle> = std::sync::OnceLock::new();
+        let __handle = #tex_name.get_or_init(|| {
+            const #bytes_name: &[u8] = &[#(#bytes),*];
+            ui.ctx().load_texture(
+                #id_str,
+                egui::ColorImage::from_rgba_unmultiplied([#w, #h], #bytes_name),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        let mut __mesh = egui::Mesh::with_texture(__handle.id());
+        __mesh.add_rect_with_uv(
+            __r,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        ui.painter().set(__img_slot, egui::Shape::Mesh(std::sync::Arc::new(__mesh)));
+    }
+}
+
 // Emit the per-segment quad-building statements for a gradient over `__r` into `__mesh`. Vertical
 // dirs interpolate color down the y axis (full-width rows); horizontal down the x axis.
 fn gradient_quads(g: &Gradient) -> TokenStream2 {
@@ -823,6 +921,9 @@ struct ComputedStyle {
     // Lab 3. `None` = property absent (inherit prior cascade); `Some(vec![])` = explicit `none`.
     box_shadow: Option<Vec<ShadowLayer>>,
     gradient: Option<Gradient>,
+    // Lab 5 slice 2: rasterized SVG (svg-load). Populated only in `base` (background-image does
+    // not vary by :hover/:active in the demo); cheap Rc clone when apply() runs per state.
+    background_image: Option<Rc<Raster>>,
     // Lab 4: flexbox layout. Only `base` carries these (layout does not vary on :hover/:active).
     // `display_flex` is the trigger; the rest are read only when it is true.
     display_flex: bool,
@@ -1097,6 +1198,23 @@ fn apply(st: &mut ComputedStyle, name: &str, value: &str) {
             } else if let Some(c) = parse_color(v) {
                 st.background_color = Some(c);
                 st.gradient = None;
+            }
+        }
+        // Lab 5 slice 2: svg-load -> rasterize at macro time, cache by path+scale, store the
+        // Rc<Raster> on the computed style. `url("x.svg")` is treated identically (real CSS).
+        "background-image" => {
+            if let Some(inner) = extract_fn_call(value, "svg-load").or_else(|| extract_fn_call(value, "url")) {
+                let parts = split_top_commas(inner);
+                let path = parts.first().and_then(|p| parse_str_literal(p));
+                let scale = parts
+                    .get(1)
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(4); // default 4x so a 7x7 checkmark hits 28x28 (readable)
+                if let Some(path) = path {
+                    if let Ok(r) = rasterize_cached(&path, scale) {
+                        st.background_image = Some(r);
+                    }
+                }
             }
         }
         "box-shadow" => {
@@ -1436,6 +1554,120 @@ fn gradient_points(g: &Gradient) -> Vec<(f32, Color)> {
         .collect();
     pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     pts
+}
+
+// --- Lab 5 slice 2: SVG rasterization for `background-image: svg-load(...)` ----
+
+// Rasterized SVG bytes + dims. The macro rasterizes once (cached by path+scale) and bakes the
+// bytes as a `&[u8]` literal; the runtime constructs a ColorImage and uploads once via the egui
+// TextureManager (cached per-call-site via an `OnceLock<TextureHandle>` static in the expansion).
+// resvg/usvg/tiny-skia live ONLY in the proc-macro; the wasm/native target never links them.
+#[derive(Debug)]
+struct Raster {
+    bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+thread_local! {
+    // Process-wide cache so a stylesheet that references the same SVG in N rules rasterizes once.
+    // Keyed by (path, scale); path resolves against CARGO_MANIFEST_DIR of the CALLER crate.
+    static SVG_CACHE: RefCell<HashMap<(String, u32), Rc<Raster>>> = RefCell::new(HashMap::new());
+}
+
+fn rasterize_cached(path: &str, scale: u32) -> Result<Rc<Raster>, String> {
+    SVG_CACHE.with(|c| {
+        if let Some(r) = c.borrow().get(&(path.to_string(), scale)) {
+            return Ok(r.clone());
+        }
+        let r = Rc::new(rasterize_svg(path, scale)?);
+        c.borrow_mut()
+            .insert((path.to_string(), scale), r.clone());
+        Ok(r)
+    })
+}
+
+// Parse + rasterize. Path resolves against CARGO_MANIFEST_DIR of the caller crate (same as the
+// stylesheet header). Scale multiplies the SVG's native pixel dims. Default Options are fine for
+// path-only SVGs (no fontdb load); text-bearing SVGs would need load_system_fonts.
+fn rasterize_svg(path: &str, scale: u32) -> Result<Raster, String> {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR")
+        .map_err(|_| "CARGO_MANIFEST_DIR unset".to_string())?;
+    let full = std::path::Path::new(&manifest).join(path);
+    let data =
+        std::fs::read(&full).map_err(|e| format!("cannot read svg `{}`: {e}", full.display()))?;
+
+    let opt = usvg::Options {
+        resources_dir: full.parent().map(|p| p.to_path_buf()),
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_data(&data, &opt)
+        .map_err(|e| format!("usvg parse `{}`: {e:?}", path))?;
+
+    let native = tree.size().to_int_size();
+    let w = native
+        .width()
+        .checked_mul(scale)
+        .ok_or_else(|| format!("svg `{path}`: width overflow at scale {scale}"))?;
+    let h = native
+        .height()
+        .checked_mul(scale)
+        .ok_or_else(|| format!("svg `{path}`: height overflow at scale {scale}"))?;
+    let mut pixmap =
+        tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("pixmap {w}x{h} alloc failed"))?;
+    let transform = if scale <= 1 {
+        tiny_skia::Transform::default()
+    } else {
+        tiny_skia::Transform::from_scale(scale as f32, scale as f32)
+    };
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    Ok(Raster {
+        bytes: pixmap.data().to_vec(),
+        width: w,
+        height: h,
+    })
+}
+
+// Pull the inner of a CSS function call: `svg-load("x.svg", 4)` -> Some(`"x.svg", 4`). Matches the
+// FIRST `name(` and balance-matches the close. None if the prefix isn't `name(`.
+fn extract_fn_call<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+    let v = value.trim();
+    let prefix = format!("{name}(");
+    let start = v.strip_prefix(&prefix)?.as_ptr() as usize;
+    let v_start = v.as_ptr() as usize;
+    let offset = start - v_start;
+    // balance-match the close paren
+    let bytes = v.as_bytes();
+    let mut depth = 1i32;
+    let mut i = offset;
+    while i < bytes.len() && depth > 0 {
+        if bytes[i] == b'(' {
+            depth += 1;
+        } else if bytes[i] == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(v[offset..i].trim());
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+// Strip a single layer of `"..."` or `'...'` quoting. None if not a string literal.
+fn parse_str_literal(s: &str) -> Option<String> {
+    let s = s.trim();
+    let bytes = s.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let (open, close) = (bytes[0], bytes[bytes.len() - 1]);
+    if (open == b'"' && close == b'"') || (open == b'\'' && close == b'\'') {
+        Some(s[1..s.len() - 1].to_string())
+    } else {
+        None
+    }
 }
 
 // --- Lab 5: var() + calc() + ::before/::after pre-pass ---------------------
