@@ -681,3 +681,169 @@ fn hitstun_launch_into_dome_shoulder_tunnels_through() {
         (f.pos - SHIP_HOME).length()
     );
 }
+
+// ── unpark the ship (plans/body-unify.md step 6) ──────────────────────────────────────────────────
+
+#[test]
+fn uncrewed_ship_stays_parked_with_mass() {
+    // The hard constraint: giving the hull mass (density > 0) must not, by itself, move it. With
+    // no seated pilot ever firing thrust and `gravity_scale` zeroed, the hull is a real body that
+    // simply never receives a force -- parked behaves exactly as before.
+    let t = tune();
+    let mut s = SimState::spawn();
+    assert!(s.paths[SHIP_SLOT].mass > 0.0, "the hull is a real body now (step 6)");
+    for _ in 0..180 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+    }
+    assert_eq!(s.paths[SHIP_SLOT].pos, SHIP_HOME, "parked hull never drifts without thrust");
+    assert_eq!(s.paths[SHIP_SLOT].vel, Vector2::ZERO, "parked hull never picks up velocity");
+}
+
+#[test]
+fn seated_thrust_accelerates_the_hull_along_aim() {
+    // The exhaust's reaction: `helm.thrust` (attack, held, while seated) pushes the hull's own
+    // vel along `helm.aim` every frame it burns -- an acceleration row (`Tune::ship_thrust_accel`),
+    // never a hover/counter-gravity term (the hull's `gravity_scale` row is 0, so this is the only
+    // force that ever touches it).
+    let (mut s, t) = seated();
+    assert_eq!(s.paths[SHIP_SLOT].vel, Vector2::ZERO, "not yet thrusting");
+    let boost = InputFrame { cx: 1.0, attack: true, attack_held: true, ..IDLE };
+    s = step(&s, &[&boost, &IDLE], &t);
+    assert_eq!(s.helm.aim, Vector2::new(1.0, 0.0), "this frame's flick set the aim");
+    assert_eq!(s.helm.thrust, 1.0, "attack seated is the boost");
+    let expected_step = t.ship_thrust_accel * DT * DT; // one frame's accel, native ink units
+    assert!(
+        (s.paths[SHIP_SLOT].vel - Vector2::new(expected_step, 0.0)).length() < 1e-4,
+        "hull.vel after one thrust frame: {:?}, expected ({expected_step}, 0)",
+        s.paths[SHIP_SLOT].vel
+    );
+    // hold the boost: vel keeps growing along aim, never perpendicular to it.
+    for _ in 0..30 {
+        s = step(&s, &[&boost, &IDLE], &t);
+    }
+    let v = s.paths[SHIP_SLOT].vel;
+    assert!(v.x > expected_step * 10.0, "sustained thrust keeps accelerating the hull: {v:?}");
+    assert!(v.y.abs() < 1e-3, "aim was pure +x: no perpendicular component, got {v:?}");
+    assert!(
+        s.paths[SHIP_SLOT].pos.x > SHIP_HOME.x,
+        "the hull actually moved: pos={:?}",
+        s.paths[SHIP_SLOT].pos
+    );
+}
+
+#[test]
+fn seated_rider_tracks_the_flying_hull() {
+    // The station lock (existing machinery, unedited by step 6): `stationed_step` pins the
+    // seated pilot to `station_anchor` -- but reads it from the FSM-phase snapshot, taken before
+    // this same frame's thrust/`integrate_ink` move the hull, so the pin is exactly one frame
+    // behind the hull's own (still-accelerating) velocity -- never a growing/unbounded drift,
+    // always bounded by the CURRENT native-frame vel, same documented shape as the standing-crew
+    // caveat below. `< vel.length() + slop` pins that bound instead of an arbitrary tolerance.
+    let (mut s, t) = seated();
+    let boost = InputFrame { cx: 1.0, attack: true, attack_held: true, ..IDLE };
+    let start_anchor = station_anchor(&s.paths, 0).unwrap();
+    for f in 0..40 {
+        s = step(&s, &[&boost, &IDLE], &t);
+        let anchor = station_anchor(&s.paths, 0).unwrap();
+        let bound = s.paths[SHIP_SLOT].vel.length() + 0.25;
+        assert!(
+            (s.fighters[0].pos - anchor).length() <= bound,
+            "seated pilot within one frame's hull-vel of the anchor at frame {f}: {:?} vs {:?} (bound {bound})",
+            s.fighters[0].pos,
+            anchor
+        );
+    }
+    let end_anchor = station_anchor(&s.paths, 0).unwrap();
+    assert!(
+        (end_anchor - start_anchor).length() > 5.0,
+        "the anchor (and the seated pilot with it) actually flew somewhere: {:?} -> {:?}",
+        start_anchor,
+        end_anchor
+    );
+}
+
+#[test]
+fn standing_crew_rides_the_flying_hull_horizontally() {
+    // Step 4's ride-carry seam (`path_surface_vel`) is dormant-turned-live for the hull now that
+    // thrust actually moves it: a fighter grounded on the hull surface but NOT seated (ordinary
+    // Stand, no station) must track its horizontal motion, same as the mover/drifting-stroke
+    // tests, but with the ACTUAL flying hull as the surface. Pure +x aim keeps the hull's vel.y at
+    // 0 throughout (gravity_scale is 0), isolating the x ride-carry from the separate vertical-
+    // carry caveat documented on `standing_crew_does_not_slide_off_a_vertically_moving_hull` below.
+    let (mut s, t) = seated();
+    let crew_x = SHIP_HOME.x - 60.0; // off-center on the bowl floor, clear of the seated pilot
+    let crew_y = ink_floor_y_near(&s.paths[SHIP_SLOT], crew_x, s.fighters[0].pos.y).unwrap();
+    s.fighters[1].pos = Vector2::new(crew_x, crew_y);
+    s.fighters[1].vel = Vector2::ZERO;
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_ink = SHIP_SLOT as i8;
+    s.fighters[1].ground_plat = 0;
+    let boost = InputFrame { cx: 1.0, attack: true, attack_held: true, ..IDLE };
+    let start_hull_x = s.paths[SHIP_SLOT].pos.x;
+    for f in 0..40 {
+        s = step(&s, &[&boost, &IDLE], &t);
+        assert_eq!(s.paths[SHIP_SLOT].vel.y, 0.0, "pure +x aim: hull never picks up y-vel");
+        assert_eq!(
+            s.fighters[1].ground_ink, SHIP_SLOT as i8,
+            "standing crew stays grounded on the hull at frame {f}"
+        );
+        let hull_dx = s.paths[SHIP_SLOT].pos.x - start_hull_x;
+        let crew_dx = s.fighters[1].pos.x - crew_x;
+        // ride-carry reads last frame's already-integrated surf vel (the FSM phase runs before
+        // this frame's `integrate_ink`), so under SUSTAINED acceleration the gap is exactly one
+        // frame's worth of the hull's current velocity -- bounded, not runaway. A constant-vel
+        // surface (the mover, `surf_vel_tests`) has zero gap for the same reason this one doesn't.
+        let bound = s.paths[SHIP_SLOT].vel.x.abs() + 0.25;
+        assert!(
+            (hull_dx - crew_dx).abs() <= bound,
+            "standing crew's x tracks the flying hull within one frame's vel at {f}: hull moved {hull_dx}, crew moved {crew_dx} (bound {bound})"
+        );
+    }
+    assert!(
+        s.paths[SHIP_SLOT].pos.x - start_hull_x > 5.0,
+        "the hull actually flew: {:?}",
+        s.paths[SHIP_SLOT].pos
+    );
+}
+
+#[test]
+fn standing_crew_does_not_slide_off_a_vertically_moving_hull() {
+    // Known limitation, documented rather than papered over: traveling ink integrates at the
+    // BOTTOM of `step()` (after the FSM phase reads its position), unlike the kinematic mover
+    // fixture (`drive_mover`, which runs before the FSM every frame) -- so a standing rider's
+    // Y-pin reads the hull's position from one frame before its own vertical thrust lands. That
+    // shows up as a small, CONSTANT lag (magnitude = the hull's own per-frame vertical speed),
+    // never a growing drift and never a fall -- the bar this test pins. A real fix would mean
+    // either reordering ink integration ahead of the FSM phase (a bigger change touching every
+    // traveling-ink consumer) or relaxing `body::on_real_floor`'s stale-soup invariant for moving
+    // surfaces; both are out of this step's "narrowest thing" scope.
+    let t = tune();
+    let mut s = SimState::spawn();
+    let x = SHIP_HOME.x;
+    let y = ink_floor_y_at(&s.paths[SHIP_SLOT], x).expect("bowl floor spans dead center");
+    s.fighters[0].pos = Vector2::new(x, y);
+    s.fighters[0].vel = Vector2::ZERO;
+    s.fighters[0].state = CharState::Stand;
+    s.fighters[0].ground_ink = SHIP_SLOT as i8;
+    s.fighters[0].ground_plat = 0;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    // bypass thrust ramp-up: a constant vertical drift isolates the y-carry question from the
+    // accelerating-velocity case (already covered above).
+    s.paths[SHIP_SLOT].vel = Vector2::new(0.0, -3.0); // rising, native px/frame
+    for f in 0..30 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        assert_eq!(
+            s.fighters[0].ground_ink,
+            SHIP_SLOT as i8,
+            "standing crew must not slide/fall off a vertically moving hull (frame {f})"
+        );
+        let gap = (s.fighters[0].pos.y - s.paths[SHIP_SLOT].pos.y).abs();
+        assert!(
+            gap < 400.0,
+            "lag stays bounded (not a runaway drift) at frame {f}: gap={gap}"
+        );
+    }
+}
+

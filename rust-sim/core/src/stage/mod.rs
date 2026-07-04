@@ -199,12 +199,19 @@ pub fn stage_walls() -> [(geo::Iso, geo::Shape); 2] {
 }
 
 // ── The ship (plans/lovers-ship.md) ───────────────────────────────────────────────────────────────
-// A giant circle parked off-stage-left: the hull is a BAKED INK STROKE (owner -1, density 0), so it
-// is terrain + rendered + checksummed through machinery that already exists. Standing on it makes
+// A giant circle parked off-stage-left: the hull is a BAKED INK STROKE (owner -1), so it is
+// terrain + rendered + checksummed through machinery that already exists. Standing on it makes
 // you crew: your c-stick becomes the helm (see the Strong-lane gate in za_warudo) and aims the
-// engine. Parked, the engine's only output is its exhaust — a knockback volume off the rim
-// (`booster_blast` in lib.rs). Unparking later = giving the hull stroke mass and applying the
-// reaction impulse to its body; riders inherit motion through `Surf.vel` (body-bus).
+// engine. Seated at the one station (v3 simplification), attack fires the engine: the exhaust is
+// a knockback volume off the rim (`booster_blast` in ship.rs) whose reaction, along `helm.aim`, is
+// the hull's own thrust (step 6, "unpark the ship") — the hull carries mass (`density > 0`) and a
+// zero `gravity_scale` row, so it is a real body that never falls: thrust is its only force, a
+// zero-g Zelda-topdown feel, not a hover-vs-gravity balance. `owner: -1` keeps it exempt from
+// prune/expiry regardless of motion; riders inherit its velocity through `Surf.vel` (body-bus) same
+// as any other traveling stroke. One side effect worth flagging: `density > 0` also makes the hull
+// a strikeable `PunchableFace` (mass 0 was the "not a body" sentinel gating that off) — a fighter
+// can now chip/launch the hull like any other ink body. Not a goal of this step, not suppressed
+// either (no special case for it), and worth a design pass later if it's unwanted.
 
 /// `SimState.paths[SHIP_SLOT]` is the hull. Reserved by occupancy, not by code: the slot is never
 /// EMPTY (len > 0 from spawn), so the drawn-ink free-slot scan skips it naturally.
@@ -240,14 +247,18 @@ impl Helm {
 
 /// The hull as a circle stroke with a HATCH: the two segments around the top vertex are left
 /// out (a 36° / ~105px opening), so you drop in through the roof and stand INSIDE the bowl — the
-/// cockpit. The rest is PEN material (soft floors, blocking walls, never expires) with density 0
-/// so finalize-style mass rules read it as "not a body" — immovable, unstrikeable, zone-exempt,
-/// exactly the baked-stage gates every ink pass already has. Crew steer from inside; boost/jump
-/// back out the same hole.
+/// cockpit. The rest is PEN material (soft floors, blocking walls, never expires) at PEN's own
+/// density -- a real body (plans/body-unify.md step 6, "unpark the ship"), not the old density-0
+/// "not a body" sentinel -- with `gravity_scale` zeroed so it never falls; thrust
+/// (`ship::booster_blast`'s reaction impulse) is its only force. `owner: -1` (never expires) and
+/// `pos: SHIP_HOME` (baked in place, not built via `finalize_path`, so the reference point stays
+/// exactly the geometric center every station anchor / test fixture keys off, rather than the
+/// open polyline's slightly-off centroid) are unchanged from the parked hull. Crew steer from
+/// inside; boost/jump back out the same hole.
 pub fn bake_ship() -> InkPath {
     let mut p = InkPath::EMPTY;
     p.props = StrokeProps::PEN;
-    p.props.density = 0.0;
+    p.props.gravity_scale = 0.0; // the row: thrust-only flight, never a fall (director's call, zero-g)
     // open polyline: vertex 16 (right of the top gap) around the bottom to vertex 14
     // (left of the gap). Vertex 15 — the exact top — is the hole.
     let mut i = 0;
@@ -263,6 +274,14 @@ pub fn bake_ship() -> InkPath {
     p.len = i as u8;
     p.pos = SHIP_HOME;
     classify(&mut p);
+    // mass = Σ|seg| · density, the same formula `finalize_path` uses -- computed by hand here
+    // because `finalize_path` also RECENTERS `pos` to the node centroid, which this hull must not
+    // take (see the doc comment above).
+    let n = p.len as usize;
+    p.mass = (0..n.saturating_sub(1))
+        .map(|s| (p.pts[s + 1] - p.pts[s]).length())
+        .sum::<f32>()
+        * p.props.density;
     p
 }
 
@@ -883,11 +902,20 @@ pub(crate) fn integrate_ink(p: &mut InkPath, others: &[InkPath; MAX_DRAWN], me: 
     // ink vel is px/FRAME: convert the fighters' px/s² gravity and px/s terminal. (Un-converted,
     // gravity slammed vel to terminal in ONE frame — the "lob lands flat instantly" bug.)
     // INK_FLOAT then softens both: pieces hang and drift, fighters keep their weight.
-    p.vel.y = (p.vel.y + t.gravity * DT * DT * INK_FLOAT).min(t.max_fall * DT * INK_FLOAT);
+    // `gravity_scale` (plans/body-unify.md step 6) is the one row every stroke's fall passes
+    // through: 1.0 (every preset but the ship hull) reproduces this exactly; the hull's row is
+    // 0.0, so it never falls -- thrust is its only force. No owner/slot branch here, ever.
+    p.vel.y = (p.vel.y + t.gravity * DT * DT * INK_FLOAT * p.props.gravity_scale)
+        .min(t.max_fall * DT * INK_FLOAT);
     p.pos += p.vel;
     p.rot += p.omega;
     p.omega *= INK_SPIN_DAMP;
-    if p.pos.y > BLAST_Y {
+    // `owner < 0` never expires (the hull's own doc comment) -- true already for `prune_outside`,
+    // now also here: giving the hull mass (step 6) makes it strikeable (`PunchableFace::guard`
+    // reads `mass <= 0`), so a hard enough hit could otherwise launch it past this line and wipe
+    // it permanently, with no respawn unlike a fighter. A home-return/tether is still an open
+    // question (plans/lovers-ship.md "Unparking" item 4); this only stops the outright deletion.
+    if p.pos.y > BLAST_Y && p.owner >= 0 {
         *p = InkPath::EMPTY; // fell off the world mid-flight: dies like a launched fighter
         return;
     }

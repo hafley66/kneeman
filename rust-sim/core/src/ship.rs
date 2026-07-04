@@ -1,7 +1,7 @@
 //! The parked ship (plans/lovers-ship.md): who's steering this frame (helm aim + throttle) and
 //! the booster exhaust knockback volume. Split out of `lib.rs` (R5).
 
-use crate::{hurtbox, stage, CharState, InputFrame, SimState, Tune, Vector2};
+use crate::{hurtbox, stage, CharState, InputFrame, SimState, Tune, Vector2, DT};
 
 /// Helm: the hull's ONE station (plans/lovers-ship.md "v3 simplification"), not the hull surface
 /// -- only the fighter SEATED there (`Fighter.station >= 0`; occupying is `station::occupy`, gated
@@ -33,18 +33,23 @@ pub(crate) fn steer_from_riders(n: &mut SimState, np: usize, inputs: &[&InputFra
 /// The engine exhaust is a knockback volume: an arc sector off the rim opposite `helm.aim`
 /// (the flame is at the BACK — steer right, fire blows left). Any fighter caught in it while
 /// the engine burns is launched down the exhaust axis. `hitstun > 0` skips give it a pulse
-/// cadence instead of a stunlock; dodges (intangible) sail through. When the hull unparks,
-/// the reaction to this impulse on the stroke body is the ship's flight — the engine really
-/// is "just knockback".
+/// cadence instead of a stunlock; dodges (intangible) sail through. The reaction to this same
+/// impulse, along `helm.aim` (opposite the flame), is what actually flies the hull (plans/
+/// body-unify.md step 6) — the engine really is "just knockback", both directions of it.
 pub(crate) fn booster_blast(n: &mut SimState, t: &Tune) {
     if n.helm.thrust <= 0.0 {
         return;
     }
-    let hull = &n.paths[stage::SHIP_SLOT];
-    if hull.len == 0 {
+    if n.paths[stage::SHIP_SLOT].len == 0 {
         return;
     }
-    let center = hull.pos;
+    // Newton's third law, written directly: `ship_thrust_accel` (px/s^2) is a row/const, applied
+    // to the hull's own `vel` every frame the engine burns, converted to ink-native px/frame the
+    // same way `integrate_ink` converts gravity (`* DT * DT`). The hull's `gravity_scale` row is
+    // 0 (zero-g), so this is the only force that ever moves it -- no hover, no counter-gravity.
+    n.paths[stage::SHIP_SLOT].vel +=
+        n.helm.aim * (t.ship_thrust_accel * n.helm.thrust * DT * DT);
+    let center = n.paths[stage::SHIP_SLOT].pos;
     let ex = -n.helm.aim; // exhaust axis, unit
     for p in 0..(n.active as usize) {
         let f = &mut n.fighters[p];
