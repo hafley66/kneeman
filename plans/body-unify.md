@@ -109,6 +109,11 @@ contacts -> filters -> generic impulse solve -> overrides
    impulse + percent). Two channels per the meter doctrine: chip damage accumulates
    toward the threshold (hp on the JOINT), a big enough single impulse severs
    instantly. Below threshold, hits shake/launch the whole piece as today.
+   SECOND CUSTOMER (directed 2026-07-04): ramming cost. The impulse channel reads the
+   per-joint magnitude at EVERY contact the solver produces -- strikes, billiard,
+   AND the hull's own stage bounces -- so flying the ship into things hard enough
+   stresses/severs hull joints. Piloting recklessly has a hull-integrity price; the
+   fracture pass never cares whether the impulse came from a punch or a wall.
 
 Later, on top: leading-face ram box (momentum-scaled hit shapes from mass * velocity),
 structural gravity (support walk over the joint/pin edge set), Fighter.vel_launch
