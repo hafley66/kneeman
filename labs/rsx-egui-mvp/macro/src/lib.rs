@@ -101,6 +101,180 @@ pub fn egui_rsx(input: TokenStream) -> TokenStream {
     expanded.into()
 }
 
+// --- #[component] ----------------------------------------------------------
+//
+// Lab 6 slice 2: kill the per-component Props boilerplate. The user writes a single fn with
+// positional args (ui first, children last, props in the middle); the macro generates the Props
+// struct + Default impl + a wrapper that the slice-1 invocation lowering calls into.
+//
+//   #[component]
+//   fn xp_button(ui: &mut egui::Ui, label: &'static str, children: impl FnOnce(&mut egui::Ui)) {
+//       egui_rsx! { ... }
+//   }
+//
+// expands to:
+//   fn xp_button_def(ui, label, children) { ... }            // user's body, renamed
+//   #[derive(Default)]
+//   struct XpButtonProps { pub label: &'static str }
+//   fn xp_button(ui, props: XpButtonProps, children) { xp_button_def(ui, props.label, children) }
+//
+// Then slice-1 invocation `<XpButton label="OK" />` lowers to `xp_button(ui, XpButtonProps { label:
+// "OK", ..Default::default() }, children_closure)` which calls the wrapper which calls the user's
+// body. Convention is rigid: first arg = `ui`, last arg = `children` (typed `impl FnOnce(&mut
+// egui::Ui)`), middle args = Props fields. The macro uses arg POSITION, not names, so the user can
+// name `ui`/`children` whatever they want.
+
+#[proc_macro_attribute]
+pub fn component(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item_fn = match syn::parse::<syn::ItemFn>(item) {
+        Ok(f) => f,
+        Err(e) => return e.to_compile_error().into(),
+    };
+    match expand_component(item_fn) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+// Pure: take the parsed ItemFn, emit the wrapper + struct + renamed body. Errors are syn::Error so
+// they render as compile_errors with spans (pointing at the offending arg, the missing children,
+// etc.). The body's tokens are spliced verbatim into the renamed fn -- no AST rewriting.
+fn expand_component(item: syn::ItemFn) -> Result<TokenStream2, syn::Error> {
+    use syn::{FnArg, ItemFn, Pat, Signature};
+
+    let vis = &item.vis;
+    let sig = &item.sig;
+    let fn_name = sig.ident.clone();
+    let fn_name_str = fn_name.to_string();
+    let pascal = to_pascal_case(&fn_name_str);
+    let props_ident = Ident::new(&format!("{pascal}Props"), fn_name.span());
+    let inner_ident = Ident::new(&format!("{fn_name_str}_def"), fn_name.span());
+
+    // Validate + slice the arg list. Required shape:
+    //   (ui_arg, prop_args.., children_arg)
+    // ui_arg + children_arg are runtime plumbing; prop_args become Props fields.
+    let inputs = &sig.inputs;
+    if inputs.len() < 2 {
+        return Err(syn::Error::new(
+            sig.ident.span(),
+            "expected at least 2 args: (ui, ..., children); found fewer",
+        ));
+    }
+    for arg in inputs.iter() {
+        if let FnArg::Receiver(_) = arg {
+            return Err(syn::Error::new_spanned(arg, "components can't be methods (no self)"));
+        }
+    }
+    let mut iter = inputs.iter();
+    let first = iter.next().expect(">= 2 args (checked)");
+    let last = iter.last().expect(">= 2 args (checked)");
+    let middle: Vec<&FnArg> = inputs.iter().take(inputs.len() - 1).skip(1).collect();
+
+    // Build Props struct field declarations + the list of field idents used in the wrapper call.
+    let mut prop_fields = Vec::new();
+    let mut prop_field_idents = Vec::new();
+    for arg in &middle {
+        let FnArg::Typed(pt) = arg else { unreachable!("Receiver rejected above") };
+        let field_ident = match &*pt.pat {
+            Pat::Ident(id) => id.ident.clone(),
+            other => {
+                return Err(syn::Error::new_spanned(
+                    other,
+                    "props args must be plain `name: Type` identifiers (no patterns)",
+                ));
+            }
+        };
+        let ty = &pt.ty;
+        prop_fields.push(quote! { pub #field_ident: #ty });
+        prop_field_idents.push(field_ident);
+    }
+
+    let generics = &sig.generics;
+    let where_clause = &generics.where_clause;
+
+    // The user's body, attributed to the renamed inner fn. Splice the FULL signature (vis,
+    // generics, fn-ness, args, return type) so users can use generics, async, etc.
+    let inner_fn = ItemFn {
+        attrs: item.attrs.clone(),
+        vis: vis.clone(),
+        sig: Signature {
+            ident: inner_ident.clone(),
+            ..sig.clone()
+        },
+        block: item.block.clone(),
+    };
+
+    // Build the wrapper's call args: ui passes through by name; props come from `props.<field>`;
+    // children passes through by name.
+    let ui_pat = unpack_pat_ident(first)?;
+    let children_pat = unpack_pat_ident(last)?;
+    let call_args = std::iter::once(quote! { #ui_pat })
+        .chain(prop_field_idents.iter().map(|id| quote! { props.#id }))
+        .chain(std::iter::once(quote! { #children_pat }));
+    let output = &sig.output;
+
+    let struct_def = if prop_fields.is_empty() {
+        quote! {
+            #[derive(Default, Clone, Debug)]
+            struct #props_ident;
+        }
+    } else {
+        quote! {
+            #[derive(Default, Clone, Debug)]
+            struct #props_ident {
+                #(#prop_fields),*
+            }
+        }
+    };
+
+    Ok(quote! {
+        #inner_fn
+
+        #struct_def
+
+        #vis fn #fn_name #generics (
+            #ui_pat: &mut egui::Ui,
+            props: #props_ident,
+            #children_pat: impl FnOnce(&mut egui::Ui),
+        ) #output #where_clause {
+            #inner_ident(#(#call_args),*)
+        }
+    })
+}
+
+// Unpack the pattern of a Typed arg as an Ident (for ui/children pass-through).
+fn unpack_pat_ident(arg: &syn::FnArg) -> Result<syn::Ident, syn::Error> {
+    use syn::{FnArg, Pat};
+    let FnArg::Typed(pt) = arg else {
+        return Err(syn::Error::new_spanned(arg, "self args unsupported"));
+    };
+    match &*pt.pat {
+        Pat::Ident(id) => Ok(id.ident.clone()),
+        other => Err(syn::Error::new_spanned(other, "expected a plain identifier arg")),
+    }
+}
+
+// snake_case -> PascalCase. `xp_button` -> `XpButton`, `xp_group_box` -> `XpGroupBox`. Splits on
+// `_`, capitalizes the first letter of each segment, drops the underscores. Single-word names just
+// get the first letter capitalized. Empty input stays empty.
+fn to_pascal_case(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut cap_next = true;
+    for ch in s.chars() {
+        if ch == '_' {
+            cap_next = true;
+            continue;
+        }
+        if cap_next {
+            out.extend(ch.to_uppercase());
+            cap_next = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 // Read + parse the stylesheet (if any) and compute per-element styles keyed by AST pointer.
 // Errors resolve to a compile_error!() token stream aimed at the header span.
 fn build_ctx(parsed: &RsxInput) -> Result<StyleCtx, TokenStream2> {
@@ -2732,6 +2906,19 @@ mod tests {
         assert_eq!(to_snake_case("URL"), "u_r_l");
     }
 
+    #[test]
+    fn pascal_case_round_trips_snake() {
+        assert_eq!(to_pascal_case("xp_button"), "XpButton");
+        assert_eq!(to_pascal_case("xp_group_box"), "XpGroupBox");
+        assert_eq!(to_pascal_case("button"), "Button");
+        assert_eq!(to_pascal_case("a"), "A");
+        assert_eq!(to_pascal_case(""), "");
+        // Underscore-led / doubled underscore stay tidy: leading underscores dropped, doubles
+        // collapse to a single capitalization boundary.
+        assert_eq!(to_pascal_case("_leading"), "Leading");
+        assert_eq!(to_pascal_case("double__underscore"), "DoubleUnderscore");
+    }
+
     // Parse a component invocation and check the macro emits the expected call shape. We don't
     // invoke emit_component directly (it needs a full Component parse); instead parse a small
     // rsx body and check the emitted token stream contains the expected pieces. This mirrors how
@@ -2768,5 +2955,71 @@ mod tests {
             }
             other => panic!("expected Component, got {other:?}"),
         }
+    }
+
+    // Parse a `#[component]`-decorated fn and verify expand_component emits:
+    //   1. the user's body renamed to <name>_def
+    //   2. a #[derive(Default)] struct <Pascal>Props with the middle args as fields
+    //   3. a wrapper fn <name>(ui, props, children) that forwards to _def
+    #[test]
+    fn component_attribute_generates_wrapper() {
+        let input: TokenStream2 = quote! {
+            fn xp_counter(ui: &mut egui::Ui, count: i32, label: &'static str, children: impl FnOnce(&mut egui::Ui)) {
+                ui.label(label);
+                let _ = (count, children);
+            }
+        };
+        let item: syn::ItemFn = syn::parse2(input).expect("parse fn");
+        let out = expand_component(item).expect("expand");
+        let s = out.to_string();
+
+        // 1. user body preserved under the renamed fn
+        assert!(s.contains("fn xp_counter_def"), "renamed user fn; got: {s}");
+        assert!(s.contains("ui . label"), "user body spliced; got: {s}");
+
+        // 2. Props struct with middle args as fields (count, label), dropping ui + children
+        assert!(s.contains("struct XpCounterProps"), "Props struct; got: {s}");
+        assert!(s.contains("count : i32"), "count field; got: {s}");
+        assert!(s.contains("label : & 'static str"), "label field; got: {s}");
+        assert!(s.contains("derive"), "Default derive present; got: {s}");
+        assert!(s.contains("Default"), "Default in derive list; got: {s}");
+
+        // 3. wrapper fn named after the original, with the slice-1 signature
+        assert!(s.contains("fn xp_counter"), "wrapper fn name; got: {s}");
+        assert!(s.contains("props : XpCounterProps"), "wrapper takes props; got: {s}");
+        assert!(
+            s.contains("FnOnce (& mut egui :: Ui)"),
+            "wrapper takes children closure; got: {s}"
+        );
+
+        // 4. wrapper forwards ui + props.count + props.label + children
+        assert!(s.contains("props . count"), "forwards props.count; got: {s}");
+        assert!(s.contains("props . label"), "forwards props.label; got: {s}");
+        assert!(
+            s.contains("xp_counter_def"),
+            "wrapper calls the renamed user fn; got: {s}"
+        );
+    }
+
+    #[test]
+    fn component_attribute_rejects_self() {
+        let input: TokenStream2 = quote! {
+            fn xp_bad(self, ui: &mut egui::Ui, children: impl FnOnce(&mut egui::Ui)) {}
+        };
+        let item: syn::ItemFn = syn::parse2(input).expect("parse fn");
+        let err = expand_component(item).expect_err("self should error");
+        let s = err.to_compile_error().to_string();
+        assert!(s.contains("self"), "error mentions self; got: {s}");
+    }
+
+    #[test]
+    fn component_attribute_rejects_too_few_args() {
+        let input: TokenStream2 = quote! {
+            fn xp_bad(ui: &mut egui::Ui) {}
+        };
+        let item: syn::ItemFn = syn::parse2(input).expect("parse fn");
+        let err = expand_component(item).expect_err("single-arg should error");
+        let s = err.to_compile_error().to_string();
+        assert!(s.contains("expected at least 2 args"), "error message; got: {s}");
     }
 }

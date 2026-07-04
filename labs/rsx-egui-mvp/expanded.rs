@@ -2877,7 +2877,7 @@ fn view_xp_4(ui: &mut egui::Ui) {
                                 |ui| {
                                     let _egui_rsx_class = "title-bar";
                                     ui.label(
-                                        egui::RichText::new(::std::format!("{0:}", props.title))
+                                        egui::RichText::new(::std::format!("{title}"))
                                             .color(
                                                 egui::Color32::from_rgba_unmultiplied(
                                                     255u8,
@@ -3313,7 +3313,7 @@ fn view_xp_5(ui: &mut egui::Ui) {
         ui.visuals_mut().widgets.active.expansion = 0.0;
         let __resp = ui
             .button(
-                egui::RichText::new(::std::format!("{0:}", props.label))
+                egui::RichText::new(::std::format!("{label}"))
                     .color(
                         egui::Color32::from_rgba_unmultiplied(34u8, 34u8, 34u8, 255u8),
                     ),
@@ -3554,7 +3554,7 @@ fn view_xp_6(ui: &mut egui::Ui) {
                 |ui| {
                     let _egui_rsx_class = "groupbox";
                     ui.label(
-                        egui::RichText::new(::std::format!("{0:}", props.legend))
+                        egui::RichText::new(::std::format!("{legend}"))
                             .color(
                                 egui::Color32::from_rgba_unmultiplied(
                                     0u8,

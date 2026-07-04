@@ -521,6 +521,67 @@ byte-identical; 12 is new.
     check the label exists instead of pixel-counting. Pixel asserts are reliable for solid fills
     (backgrounds, bevels) but unreliable for thin text strokes.
 
+### Slice 2 — `#[component]` attribute (shipped)
+
+Slice 1 left per-component boilerplate: a manual `#[derive(Default)] struct NameProps { ... }`
+plus a wrapper fn that destructures props and forwards. Slice 2 kills both. The user writes a
+single fn with positional args; the macro generates the Props struct + Default + wrapper.
+
+```
+    DEFINITION (slice 2)                        EXPANDS TO (slice 1 shape)
+    ----------                                  -------------------------
+    #[component]                                fn xp_button_def(ui, label, _children) {
+    fn xp_button(                                   // user's body, renamed
+        ui: &mut egui::Ui,                          egui_rsx! { ... button { "{label}" } }
+        label: &'static str,                    }
+        _children: impl FnOnce(&mut egui::Ui),  #[derive(Default, Clone, Debug)]
+    ) {                                          struct XpButtonProps { pub label: &'static str }
+        egui_rsx! { ... }                       fn xp_button(
+    }                                                ui: &mut egui::Ui,
+                                                     props: XpButtonProps,
+                                                     children: impl FnOnce(&mut egui::Ui),
+                                                 ) { xp_button_def(ui, props.label, children) }
+```
+
+Convention (rigid, positional — names don't matter, position does):
+
+| arg position | role | generated treatment |
+|---|---|---|
+| first | `ui: &mut egui::Ui` | pass-through to the user's body |
+| middle (zero or more) | props | each becomes a `Props` struct field + the wrapper reads `props.<field>` |
+| last | `children: impl FnOnce(&mut egui::Ui)` | pass-through; the user accepts it as `children` or `_children` |
+
+The Props struct gets `#[derive(Default, Clone, Debug)]` so missing fields fall back to
+`Default::default()` and the struct is cheaply cloneable for snapshots / testing. With zero
+middle args the struct is a unit struct (`struct FooProps;`).
+
+The user's fn body is renamed to `<name>_def` so the wrapper can take the original name and
+match the slice-1 invocation convention exactly. The wrapper forwards `props.<field>` per
+middle arg in source order, so the user's body sees the same positional args it declared.
+
+### Gotchas hit in Lab 6 (slice 2)
+
+54. **The user's fn is renamed, not replaced.** `#[component] fn xp_button(...)` becomes
+    `fn xp_button_def(...)` in the output (the user's body) PLUS a generated `fn xp_button(...)`
+    wrapper. Don't write a separate `xp_button` — that conflicts with the generated one. The
+    user only writes the body once.
+
+55. **`#[component]` requires `impl FnOnce(&mut egui::Ui)` as the LAST arg.** The macro detects
+    "children" by POSITION (last arg), not by name or type. If the last arg is missing or isn't
+    typed `impl FnOnce(...)`, the wrapper signature still expects children at the call site, but
+    the user's body won't get it. Always include the children param even if unused (name it
+    `_children`).
+
+56. **The wrapper preserves the user's `vis`, `generics`, and `where_clause`.** A `pub async fn`
+    with generics becomes a `pub async fn` wrapper with the same generics. The wrapper's body is
+    a single call to `<name>_def`, so async/generics propagate naturally. (Async is mostly
+    pointless in immediate-mode egui, but the macro doesn't police it.)
+
+57. **`expand_component` is unit-tested without invoking the proc-macro machinery.** The test
+    `component_attribute_generates_wrapper` parses a fn via `syn::parse2`, calls
+    `expand_component` directly, and asserts on the token-stream contents. This avoids the
+    circular-dependency problem of testing a proc-macro from its own crate.
+
 ## Running
 
 ```
