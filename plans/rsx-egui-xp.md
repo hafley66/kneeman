@@ -171,3 +171,68 @@ unattended; the full widget set → no, blocked by SVG border-image, calc, pseud
 
 Files: `labs/rsx-egui-mvp/{macro/src/lib.rs, demo/src/lib.rs, demo/xp.css (new), demo/tests/render.rs,
 expanded.rs, README.md, screenshots/{06-xp-window,07-xp-hover,08-xp-pressed}.png (new)}`.
+
+## Status — Lab 5 (xp.css surface: `var()` + `calc()`, `svg-load()`, `::before`/`::after`) — SHIPPED, green
+
+Lab 3's generator-feasibility verdict named three blockers for unattended xp.css translation
+outside box-shadow/gradient: `border-image: svg-load(...)`, `calc()` in radio/checkbox spacing,
+and `::before`/`::after` pseudo-elements for checkmarks/title-bar-control glyphs. Lab 5 closes
+the value-level + asset-pipeline + pseudo-element halves. All three flatten in a proc-macro
+**pre-pass** before `simplecss` sees the stylesheet, so every declaration value still reaches the
+property parsers as a concrete literal. The baked-identifier invariant holds.
+
+Three slices, three commits (slice 2's got absorbed into parallel agents' bundled commits; the
+stray debug file got a cleanup commit; slice 3 landed cleanly):
+
+### Slice 1 — `var()` + `calc()` resolver
+Text pre-pass tokenizes the stylesheet brace-by-brace (comment- and at-rule-aware), extracts
+`:root{--x:y;}` blocks into a `Vars` map, peels `::before`/`::after` rules into a typed
+`PseudoRule` list, resolves var chains via a depth-limited fixpoint, and evaluates every
+`calc(<expr>)` to a concrete `<number><unit?>` (precedence + parens + sign flips + nested
+`calc(calc(x) op y)` flattened via string replace). `simplecss` 0.2.2 has no `:root` pseudo-class
+and no pseudo-element support (selector.rs:317-320 warns and drops the rule), so both MUST be
+text-extracted before parse. `demo/xp.css` rewrites the button's outer bevel as
+`inset calc(var(--bevel) * -1) calc(var(--bevel) * -1) var(--window-frame)` — resolves to the
+pre-Lab-5 literal `inset -1px -1px #0a0a0a`, and screenshots 06/07/08 + `expanded.rs` are
+byte-identical to their pre-Lab-5 committed versions.
+
+### Slice 2 — `svg-load()` raster pipeline
+The macro reads `demo/*.svg`, rasterizes via resvg 0.47 + usvg 0.47 + tiny-skia 0.12 (all
+pure-Rust, no native deps), bakes the RGBA bytes as a `&[u8]` literal, and the runtime uploads
+once via `ctx.load_texture(name, ColorImage::from_rgba_unmultiplied, TextureOptions::LINEAR)`
+cached per-call-site by an `OnceLock<TextureHandle>` static. resvg lives ONLY in the proc-macro
+crate; the demo binary (and any future wasm target via the gdext shell) never links it. This is
+categorically different from the matchbox/ggrs/js-sys wasm pain in AGENTS.md — proc-macros build
+for the HOST triple, never the target. The render test asserts >100 pure-black pixels for the
+rasterized 7×7 checkmark at 4x scale → 28×28 cell.
+
+### Slice 3 — `::before` / `::after` pseudo-elements
+The slice-1 `PseudoRule` list is finally consumed. Per element, the cascade re-parses each
+pseudo's `base` selector via `simplecss::Selector::parse`, matches it, and folds matching decls
+into `ElemStyles.before`/`after` slots (independent of base/hover/active). `emit_element` calls
+the new `emit_pseudo` helper before/after the children (block-flow stacking — CSS `position:
+absolute` is out of scope). `emit_pseudo` reuses the Lab 3 + Lab 5 paint machinery (gradient/
+outset mesh, bg-image texture, inset bevels) inside a Frame sized via `ui.set_min_size`.
+`demo/xp.css` adds `.checkbox::before` (13×13 etched box, the `--border-field` bevel stack) and
+`.checkbox::after` (14×14 checkmark via svg-load); the render test asserts both via color-
+specific pixel counts (`#000000` for the check, `#0a0a0a` for the box's inner bevel).
+
+### Generator-feasibility verdict (revised)
+
+The Lab 3 verdict said: "button + window bevel/gradient rules → yes, generatable unattended;
+the full widget set → no, blocked by SVG border-image, calc, pseudo-elements, and flex."
+Lab 5 closed three of those four blockers (calc, SVG via svg-load, pseudo-elements; flex was
+already Lab 4). Remaining blocker for a fully hands-off xp.css generator:
+
+- **`border-image: svg-load(groupbox-border.svg)`** on fieldset — 9-slice border imaging, not
+  glyph raster. Different raster path than the one we built (would need 9 regions, edge repeat,
+  center fill). Substituted with the hand-lowered etched groove in Lab 3.
+- **CSS `position: absolute`** for overlaying pseudo-elements (the real XP checkbox pattern is
+  `::before`+`::after` positioned over the label, not block-flow stacked). Out of MVP scope.
+- **`:checked`, `:focus`, `:disabled`** pseudo-classes — simplecss 0.2.2 silently drops rules
+  using them, so the cascade misses any rule keyed off input state. A richer matcher or
+  special-case handling would unblock the full form-widget set.
+
+Files: `labs/rsx-egui-mvp/{macro/{Cargo.toml (+resvg/usvg/tiny-skia), src/lib.rs},
+demo/{xp.css, src/lib.rs, tests/render.rs, checkmark.svg (new)}, expanded.rs, README.md,
+screenshots/{10-xp-glyph, 11-xp-pseudo}.png (new)}`.
