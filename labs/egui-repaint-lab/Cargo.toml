@@ -1,0 +1,15 @@
+# Standalone workspace. NOT part of rust-sim/ (its own workspace) and NOT part of
+# labs/rsx-egui-mvp (a concurrent agent's directory). Exact-pinned egui so the API facts
+# recorded in src/lib.rs and plans/egui-repaint-lab.md can't drift under us.
+#
+# See plans/egui-repaint-lab.md for what this lab proves (A1/A2/A4) and why.
+[workspace]
+
+[package]
+name = "egui-repaint-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+egui = "=0.33.3"
