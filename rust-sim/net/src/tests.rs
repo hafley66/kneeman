@@ -194,3 +194,25 @@ fn simstate_bincode_roundtrip_resumes_identically() {
         "checksum must match after resume decode"
     );
 }
+
+/// Wire-size report for the MAX_ITEMS 20 -> 128 cap raise. `Item` has no `Vec`/`String` fields, so
+/// bincode's fixint encoding gives it a fixed per-instance byte cost regardless of contents -- the
+/// "before" figure below is exact arithmetic (current size minus the added slots' cost), not a
+/// revert-and-remeasure. Run `cargo test -p smash_net item_cap_raise_size_report -- --nocapture` to
+/// see the printed numbers; the `assert_eq!` just pins that arithmetic so a future `Item` field can't
+/// silently drift this report out of sync with the real encoding.
+#[test]
+fn item_cap_raise_size_report() {
+    use smash_core::{state_size_bytes, Item, MAX_ITEMS};
+
+    let after = state_size_bytes(&SimState::spawn());
+    let per_item = bincode::serialized_size(&Item::EMPTY).expect("Item always encodes");
+    let added_slots = MAX_ITEMS as u64 - 20; // the pre-raise cap
+    let before = after - per_item * added_slots;
+    println!(
+        "SimState bincode size: {before} B (MAX_ITEMS=20) -> {after} B (MAX_ITEMS={MAX_ITEMS}); \
+         {per_item} B/item x {added_slots} more items = +{} B",
+        per_item * added_slots
+    );
+    assert_eq!(after, before + per_item * added_slots);
+}

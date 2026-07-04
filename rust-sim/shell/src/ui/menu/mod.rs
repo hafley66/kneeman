@@ -12,6 +12,7 @@ mod items;
 mod network;
 mod rules;
 
+use crate::sim;
 use crate::ui::themes::Theme;
 use router::{Dialog, DialogState, Intent, MenuCells, MenuCtx, Route, Router};
 
@@ -118,9 +119,10 @@ pub fn menu<T: Theme>(
         let compact = body_max.x < COMPACT_WIDTH || body_max.y < COMPACT_HEIGHT;
 
         // Top bar: condensed netplay status + a Find/Leave shortcut + a jump to the lobby page on the
-        // left; the tiny build stamp stays pinned right. Present on every page so match state and the
-        // quick-match button are one glance away without navigating to Network. In compact mode the
-        // pill and the button pair stack onto their own rows instead of fighting for one wide row.
+        // left; the tiny build stamp stays pinned right, with the world-size chip just to its left.
+        // Present on every page so match state and the quick-match button are one glance away without
+        // navigating to Network. In compact mode the pill and the button pair stack onto their own
+        // rows instead of fighting for one wide row.
         ui.horizontal(|ui| {
             top_bar(ui, theme, &cx, out, compact);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
@@ -129,6 +131,7 @@ pub fn menu<T: Theme>(
                         .small()
                         .weak(),
                 );
+                world_size_chip(ui, &cx);
             });
         });
 
@@ -178,6 +181,32 @@ pub fn menu<T: Theme>(
     if let Some(ds) = loc.dialog {
         dialog_layer(ctx, theme, ds, &cx, out);
     }
+}
+
+/// World-size debug chip, pinned next to the build stamp: wire bytes for the whole `SimState`
+/// (`state_size_bytes`, same bincode config `net`'s checksum/resume snapshot uses) plus live
+/// occupancy against the three fixed-cap arrays that keep `SimState` a `Copy` struct (items, ink
+/// paths, the per-frame surf soup). Recomputed fresh every menu frame -- cheap, and this only runs
+/// while the menu is open, never on the `step()` hot path. Soup occupancy folds in from `cx.state.paths`
+/// alone (no new shell-side state plumbed through); if that stops being cheap, drop the term instead.
+fn world_size_chip(ui: &mut egui::Ui, cx: &MenuCtx) {
+    let kib = (sim::state_size_bytes(cx.state) + 512) / 1024; // round to nearest KiB
+    let items = cx.state.items.iter().filter(|it| it.active()).count();
+    let ink = cx.state.paths.iter().filter(|p| p.active()).count();
+    let soup = sim::body::Soup::collect(&cx.state.paths).surfs().len();
+    let text = format!(
+        "{kib} KiB · items {items}/{} · ink {ink}/{} · soup {soup}/{}",
+        sim::MAX_ITEMS,
+        sim::MAX_DRAWN,
+        sim::body::MAX_SURFS,
+    );
+    egui::Frame::NONE
+        .fill(egui::Color32::from_black_alpha(40))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).small().weak());
+        });
 }
 
 /// Condensed inline netplay status + shortcuts, shown on every page. A colored pill (fill = online/

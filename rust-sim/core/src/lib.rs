@@ -81,8 +81,12 @@ pub const DUMMY_R: f32 = 48.0; // body hurtbox radius (circle), scaled with the 
 /// this const; `Tune.shield_max` defaults to the same value and the regen clamp uses the Tune.
 pub const SHIELD_MAX: f32 = 60.0;
 
-/// Max simultaneous items+projectiles on screen (fixed so SimState stays Copy + checksums cheaply).
-pub const MAX_ITEMS: usize = 20;
+/// Max simultaneous items+projectiles on screen. Fixed-size (not a `Vec`): the rollback ring does a
+/// raw memcpy of `SimState` and `Mutable::get()` requires `Copy`, so every array here must stay a
+/// compile-time-sized field, not grow dynamically. 128 is "no limits" sized honestly, not literally
+/// unbounded. See plans/body-bus.md step 10 for the shell-side pressure warn that fires well before
+/// a match actually fills this.
+pub const MAX_ITEMS: usize = 128;
 
 /// Max fighters in one match. Fixed (not a `Vec`) so `SimState` stays `Copy` and rollback snapshots
 /// don't heap-allocate; `SimState::active` says how many of the slots are actually in play. 4 is the
@@ -96,6 +100,9 @@ pub const MAX_PLAYERS: usize = 4;
 pub struct SimState {
     pub fighters: [Fighter; MAX_PLAYERS],
     pub active: u8, // fighters[0..active] are live; the rest are dormant (not stepped, not drawn)
+    // serde's hand-rolled array impls only go up to len 32 (MAX_ITEMS=128 is past that); BigArray
+    // is the standard const-generic workaround, same wire shape (a fixed-length tuple) either way.
+    #[serde(with = "serde_big_array::BigArray")]
     pub items: [Item; MAX_ITEMS],
     pub paths: [InkPath; MAX_DRAWN], // drawn ink + baked stage strokes; same polyline primitive
     pub tick: u64,                   // global frame counter (drives item spawn cadence)
@@ -138,6 +145,14 @@ impl SimState {
             fx_head: 0,
         }
     }
+}
+
+/// Bytes `state` occupies on the wire under the crate's default bincode config -- the same
+/// zero-Options `bincode::serialize`/`serialized_size` calls `net`'s checksum/resume snapshot and
+/// `world::canon` already use (bincode 1.x default is fixint LE, stable), not a second config.
+/// Debug/UI only (the pause-menu world-size chip); never called from `step()`.
+pub fn state_size_bytes(s: &SimState) -> u64 {
+    bincode::serialized_size(s).expect("SimState always encodes")
 }
 
 /// Spawn position + facing for player `p` of `count`. Two players keep the historical 480/720 split
