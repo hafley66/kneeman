@@ -273,7 +273,11 @@ pub fn bake_ship() -> InkPath {
 // that emits these same points — never in the tick — so it can't break determinism. See the
 // `ink-paths` skill for the full architecture.
 pub const MAX_PATH_PTS: usize = 24; // points per path → up to MAX_PATH_PTS-1 segments
-pub const MAX_DRAWN: usize = 12; // simultaneous live paths (drawn ink + loaded stage strokes)
+pub const MAX_DRAWN: usize = 32; // simultaneous live paths (drawn ink + loaded stage strokes)
+                                 // (2026-07-04 "WAY more of everything": 12 -> 32. A 12-slot board
+                                 // starved the guns and ate landed tetris pieces. 48 blew the lobby
+                                 // harness's stack -- Event/Lobby carry SimState BY VALUE, so state
+                                 // size multiplies through every frame; box those to go bigger.)
 
 /// What one segment collides as. Computed ONCE at finalize by `classify` and cached on the path, so
 /// the per-tick collision read is O(segments) with no trig. Grabbability lives here: a `Ledge` is a
@@ -835,9 +839,14 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
                 }
                 let tool = n.items[holding as usize].tool;
                 {
-                    let Some(s) = n.paths.iter().position(|p| !p.active() && !p.drawing) else {
-                        continue; // no free path slot — drop the stroke
+                    // full board: shared eviction policy (board.rs) instead of silently
+                    // dropping the stroke -- the "gun sometimes doesn't emit" bug.
+                    let Some(s) = board::claim_stroke_slot(&n.paths) else {
+                        continue; // every slot untouchable — keep the ink, no stroke
                     };
+                    if n.paths[s].active() {
+                        n.paths[s] = InkPath::EMPTY; // evicted: clear the loser first
+                    }
                     let mut fresh = InkPath::EMPTY;
                     fresh.kind = tool;
                     fresh.props = t.strokes.get(n.items[holding as usize].stroke); // registry lookup by StrokeId
@@ -1455,6 +1464,7 @@ fn finalize_path(p: &mut InkPath) {
     classify(p);
 }
 
+pub(crate) mod board; // ink-board slot policy: free slot, else evict by age (permanents last)
 pub mod fixtures; // baked test fixtures: the wall pillar + the triangle-wave mover
 pub use fixtures::{
     bake_mover, bake_pillar, mover_pos, mover_step, MOVER_AMP, MOVER_HOME, MOVER_PERIOD,

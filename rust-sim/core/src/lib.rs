@@ -104,6 +104,7 @@ pub struct SimState {
     // is the standard const-generic workaround, same wire shape (a fixed-length tuple) either way.
     #[serde(with = "serde_big_array::BigArray")]
     pub items: [Item; MAX_ITEMS],
+    #[serde(with = "serde_big_array::BigArray")] // MAX_DRAWN=48 is past serde's len-32 impls too
     pub paths: [InkPath; MAX_DRAWN], // drawn ink + baked stage strokes; same polyline primitive
     pub tick: u64,                   // global frame counter (drives item spawn cadence)
     pub rng: u64, // deterministic LCG state (item spawn positions/kinds; rolls back with state)

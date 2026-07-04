@@ -99,6 +99,13 @@ contacts -> filters -> generic impulse solve -> overrides
 7. **Fracture pass.** Per-joint impulse magnitude (collide() output) vs
    StrokeProps.break_impulse -> split event -> connectivity (plans/lovers-ship.md).
    Event-driven only. First new SimState field of the arc (severed-joint state).
+   FIRST CUSTOMER (directed 2026-07-04): destructible tetrominoes. Strike a settled
+   piece past a damage threshold and line segments break off -- falling free or
+   exploding away as flying projectiles (they are 1..n-segment strokes, so a severed
+   run is just a new stroke claiming a slot via stage/board.rs, inheriting the launch
+   impulse + percent). Two channels per the meter doctrine: chip damage accumulates
+   toward the threshold (hp on the JOINT), a big enough single impulse severs
+   instantly. Below threshold, hits shake/launch the whole piece as today.
 
 Later, on top: leading-face ram box (momentum-scaled hit shapes from mass * velocity),
 structural gravity (support walk over the joint/pin edge set), Fighter.vel_launch

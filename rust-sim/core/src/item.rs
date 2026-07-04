@@ -522,21 +522,13 @@ pub(crate) fn fire_gun(
         // terrain. TetrisDropper is TetrisGun's sibling (items/tetris_drop.rs): same slot search,
         // same tetromino table, same settle/bake path below -- only the fire-time shape pick and
         // spawn geometry differ, branched right where they're used.
-        // A full board evicts the OLDEST settled player stroke (never a baked stage stroke, never
-        // ink mid-draw or in flight); if even that fails, keep the ammo — the shot never happened.
-        let slot = n
-            .paths
-            .iter()
-            .position(|p| !p.active() && !p.drawing)
-            .or_else(|| {
-                n.paths
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| p.active() && !p.drawing && !p.traveling() && p.owner >= 0)
-                    .min_by_key(|(_, p)| p.born[0])
-                    .map(|(i, _)| i)
-            });
-        let Some(slot) = slot else { return };
+        // A full board evicts by the shared policy (stage/board.rs): oldest settled EXPIRING
+        // player stroke first, permanent pieces only as the last resort (never a baked stage
+        // stroke, never ink mid-draw or in flight); if even that fails, keep the ammo — the
+        // shot never happened.
+        let Some(slot) = crate::stage::board::claim_stroke_slot(&n.paths) else {
+            return;
+        };
         let props = t.strokes.get(n.items[k].stroke);
         n.paths[slot] = if gun == ItemKind::TetrisDropper {
             // pure vertical drop, one piece-width ahead on the FACING side (not the aim stick --
