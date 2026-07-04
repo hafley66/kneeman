@@ -5,7 +5,7 @@
 //! three PNGs into ../screenshots/ as the committed proof.
 
 use egui_kittest::{kittest::Queryable as _, Harness};
-use egui_rsx_demo::{update, view, view_styled, view_xp, AppState, Msg};
+use egui_rsx_demo::{update, view, view_flex, view_styled, view_xp, AppState, Msg};
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -294,5 +294,73 @@ fn xp_window_scene() {
         img06.as_raw(),
         img08.as_raw(),
         "pressed state must differ from the initial raised render"
+    );
+}
+
+// --- Lab 4: flexbox layout (display: flex -> egui_flex) ---
+
+#[test]
+fn flex_layout() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 200.0))
+        .wgpu()
+        .build_ui(|ui| view_flex(ui));
+
+    let dir = screenshots_dir();
+
+    // egui_flex stores content sizes across frames, so let the layout settle before the proof
+    // render. Nested flex (a flex child that is itself display:flex) needs a couple extra passes
+    // to converge grow distribution through both depths.
+    for _ in 0..8 {
+        harness.run();
+    }
+    let img = harness.render().expect("render flex");
+    img.save(dir.join("09-flex-layout.png"))
+        .expect("save 09-flex-layout");
+
+    let header_fill = [0u8, 84, 227, 255]; // .header bg #0054e3
+    let fixed_fill = [216u8, 232, 255, 255]; // .fixed bg #d8e8ff
+    let grow_fill = [255u8, 247, 224, 255]; // .grow bg #fff7e0
+
+    // Assert 1: column-flex + default align-items: stretch makes `.header` span the FULL width.
+    // A header under Lab 2's plain Frame would size to its text; with flex stretch it must reach
+    // both viewport edges. Scan every row; pass if any row has header-blue touching both edges.
+    let pixels: Vec<_> = img.pixels().collect();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut spans_full_width = false;
+    for y in 0..h {
+        let row = &pixels[y * w..(y + 1) * w];
+        let left = row.iter().position(|p| p.0 == header_fill);
+        let right = row.iter().rposition(|p| p.0 == header_fill);
+        if let (Some(l), Some(r)) = (left, right) {
+            if l < 20 && r > w.saturating_sub(21) {
+                spans_full_width = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        spans_full_width,
+        "column-flex + stretch: .header (#0054e3) must span the full viewport width (reach both edges)"
+    );
+
+    // Assert 2: the content-row lays out both children side-by-side (row-flex). Both distinct
+    // fills must appear in substantial counts -- rules out the children collapsing or stacking.
+    let fixed_hits = img.pixels().filter(|p| p.0 == fixed_fill).count();
+    let grow_hits = img.pixels().filter(|p| p.0 == grow_fill).count();
+    assert!(
+        fixed_hits > 200,
+        "row-flex: .fixed (#d8e8ff) must render as a flex item; pixels = {fixed_hits}"
+    );
+    assert!(
+        grow_hits > 200,
+        "row-flex: .grow (#fff7e0) must render as a flex item; pixels = {grow_hits}"
+    );
+
+    // Assert 3: `flex-grow: 1` makes `.grow` fill the space the 100px `.fixed` leaves, so `.grow`
+    // is wider (more pixels) than `.fixed`. Proves grow actually consumed the slack.
+    assert!(
+        grow_hits > fixed_hits,
+        "flex-grow:1 must make .grow wider than .fixed (100px); grow={grow_hits} fixed={fixed_hits}"
     );
 }

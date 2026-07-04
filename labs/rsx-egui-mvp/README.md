@@ -175,6 +175,58 @@ it came from, so the translation is auditable line by line.
     `PointerMoved(center)` + `PointerButton { pressed: true }` (no release) and renders that frame,
     where `is_pointer_button_down_on()` is true and the sunken bevel paints.
 
+## Lab 4 — flexbox layout (`display: flex` → `egui_flex`)
+
+CSS flexbox via [`egui_flex`](https://crates.io/crates/egui_flex) (taffy under the hood). A `div`
+whose computed style has `display: flex` lowers to an `egui_flex::Flex` instead of a plain `Frame`;
+non-flex `div`s keep the Lab 1-3 `Frame` path byte-identical. The container's visual `Frame`
+(background/border/padding + Lab 3 gradient/shadow) wraps the `Flex`; each child becomes one flex
+item. Layout is runtime-resolved by egui_flex against the available rect, so unlike colors/strokes
+it is NOT baked as a literal — the baked part is the `Flex`/`FlexItem` builder configuration.
+
+Driven by `demo/flex.css`; the scene is `demo/src/lib.rs::view_flex`.
+
+| property | lowering |
+|---|---|
+| `display: flex` | the trigger; the `div` lowers to `egui_flex::Flex` instead of `Frame::group` |
+| `flex-direction: row \| column` (default `row`) | `Flex::direction(FlexDirection::{Horizontal,Vertical})` |
+| `gap: <px>` | `Flex::gap(vec2(px, px))` (one value → both axes) |
+| `width` / `height: <px> \| <%> \| auto` | `Flex::width/height(Size::Points/Percent)`. **Unset width defaults to `w_full()`** (fill available) to match CSS `display: flex → width: auto = fill`, and to give `flex-grow` slack (egui_flex defaults to `w_auto`/content-sized, which would leave no slack) |
+| `flex-grow: <n>` | `FlexItem::grow(n)` on the child item |
+| `flex: <grow> [<shrink> [<basis>]]` | shorthand; only `grow` is consumed (shrink/basis parsed but unused) |
+| `justify-content: flex-start/center/flex-end/space-between/space-around/space-evenly` | `Flex::justify(FlexJustify::..)` |
+| `align-items: flex-start/center/flex-end/stretch` (default `stretch`) | `Flex::align_items(FlexAlign::..)` |
+
+A flex-child `div`'s visual `Frame` goes on the `FlexItem::frame(...)` so egui_flex draws it AT
+the cell rect (which stretches with `align-items: stretch`). Wrapping the Frame INSIDE the
+`add_ui` closure would shrink to content and defeat the stretch. A flex-child `div` that is itself
+`display: flex` recurses via `Flex::add_flex` so its own layout runs (nested flex).
+
+### Gotchas hit in Lab 4
+
+22. **egui_flex 0.5.0 is the egui 0.33 line.** egui_flex tracks egui releases: 0.5.0→0.33,
+    0.6.0→0.34, 0.7.0→0.35. Pin `=0.5.0` for the lab's egui 0.33.3.
+23. **egui_flex defaults to `w_auto` (content-sized), not CSS's fill-available.** CSS `display: flex`
+    defaults `width: auto` to fill the containing block; egui_flex defaults to content-size, which
+    leaves `row.total_grow > 0` but `row.extra_space == 0`, so `flex-grow` distributes nothing. Fix:
+    default unset width to `w_full()` (`Size::Percent(1.0)`) in the macro; explicit `width` wins.
+24. **A flex child's `Frame` belongs on the item, not in the closure.** egui_flex draws
+    `FlexItem::frame(Frame)` at the cell rect (lib.rs:999 `let frame = item.frame.unwrap_or_default()`).
+    Putting the Frame inside `add_ui(.., |ui| Frame::show(ui, ..))` makes the Frame shrink to content
+    within the cell — the cell stretches but the child's background doesn't follow. Pass the Frame
+    via `item.frame(..)` and let the div's children draw inside the cell's content rect.
+25. **Nested flex recurses through `add_flex`.** A flex-child `div` that is itself `display: flex`
+    must lower via `Flex::add_flex(item.frame(..), inner_flex, |flex| { .. })`, NOT `add_ui` —
+    otherwise the child's own flex layout never runs and its grow/justify are silently dropped.
+26. **egui_flex stores item sizes across frames.** A layout with nested flex needs a few frames to
+    converge (measure frame N, lay out frame N+1, at each depth). The render test runs 8 frames
+    before the proof screenshot; a single `harness.run()` would show a half-laid-out frame.
+27. **MVP limits (documented).** A flex-child div's `box-shadow`/`gradient` (Lab 3) is dropped —
+    those paint passes need the `emit_element` Frame wrapper; only the flex *container* keeps them.
+    `flex-shrink`/`flex-basis` parse but are unused. `for`/`if` bodies become a single flex item
+    (the whole run draws into one cell); per-iteration items land in a later lab. `flex-wrap` and
+    multi-line layout are out of scope.
+
 ## Running
 
 ```
@@ -207,6 +259,7 @@ changed.
 | `screenshots/06-xp-window.png` | Lab 3 XP window: Luna blue vertical-gradient title bar, raised bevel `OK` button, etched groupbox |
 | `screenshots/07-xp-hover.png` | `OK` button hovered (fill lifts `#dfdfdf` → `#e8e8e0`) |
 | `screenshots/08-xp-pressed.png` | `OK` button held down → bevel inverts (sunken): light now bottom-right, dark top-left |
+| `screenshots/09-flex-layout.png` | Lab 4 flexbox: column-flex root, full-width header (stretch), row-flex toolbar, content-row with `.fixed` (100px) beside `.grow` (`flex-grow:1` fills the remainder) |
 
 `04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
 pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the
@@ -225,8 +278,9 @@ Exact-pinned because dioxus-rsx tracks dioxus internals and its AST churns betwe
 | `proc-macro2` | `=1.0.106` | dioxus-rsx also wants `span-locations`; cargo unifies |
 | `prettyplease` | `=0.2.37` | only for the `EGUI_RSX_DUMP` debug path |
 | `simplecss` | `=0.2.2` | CSS2 parse + selector matching + specificity (Lab 2); resvg/usvg's parser |
-| `egui` | `=0.35.0` | |
-| `egui_kittest` | `=0.35.0` | features `wgpu` + `snapshot` |
+| `egui` | `=0.33.3` | matches the game's shipped egui (vendored gdext-egui pins it); the macro's emitted APIs (`CornerRadius::ZERO`, `Stroke::NONE`, `Mesh::colored_vertex`, `is_pointer_button_down_on`) all exist in 0.33.3 |
+| `egui_kittest` | `=0.33.3` | features `wgpu` + `snapshot`; tracks the egui line |
+| `egui_flex` | `=0.5.0` | flexbox layout (Lab 4); 0.5.0 is the egui 0.33 line (0.6→0.34, 0.7→0.35) |
 | `image` | `=0.25.10` | save `RgbaImage` from `harness.render()` |
 
 ## Gotchas hit while building
@@ -324,9 +378,11 @@ Exact-pinned because dioxus-rsx tracks dioxus internals and its AST churns betwe
     `Frame` has shadows but the subset omits the property). No per-side border/padding (`Margin::same`
     / a single `Stroke` only). Label `background-color` via `RichText` tints only the text run's
     background, not a full-width bar — acceptable for the `.title` demo but not true block backgrounds.
-    Layout properties (width/height/flex) are out of scope (taffy is a later lab).
+    (Lab 4 lifts the layout-width limit for `display: flex` containers via egui_flex; plain `div`s
+    still size to content.)
 
 ## Out of scope (next labs)
 
-Components, focus handling, futures-signals holes, layout (width/flex/margin-collapsing → taffy),
-inheritance beyond direct color/font-size, `!important`, media queries, runtime restyle.
+Components, focus handling, futures-signals holes, `flex-wrap`/multi-line + per-iteration flex
+items for `for` loops, a flex-child div's Lab 3 box-shadow/gradient (needs the emit_element Frame
+wrapper), inheritance beyond direct color/font-size, `!important`, media queries, runtime restyle.

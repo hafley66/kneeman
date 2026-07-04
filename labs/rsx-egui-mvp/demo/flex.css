@@ -1,0 +1,14 @@
+/* Lab 4 flexbox stylesheet. `display: flex` triggers the egui_flex lowering (see expanded.rs).
+   The proof of correctness is structural: `.header` spans the full column width (column-flex
+   with default align-items: stretch), and `.content-row` lays out its children side-by-side
+   (row-flex) with the `.grow` item filling the space the `.fixed` item leaves. Colors are
+   chosen to be assert-friendly (distinct, flat fills). */
+
+.flex-root   { display: flex; flex-direction: column; gap: 8px; padding: 8px; background-color: #ece9d8; border: 1px solid #777777; border-radius: 4px; }
+.header      { background-color: #0054e3; color: #ffffff; padding: 6px; font-size: 14px; }
+.toolbar     { display: flex; flex-direction: row; gap: 8px; padding: 6px; background-color: #f0f0ea; }
+.content-row { display: flex; flex-direction: row; gap: 8px; padding: 6px; background-color: #ffffff; }
+.fixed       { width: 100px; padding: 6px; background-color: #d8e8ff; border: 1px solid #4080c0; }
+.grow        { flex-grow: 1; padding: 6px; background-color: #fff7e0; border: 1px solid #d0c060; }
+label        { color: #222222; }
+button       { background-color: #f0f0ea; color: #222222; border-radius: 3px; }

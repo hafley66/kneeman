@@ -85,3 +85,25 @@ pub fn view_xp(ui: &mut egui::Ui) {
         }
     }
 }
+
+/// Flexbox layout scene (Lab 4). A column-flex root (`.flex-root`) holds a full-width header
+/// (column-flex + default `align-items: stretch` makes it span the cross axis), a row-flex
+/// toolbar, and a content-row where `.fixed` (100px) sits beside `.grow` (`flex-grow: 1` fills
+/// the remainder). Driven by `demo/flex.css`; `display: flex` lowers to `egui_flex::Flex`.
+pub fn view_flex(ui: &mut egui::Ui) {
+    egui_rsx! {
+        stylesheet: "flex.css",
+        div { class: "flex-root",
+            div { class: "header", label { "flex: column -> row -> grow" } }
+            div { class: "toolbar",
+                button { "Cut" }
+                button { "Copy" }
+                button { "Paste" }
+            }
+            div { class: "content-row",
+                div { class: "fixed", label { "fixed 100px" } }
+                div { class: "grow",  label { "grows to fill" } }
+            }
+        }
+    }
+}

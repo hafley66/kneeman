@@ -218,6 +218,10 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
                     });
                 };
             };
+            // Lab 4: `display: flex` lowers to egui_flex instead of a plain Frame.
+            if s.base.display_flex {
+                return emit_flex(el, s, ctx);
+            }
             let frame = container_frame(&s.base);
             let (inset, outset, reasons) = split_shadow(&s.base.box_shadow);
             let has_gradient = s.base.gradient.is_some();
@@ -269,6 +273,156 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
             quote_spanned! { el.name.span() => compile_error!(#msg); }
         }
     }
+}
+
+// Lab 4: lower a `display: flex` div to an `egui_flex::Flex`. The container's visual Frame
+// (background/border/padding from Lab 2 + gradient/shadow from Lab 3) wraps the Flex; each
+// child becomes one flex item via `add_ui`. Layout is runtime-resolved by egui_flex against
+// the available rect, so it can't be baked as a literal the way colors/strokes are.
+fn emit_flex(el: &Element, s: &ElemStyles, ctx: &StyleCtx) -> TokenStream2 {
+    let class = class_markers(el);
+    let children = emit_flex_children(&el.children, ctx);
+    let frame = container_frame(&s.base);
+    let flex = build_flex(&s.base);
+
+    // Reuse the Lab 3 gradient/outset paint-behind + inset bevel machinery. The flex layout
+    // sits inside the Frame, so the Frame's rect is still the paint target for both.
+    let (inset, outset, reasons) = split_shadow(&s.base.box_shadow);
+    let has_gradient = s.base.gradient.is_some();
+    let need_behind = has_gradient || !outset.is_empty();
+    let reserve = if need_behind {
+        quote! { let __bg = ui.painter().add(egui::Shape::Noop); }
+    } else {
+        quote! {}
+    };
+    let behind = if need_behind {
+        behind_mesh(&s.base.gradient, &outset)
+    } else {
+        quote! {}
+    };
+    let inset_paint = bevel_calls(&inset);
+    let unsupported = inert_bindings(&reasons);
+
+    quote! {
+        {
+            #reserve
+            let __ir = #frame.show(ui, |ui| {
+                #class
+                #flex.show(ui, |__flex| {
+                    #children
+                });
+            });
+            let __r = __ir.response.rect;
+            #behind
+            #inset_paint
+            #unsupported
+        }
+    }
+}
+
+// Build the `egui_flex::Flex` container from the baked layout props. Every value is a literal.
+fn build_flex(s: &ComputedStyle) -> TokenStream2 {
+    let mut f = quote! { egui_flex::Flex::new() };
+    if s.flex_column {
+        f = quote! { #f.direction(egui_flex::FlexDirection::Vertical) };
+    }
+    if let Some(g) = s.gap {
+        f = quote! { #f.gap(egui::vec2(#g, #g)) };
+    }
+    // CSS `display: flex` defaults `width: auto` to fill the available width (block-level).
+    // egui_flex defaults to `w_auto` (content-sized) which leaves no slack for flex-grow, so an
+    // unset width defaults to `w_full()` to match CSS. Explicit width (points/percent) wins.
+    match s.width {
+        Some(Len::Points(p)) => f = quote! { #f.width(egui_flex::Size::Points(#p)) },
+        Some(Len::Percent(p)) => f = quote! { #f.width(egui_flex::Size::Percent(#p)) },
+        None => f = quote! { #f.w_full() },
+    }
+    if let Some(l) = s.height {
+        f = match l {
+            Len::Points(p) => quote! { #f.height(egui_flex::Size::Points(#p)) },
+            Len::Percent(p) => quote! { #f.height(egui_flex::Size::Percent(#p)) },
+        };
+    }
+    if let Some(j) = s.justify {
+        let tok = match j {
+            FlexJustify::Start => quote! { egui_flex::FlexJustify::Start },
+            FlexJustify::End => quote! { egui_flex::FlexJustify::End },
+            FlexJustify::Center => quote! { egui_flex::FlexJustify::Center },
+            FlexJustify::SpaceBetween => quote! { egui_flex::FlexJustify::SpaceBetween },
+            FlexJustify::SpaceAround => quote! { egui_flex::FlexJustify::SpaceAround },
+            FlexJustify::SpaceEvenly => quote! { egui_flex::FlexJustify::SpaceEvenly },
+        };
+        f = quote! { #f.justify(#tok) };
+    }
+    if let Some(a) = s.align {
+        let tok = match a {
+            FlexAlign::Start => quote! { egui_flex::FlexAlign::Start },
+            FlexAlign::End => quote! { egui_flex::FlexAlign::End },
+            FlexAlign::Center => quote! { egui_flex::FlexAlign::Center },
+            FlexAlign::Stretch => quote! { egui_flex::FlexAlign::Stretch },
+        };
+        f = quote! { #f.align_items(#tok) };
+    }
+    f
+}
+
+// Emit each child of a flex container. The egui_flex-idiomatic shape: a `div` child's visual
+// Frame (bg/border/padding) goes on `FlexItem::frame(...)` so egui_flex draws it AT the cell
+// rect, which stretches with `align-items: stretch`. Wrapping the Frame INSIDE the closure would
+// shrink to content and defeat the stretch.
+//
+// A `div` child that is itself `display: flex` recurses via `add_flex` so its own flex layout
+// runs (nested flex). Otherwise its children draw inside the cell's content rect via `add_ui`.
+//
+// MVP limits: (1) a flex-child div's box-shadow/gradient (Lab 3) is dropped here -- those paint
+// passes need the emit_element Frame wrapper; the container keeps them. (2) for-loops/if-chains
+// become a single item (the whole run draws into one cell).
+fn emit_flex_children(children: &[BodyNode], ctx: &StyleCtx) -> TokenStream2 {
+    let mut out = TokenStream2::new();
+    for child in children {
+        match child {
+            BodyNode::Element(el) if element_name(el) == "div" => {
+                let styled = ctx.get(el);
+                let mut item = match styled {
+                    Some(s) => {
+                        let f = container_frame(&s.base);
+                        quote! { egui_flex::item().frame(#f) }
+                    }
+                    None => quote! { egui_flex::item() },
+                };
+                if let Some(s) = styled {
+                    if let Some(g) = s.base.flex_grow {
+                        item = quote! { #item.grow(#g) };
+                    }
+                }
+                let nested_flex = styled.map(|s| s.base.display_flex).unwrap_or(false);
+                if nested_flex {
+                    let s = styled.expect("display_flex implies styled");
+                    let inner = build_flex(&s.base);
+                    let kids = emit_flex_children(&el.children, ctx);
+                    out.extend(quote! {
+                        __flex.add_flex(#item, #inner, |__flex| { #kids });
+                    });
+                } else {
+                    let class = class_markers(el);
+                    let kids = emit_roots(&el.children, ctx);
+                    out.extend(quote! {
+                        __flex.add_ui(#item, |ui| {
+                            #class
+                            #kids
+                        });
+                    });
+                }
+            }
+            other => {
+                let body = emit_node(other, ctx);
+                out.extend(quote! {
+                    __flex.add_ui(egui_flex::item(), |ui| { #body });
+                });
+            }
+        }
+    }
+    out
 }
 
 fn emit_label(el: &Element, styled: Option<&ElemStyles>) -> TokenStream2 {
@@ -669,6 +823,41 @@ struct ComputedStyle {
     // Lab 3. `None` = property absent (inherit prior cascade); `Some(vec![])` = explicit `none`.
     box_shadow: Option<Vec<ShadowLayer>>,
     gradient: Option<Gradient>,
+    // Lab 4: flexbox layout. Only `base` carries these (layout does not vary on :hover/:active).
+    // `display_flex` is the trigger; the rest are read only when it is true.
+    display_flex: bool,
+    flex_column: bool, // false (default) = row; true = column
+    gap: Option<f32>,
+    width: Option<Len>,
+    height: Option<Len>,
+    flex_grow: Option<f32>,
+    justify: Option<FlexJustify>,
+    align: Option<FlexAlign>,
+}
+
+// Lab 4 length: points or percent of the available main/cross size. `auto` parses to `None`.
+#[derive(Clone, Copy, PartialEq)]
+enum Len {
+    Points(f32),
+    Percent(f32),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FlexJustify {
+    Start,
+    End,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FlexAlign {
+    Start,
+    End,
+    Center,
+    Stretch,
 }
 
 // One CSS `box-shadow` layer: `[inset] <ox> <oy> [blur] [spread] <color>`. XP/98 bevels are all
@@ -940,8 +1129,79 @@ fn apply(st: &mut ComputedStyle, name: &str, value: &str) {
                 st.font_size = Some(px);
             }
         }
+        // Lab 4: flexbox layout. `display: flex` is the trigger to lower via egui_flex.
+        "display" => {
+            if value.trim() == "flex" {
+                st.display_flex = true;
+            }
+        }
+        "flex-direction" => {
+            st.flex_column = matches!(value.trim(), "column" | "column-reverse");
+        }
+        "flex-flow" | "flex-wrap" => {
+            // Parsed but unused: wrapping/multi-line flex is out of Lab 4 scope (single line only).
+        }
+        "gap" => {
+            // `gap: <row-gap> [col-gap]`; we apply one value to both axes. Multi-value collapses.
+            if let Some(px) = parse_px(value.split_whitespace().next().unwrap_or(value)) {
+                st.gap = Some(px);
+            }
+        }
+        "width" => {
+            if let Some(l) = parse_len(value) {
+                st.width = Some(l);
+            }
+        }
+        "height" => {
+            if let Some(l) = parse_len(value) {
+                st.height = Some(l);
+            }
+        }
+        "flex-grow" => {
+            if let Ok(n) = value.trim().parse::<f32>() {
+                st.flex_grow = Some(n);
+            }
+        }
+        "flex" => {
+            // `flex: <grow> <shrink> <basis>` shorthand. Only `grow` is consumed (Lab 4 subset).
+            if let Some(first) = value.split_whitespace().next() {
+                if let Ok(n) = first.parse::<f32>() {
+                    st.flex_grow = Some(n);
+                }
+            }
+        }
+        "justify-content" => {
+            st.justify = match value.trim() {
+                "flex-start" | "start" => Some(FlexJustify::Start),
+                "flex-end" | "end" => Some(FlexJustify::End),
+                "center" => Some(FlexJustify::Center),
+                "space-between" => Some(FlexJustify::SpaceBetween),
+                "space-around" => Some(FlexJustify::SpaceAround),
+                "space-evenly" => Some(FlexJustify::SpaceEvenly),
+                _ => None,
+            };
+        }
+        "align-items" => {
+            st.align = match value.trim() {
+                "flex-start" | "start" => Some(FlexAlign::Start),
+                "flex-end" | "end" => Some(FlexAlign::End),
+                "center" => Some(FlexAlign::Center),
+                "stretch" => Some(FlexAlign::Stretch),
+                _ => None,
+            };
+        }
         _ => {}
     }
+}
+
+// Lab 4: `<px>` -> Len::Points, `<%>` -> Len::Percent (0.0..=1.0). `auto`/anything else -> None.
+fn parse_len(s: &str) -> Option<Len> {
+    let s = s.trim();
+    if let Some(num) = s.strip_suffix('%') {
+        let p = num.trim().parse::<f32>().ok()?;
+        return Some(Len::Percent(p / 100.0));
+    }
+    parse_px(s).map(Len::Points)
 }
 
 // `#rgb`, `#rrggbb`, `#rrggbbaa`, or one of the named colors xp.css uses. Alpha defaults to 255.

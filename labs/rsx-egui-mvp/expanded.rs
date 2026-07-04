@@ -1073,3 +1073,389 @@ fn view_xp(ui: &mut egui::Ui) {
             );
     }
 }
+
+fn view_styled(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
+    {
+        let __ir = egui::Frame::new()
+            .fill(egui::Color32::from_rgba_unmultiplied(236u8, 233u8, 216u8, 255u8))
+            .stroke(
+                egui::Stroke::new(
+                    1f32,
+                    egui::Color32::from_rgba_unmultiplied(119u8, 119u8, 119u8, 255u8),
+                ),
+            )
+            .corner_radius(egui::CornerRadius::same(4u8))
+            .inner_margin(egui::Margin::same(8i8))
+            .show(
+                ui,
+                |ui| {
+                    let _egui_rsx_class = "flex-root";
+                    egui_flex::Flex::new()
+                        .direction(egui_flex::FlexDirection::Vertical)
+                        .gap(egui::vec2(8f32, 8f32))
+                        .w_full()
+                        .show(
+                            ui,
+                            |__flex| {
+                                __flex
+                                    .add_ui(
+                                        egui_flex::item()
+                                            .frame(
+                                                egui::Frame::new()
+                                                    .fill(
+                                                        egui::Color32::from_rgba_unmultiplied(
+                                                            0u8,
+                                                            84u8,
+                                                            227u8,
+                                                            255u8,
+                                                        ),
+                                                    )
+                                                    .inner_margin(egui::Margin::same(6i8)),
+                                            ),
+                                        |ui| {
+                                            let _egui_rsx_class = "header";
+                                            ui.label(
+                                                egui::RichText::new("flex: column -> row -> grow")
+                                                    .color(
+                                                        egui::Color32::from_rgba_unmultiplied(
+                                                            34u8,
+                                                            34u8,
+                                                            34u8,
+                                                            255u8,
+                                                        ),
+                                                    ),
+                                            );
+                                        },
+                                    );
+                                __flex
+                                    .add_flex(
+                                        egui_flex::item()
+                                            .frame(
+                                                egui::Frame::new()
+                                                    .fill(
+                                                        egui::Color32::from_rgba_unmultiplied(
+                                                            240u8,
+                                                            240u8,
+                                                            234u8,
+                                                            255u8,
+                                                        ),
+                                                    )
+                                                    .inner_margin(egui::Margin::same(6i8)),
+                                            ),
+                                        egui_flex::Flex::new().gap(egui::vec2(8f32, 8f32)).w_full(),
+                                        |__flex| {
+                                            __flex
+                                                .add_ui(
+                                                    egui_flex::item(),
+                                                    |ui| {
+                                                        {
+                                                            let __prev_visuals = ui.visuals().clone();
+                                                            ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            let __resp = ui
+                                                                .button(
+                                                                    egui::RichText::new("Cut")
+                                                                        .color(
+                                                                            egui::Color32::from_rgba_unmultiplied(
+                                                                                34u8,
+                                                                                34u8,
+                                                                                34u8,
+                                                                                255u8,
+                                                                            ),
+                                                                        ),
+                                                                );
+                                                            let _ = __resp;
+                                                            *ui.visuals_mut() = __prev_visuals;
+                                                        }
+                                                    },
+                                                );
+                                            __flex
+                                                .add_ui(
+                                                    egui_flex::item(),
+                                                    |ui| {
+                                                        {
+                                                            let __prev_visuals = ui.visuals().clone();
+                                                            ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            let __resp = ui
+                                                                .button(
+                                                                    egui::RichText::new("Copy")
+                                                                        .color(
+                                                                            egui::Color32::from_rgba_unmultiplied(
+                                                                                34u8,
+                                                                                34u8,
+                                                                                34u8,
+                                                                                255u8,
+                                                                            ),
+                                                                        ),
+                                                                );
+                                                            let _ = __resp;
+                                                            *ui.visuals_mut() = __prev_visuals;
+                                                        }
+                                                    },
+                                                );
+                                            __flex
+                                                .add_ui(
+                                                    egui_flex::item(),
+                                                    |ui| {
+                                                        {
+                                                            let __prev_visuals = ui.visuals().clone();
+                                                            ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.inactive.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(
+                                                                3u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.weak_bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            ui.visuals_mut().widgets.active.bg_fill = egui::Color32::from_rgba_unmultiplied(
+                                                                240u8,
+                                                                240u8,
+                                                                234u8,
+                                                                255u8,
+                                                            );
+                                                            let __resp = ui
+                                                                .button(
+                                                                    egui::RichText::new("Paste")
+                                                                        .color(
+                                                                            egui::Color32::from_rgba_unmultiplied(
+                                                                                34u8,
+                                                                                34u8,
+                                                                                34u8,
+                                                                                255u8,
+                                                                            ),
+                                                                        ),
+                                                                );
+                                                            let _ = __resp;
+                                                            *ui.visuals_mut() = __prev_visuals;
+                                                        }
+                                                    },
+                                                );
+                                        },
+                                    );
+                                __flex
+                                    .add_flex(
+                                        egui_flex::item()
+                                            .frame(
+                                                egui::Frame::new()
+                                                    .fill(
+                                                        egui::Color32::from_rgba_unmultiplied(
+                                                            255u8,
+                                                            255u8,
+                                                            255u8,
+                                                            255u8,
+                                                        ),
+                                                    )
+                                                    .inner_margin(egui::Margin::same(6i8)),
+                                            ),
+                                        egui_flex::Flex::new().gap(egui::vec2(8f32, 8f32)).w_full(),
+                                        |__flex| {
+                                            __flex
+                                                .add_ui(
+                                                    egui_flex::item()
+                                                        .frame(
+                                                            egui::Frame::new()
+                                                                .fill(
+                                                                    egui::Color32::from_rgba_unmultiplied(
+                                                                        216u8,
+                                                                        232u8,
+                                                                        255u8,
+                                                                        255u8,
+                                                                    ),
+                                                                )
+                                                                .stroke(
+                                                                    egui::Stroke::new(
+                                                                        1f32,
+                                                                        egui::Color32::from_rgba_unmultiplied(
+                                                                            64u8,
+                                                                            128u8,
+                                                                            192u8,
+                                                                            255u8,
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .inner_margin(egui::Margin::same(6i8)),
+                                                        ),
+                                                    |ui| {
+                                                        let _egui_rsx_class = "fixed";
+                                                        ui.label(
+                                                            egui::RichText::new("fixed 100px")
+                                                                .color(
+                                                                    egui::Color32::from_rgba_unmultiplied(
+                                                                        34u8,
+                                                                        34u8,
+                                                                        34u8,
+                                                                        255u8,
+                                                                    ),
+                                                                ),
+                                                        );
+                                                    },
+                                                );
+                                            __flex
+                                                .add_ui(
+                                                    egui_flex::item()
+                                                        .frame(
+                                                            egui::Frame::new()
+                                                                .fill(
+                                                                    egui::Color32::from_rgba_unmultiplied(
+                                                                        255u8,
+                                                                        247u8,
+                                                                        224u8,
+                                                                        255u8,
+                                                                    ),
+                                                                )
+                                                                .stroke(
+                                                                    egui::Stroke::new(
+                                                                        1f32,
+                                                                        egui::Color32::from_rgba_unmultiplied(
+                                                                            208u8,
+                                                                            192u8,
+                                                                            96u8,
+                                                                            255u8,
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .inner_margin(egui::Margin::same(6i8)),
+                                                        )
+                                                        .grow(1f32),
+                                                    |ui| {
+                                                        let _egui_rsx_class = "grow";
+                                                        ui.label(
+                                                            egui::RichText::new("grows to fill")
+                                                                .color(
+                                                                    egui::Color32::from_rgba_unmultiplied(
+                                                                        34u8,
+                                                                        34u8,
+                                                                        34u8,
+                                                                        255u8,
+                                                                    ),
+                                                                ),
+                                                        );
+                                                    },
+                                                );
+                                        },
+                                    );
+                            },
+                        );
+                },
+            );
+        let __r = __ir.response.rect;
+    }
+}

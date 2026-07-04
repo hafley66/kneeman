@@ -7,6 +7,9 @@ publish = false
 [dependencies]
 egui = "=0.33.3"
 egui-rsx-macro = { path = "../macro" }
+# Lab 4: flexbox layout. `display: flex` containers lower to egui_flex::Flex calls.
+# 0.5.0 is the release line pinned to egui 0.33 (0.6->0.34, 0.7->0.35).
+egui_flex = "=0.5.0"
 
 [dev-dependencies]
 # wgpu -> Metal headless renderer on this mac; snapshot -> image/png plumbing.
