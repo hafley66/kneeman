@@ -95,8 +95,9 @@ mod session;
 mod touch;
 
 use touch::{
-    quad_at, QUADS, TOUCH_BTNS, TOUCH_DIAMOND, TOUCH_FINGER, TOUCH_ORIGIN, TOUCH_STICK,
-    TOUCH_STICK_RAD, TOUCH_STICK_ZONE_X,
+    quad_at, QUADS, TOUCH_BTNS, TOUCH_CSTICK, TOUCH_CSTICK_FINGER, TOUCH_CSTICK_ORIGIN,
+    TOUCH_CSTICK_RAD, TOUCH_DIAMOND, TOUCH_FINGER, TOUCH_ORIGIN, TOUCH_STICK, TOUCH_STICK_RAD,
+    TOUCH_STICK_ZONE_X,
 };
 
 /// Owns the BehaviorSubjects (state + tune). Each tick: sample input -> pure step ->
@@ -132,6 +133,8 @@ pub struct KneeMan {
     cam: Option<Gd<Camera2D>>, // sibling Camera2D, tracked to fit both fighters each frame
     stick_base: Option<Gd<Panel>>, // touch stick ring (follows the active finger origin)
     stick_knob: Option<Gd<Panel>>, // touch stick knob (offset by the current tilt)
+    cstick_base: Option<Gd<Panel>>, // touch c-stick ring (yellow; parked by the diamond until grabbed)
+    cstick_knob: Option<Gd<Panel>>, // touch c-stick nub (offset by the current tilt)
     quad_polys: Vec<Gd<Polygon2D>>, // 4 diamond wedge fills (indexed by Dir: Top,Left,Right,Bottom)
     quad_labels: Vec<Gd<Label>>, // wedge letter labels (same order)
     shorthop_panel: Option<Gd<Panel>>, // rectangle under the bottom tip
@@ -212,6 +215,8 @@ impl INode2D for KneeMan {
             cam: None,
             stick_base: None,
             stick_knob: None,
+            cstick_base: None,
+            cstick_knob: None,
             quad_polys: Vec::new(),
             quad_labels: Vec::new(),
             shorthop_panel: None,
@@ -607,6 +612,12 @@ impl INode2D for KneeMan {
                     TOUCH_FINGER.set(finger);
                     TOUCH_ORIGIN.set((pos.x, pos.y));
                     TOUCH_STICK.set((0.0, 0.0));
+                } else if TOUCH_CSTICK_FINGER.get() < 0 && pos.x >= TOUCH_STICK_ZONE_X.get() {
+                    // right-side touch that missed every button: the floating c-stick, wherever
+                    // the thumb landed (mirror of the move stick's left-side claim above)
+                    TOUCH_CSTICK_FINGER.set(finger);
+                    TOUCH_CSTICK_ORIGIN.set((pos.x, pos.y));
+                    TOUCH_CSTICK.set((0.0, 0.0));
                 }
             }
             // Finger up: drop any wedge this finger held, and free the stick if it owned it.
@@ -625,6 +636,10 @@ impl INode2D for KneeMan {
                     TOUCH_FINGER.set(-1);
                     TOUCH_STICK.set((0.0, 0.0));
                 }
+                if TOUCH_CSTICK_FINGER.get() == finger {
+                    TOUCH_CSTICK_FINGER.set(-1);
+                    TOUCH_CSTICK.set((0.0, 0.0)); // snap-back: release IS the smash-flick reset
+                }
             }
             // Finger drag: if it owns the stick, update the tilt from its travel off the origin.
             Touch::Drag { finger, pos } => {
@@ -634,6 +649,12 @@ impl INode2D for KneeMan {
                     let sx = ((pos.x - ox) / rad).clamp(-1.0, 1.0);
                     let sy = ((pos.y - oy) / rad).clamp(-1.0, 1.0);
                     TOUCH_STICK.set((sx, sy));
+                } else if finger == TOUCH_CSTICK_FINGER.get() {
+                    let (ox, oy) = TOUCH_CSTICK_ORIGIN.get();
+                    let rad = TOUCH_CSTICK_RAD.get();
+                    let sx = ((pos.x - ox) / rad).clamp(-1.0, 1.0);
+                    let sy = ((pos.y - oy) / rad).clamp(-1.0, 1.0);
+                    TOUCH_CSTICK.set((sx, sy));
                 }
             }
         }

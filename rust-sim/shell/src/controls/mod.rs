@@ -286,8 +286,9 @@ pub fn number_key_edges(prev: &mut [bool; 10]) -> Vec<usize> {
 }
 
 /// Read every game action for the local player into the sim's semantic [`InputFrame`]. `touch_stick`
-/// is the on-screen stick's (x, y) in [-1, 1] (the mobile UI owns that widget; we just merge it in).
-pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
+/// and `touch_cstick` are the on-screen sticks' (x, y) in [-1, 1] (the mobile UI owns those
+/// widgets; we just merge them in).
+pub fn poll(touch_stick: (f32, f32), touch_cstick: (f32, f32)) -> InputFrame {
     let mut input = Input::singleton();
     // Keyboard movement: WASD, bound to the `move_*` actions in project.godot (NOT the built-in
     // `ui_*` actions -- those stay on the arrows so menu navigation is untouched).
@@ -357,6 +358,13 @@ pub fn poll(touch_stick: (f32, f32)) -> InputFrame {
     }
     if tsy > 0.4 {
         pad_down = true;
+    }
+    // On-screen touch c-stick: same lowest-priority fill as the move stick above (keyboard arrows,
+    // then the pad's right stick, already claimed c_x/c_y if live).
+    let (tcx, tcy) = touch_cstick;
+    if c_x == 0.0 && c_y == 0.0 && (tcx * tcx + tcy * tcy).sqrt() > STICK_DEADZONE {
+        c_x = tcx;
+        c_y = tcy;
     }
     // Keyboard "down" (fast-fall / crouch / soft-platform drop): folded from the merged move axis
     // (S) instead of a dedicated `ui_down` alias, so it works the same whichever device set aim_y --

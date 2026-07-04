@@ -101,6 +101,15 @@ pub(super) fn handle_signal(k: &mut KneeMan, text: &GString) {
                 let handle = opt_int(&d, "handle");
                 let count = opt_int(&d, "count");
                 let (handle, count) = rtc::resolve_matched(handle, count, role);
+                // Reconnect re-pair: keep the pre-drop handle/role, whatever re-dial order the
+                // relay saw -- see `resolve_rematched`'s doc for the mid-match player-swap this
+                // prevents.
+                let (handle, role) = rtc::resolve_rematched(
+                    k.phase == Phase::Reconnecting,
+                    count,
+                    k.local_handle,
+                    (handle, role),
+                );
                 k.local_handle = handle;
                 k.party_count = count;
                 crate::analytics::log(

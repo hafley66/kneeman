@@ -292,6 +292,26 @@ pub fn resolve_matched(handle: Option<i64>, count: Option<i64>, role: Role) -> (
     (h, k)
 }
 
+/// Mid-match reconnect re-pair (k==2): the relay assigns handle 0 to whichever peer's socket
+/// re-dialed the private room FIRST (`join_party` is raw join order), so a transport blip could
+/// SWAP the pair's handles -- and with the resume snapshot keeping every fighter in its old slot,
+/// each player came back driving the OTHER character. Keep the pre-drop handle instead; both
+/// peers apply this, so the offer/answer + resume/tune duties stay a consistent host/guest pair.
+/// A fresh match (or the k>2 path, which never reconnects -- it aborts) takes the relay's word.
+pub fn resolve_rematched(
+    reconnecting: bool,
+    count: usize,
+    prev_handle: usize,
+    fresh: (usize, Role),
+) -> (usize, Role) {
+    if reconnecting && count <= 2 {
+        let role = if prev_handle == 0 { Role::Host } else { Role::Guest };
+        (prev_handle, role)
+    } else {
+        fresh
+    }
+}
+
 /// Pair initiator rule (WIRE PROTOCOL v2 #3): for the unordered pair `(local, peer)`, the LOWER
 /// handle creates the offer; the higher one waits for it. Callers never invoke this with
 /// `local == peer` (no self-connection), so a tie can't arise in practice.
@@ -364,6 +384,39 @@ mod tests {
     fn resolve_matched_negative_sentinel_also_falls_back() {
         // Call sites read absent fields via `dget_int_or(d, key, -1)`; -1 must mean "absent" too.
         assert_eq!(resolve_matched(Some(-1), Some(-1), Role::Guest), (1, 2));
+    }
+
+    #[test]
+    fn rematch_keeps_the_predrop_handle_whatever_redial_order_said() {
+        // The mid-match player swap: old guest (handle 1) re-dialed first, relay crowned it
+        // host/0 -- the reconnect override hands its old identity back. Both sides of the swap:
+        assert_eq!(
+            resolve_rematched(true, 2, 1, (0, Role::Host)),
+            (1, Role::Guest)
+        );
+        assert_eq!(
+            resolve_rematched(true, 2, 0, (1, Role::Guest)),
+            (0, Role::Host)
+        );
+        // ...and a lucky re-dial order that already matches is a no-op.
+        assert_eq!(
+            resolve_rematched(true, 2, 0, (0, Role::Host)),
+            (0, Role::Host)
+        );
+    }
+
+    #[test]
+    fn fresh_match_takes_the_relays_assignment() {
+        // Not reconnecting: the stale prev_handle (whatever a past session left behind) is ignored.
+        assert_eq!(
+            resolve_rematched(false, 2, 1, (0, Role::Host)),
+            (0, Role::Host)
+        );
+        // k>2 never reconnects (abort_party punts), so even a Reconnecting flag defers to the relay.
+        assert_eq!(
+            resolve_rematched(true, 4, 1, (2, Role::Guest)),
+            (2, Role::Guest)
+        );
     }
 
     #[test]

@@ -64,6 +64,8 @@ pub(super) struct TouchLayout {
     pub(super) stick_center: Vector2,
     pub(super) stick_radius: f32,
     pub(super) stick_zone_x: f32, // touches with screen-x below this (left side) grab the stick
+    pub(super) cstick_park: Vector2, // where the idle c-stick visual sits (left of the diamond)
+    pub(super) cstick_radius: f32, // full-tilt throw distance -- smaller than the move stick (flicks)
 }
 
 /// Which wedge a screen point falls in, or None if outside the diamond. Matches the Polygon2D tiling
@@ -160,6 +162,11 @@ pub(super) fn touch_layout(view: Vector2) -> TouchLayout {
         stick_center: Vector2::new(side + stick_radius, cy), // stick hugs the left edge, mirror of the diamond
         stick_radius,
         stick_zone_x: view.x * 0.46,
+        // parked just left of the diamond's left tip, dropped toward the bottom tip -- the GC
+        // c-stick's below-left-of-the-face-buttons spot. It FLOATS like the move stick: any
+        // right-side touch that misses the buttons grabs it wherever the thumb lands.
+        cstick_park: Vector2::new(cx - radius - u * 1.2, cy + radius * 0.55),
+        cstick_radius: u * 1.0, // tighter throw than the move stick: a smash is a flick, not a cruise
     }
 }
 
@@ -199,6 +206,14 @@ thread_local! {
     pub(super) static TOUCH_DIAMOND: std::cell::Cell<Option<TouchLayout>> =
         const { std::cell::Cell::new(None) };
     pub(super) static TOUCH_STICK_ZONE_X: std::cell::Cell<f32> = const { std::cell::Cell::new(736.0) };
+    /// C-stick output in [-1,1] per axis (drives `cx`/`cy`: smash flicks + helm aim), written by the
+    /// touch handler, read by `sample_input` -- the right-thumb mirror of TOUCH_STICK.
+    pub(super) static TOUCH_CSTICK: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// Finger index that owns the c-stick (-1 = none) + its screen origin for floating-stick math.
+    pub(super) static TOUCH_CSTICK_FINGER: std::cell::Cell<i64> = const { std::cell::Cell::new(-1) };
+    pub(super) static TOUCH_CSTICK_ORIGIN: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// Full-tilt throw distance for the c-stick in px (scales with viewport; set each frame).
+    pub(super) static TOUCH_CSTICK_RAD: std::cell::Cell<f32> = const { std::cell::Cell::new(60.0) };
 }
 
 impl KneeMan {
@@ -234,6 +249,23 @@ impl KneeMan {
         layer.add_child(&knob);
         self.stick_base = Some(base);
         self.stick_knob = Some(knob);
+
+        // Floating c-stick: GameCube-yellow ring + nub, parked below-left of the diamond until a
+        // right-side touch that misses the buttons grabs it. Drives cx/cy (smash flicks, helm aim).
+        let cbase = circle_panel(
+            80.0,
+            Color::from_rgba(0.35, 0.30, 0.08, 0.32),
+            Color::from_rgba(0.95, 0.85, 0.30, 0.45),
+        );
+        let cknob = circle_panel(
+            56.0,
+            Color::from_rgba(0.93, 0.78, 0.18, 0.75),
+            Color::from_rgba(1.0, 0.92, 0.45, 0.9),
+        );
+        layer.add_child(&cbase);
+        layer.add_child(&cknob);
+        self.cstick_base = Some(cbase);
+        self.cstick_knob = Some(cknob);
 
         // Diamond face cluster: a Polygon2D wedge + centered Label per quadrant. Polygons are
         // re-pointed each frame in update_touch (geometry is viewport-relative); here we just create
@@ -313,6 +345,12 @@ impl KneeMan {
         if let Some(k) = self.stick_knob.as_mut() {
             k.set_visible(show_touch);
         }
+        if let Some(b) = self.cstick_base.as_mut() {
+            b.set_visible(show_touch);
+        }
+        if let Some(k) = self.cstick_knob.as_mut() {
+            k.set_visible(show_touch);
+        }
         if !show_touch {
             TOUCH_DIAMOND.set(None);
             // still update the menu button below, then bail out of the gamepad layout.
@@ -329,6 +367,7 @@ impl KneeMan {
         TOUCH_DIAMOND.set(Some(lay));
         TOUCH_STICK_RAD.set(lay.stick_radius);
         TOUCH_STICK_ZONE_X.set(lay.stick_zone_x);
+        TOUCH_CSTICK_RAD.set(lay.cstick_radius);
 
         // diamond wedges: re-point each polygon to its wedge, place + size each label at the wedge
         // centroid. Font scales with the diamond so it reads on any screen.
@@ -374,6 +413,25 @@ impl KneeMan {
                 knob,
                 origin + Vector2::new(sx, sy) * lay.stick_radius,
                 lay.stick_radius * 0.9,
+            );
+        }
+        // floating c-stick (yellow), mirror of the move stick above
+        let c_active = TOUCH_CSTICK_FINGER.get() >= 0;
+        let (cx, cy) = TOUCH_CSTICK.get();
+        let c_origin = if c_active {
+            let (ox, oy) = TOUCH_CSTICK_ORIGIN.get();
+            Vector2::new(ox, oy)
+        } else {
+            lay.cstick_park
+        };
+        if let Some(base) = self.cstick_base.as_mut() {
+            place_circle(base, c_origin, lay.cstick_radius * 2.0);
+        }
+        if let Some(knob) = self.cstick_knob.as_mut() {
+            place_circle(
+                knob,
+                c_origin + Vector2::new(cx, cy) * lay.cstick_radius,
+                lay.cstick_radius * 0.9,
             );
         }
         // MENU tab pinned to the very bottom-center, in the HUD strip between the two clusters.

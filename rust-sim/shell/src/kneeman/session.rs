@@ -12,7 +12,7 @@ use crate::rtc::{self, Role};
 use crate::sim::{self, InputFrame, SimState};
 use smash_net::{encode, Advance};
 
-use super::touch::TOUCH_STICK;
+use super::touch::{TOUCH_CSTICK, TOUCH_STICK};
 use super::{gv, mesh, KneeMan, Phase, Room, SigCounts, RECONNECT_WINDOW_MS};
 
 /// Percent-encode the few characters that would break a query string. Names are short + tame, so
@@ -297,7 +297,7 @@ impl KneeMan {
     /// in from our widget.
     pub(super) fn sample_input(tick: u64) -> InputFrame {
         crate::webtest::scripted_frame(tick)
-            .unwrap_or_else(|| crate::controls::poll(TOUCH_STICK.get()))
+            .unwrap_or_else(|| crate::controls::poll(TOUCH_STICK.get(), TOUCH_CSTICK.get()))
     }
 
     /// Local play: step the pure sim with both players' frames and render. P1 is this machine's main
