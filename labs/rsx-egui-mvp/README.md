@@ -301,6 +301,74 @@ committed versions (the strongest proof the resolver is value-preserving).
     `expanded.rs` determinism. Without this, `var(--zero)` where `--zero: calc(1px - 1px)` would
     bake as `-0px` and break byte-stability of the expansion.
 
+### Slice 2 — `svg-load()` raster pipeline (shipped)
+
+The Lab 3 verdict named `border-image: svg-load(...)` and the `::before`/`::after` glyph pipeline
+as the second blocker for unattended xp.css translation. Slice 2 closes the asset-pipeline half:
+the macro rasterizes the SVG at compile time and bakes the RGBA bytes as a literal, and the
+runtime uploads once via `ctx.load_texture` (cached per-call-site via an `OnceLock<TextureHandle>`
+static). resvg + usvg + tiny-skia live ONLY in the proc-macro crate; the lab demo binary (and any
+future wasm target) never links them — proc-macros build for the HOST triple, not `--target`.
+
+| layer | what runs there | deps |
+|---|---|---|
+| proc-macro crate (`macro/`) | compile-time rasterize via resvg | resvg + usvg + tiny-skia (pure-Rust, no native deps) |
+| expansion output | baked `&[u8]` literal + `OnceLock<TextureHandle>` static + `Mesh::with_texture` paint | none |
+| target binary (`demo/`, future wasm) | runtime `ctx.load_texture` (one upload per call site) + `Mesh::add_rect_with_uv` | egui only |
+
+`demo/xp.css` exercises the path with `.check { width: 28px; height: 28px; background-image:
+svg-load("checkmark.svg", 4); }`. The 7x7 source SVG rasterizes at 4x to 28x28; the bytes are
+baked; `view_xp_glyph` renders the cell. The render test asserts >100 pure-black pixels in the
+scene (the checkmark is the only pure-black source) and <25% of the image (sanity check against
+the texture-stretching failure mode).
+
+### Gotchas hit in Lab 5 (slice 2)
+
+34. **resvg + usvg + tiny-skia live in the PROC-MACRO crate, never the target binary.** Proc-macros
+    build for the HOST triple regardless of `--target`, so when the demo (or a future wasm shell)
+    consumes `egui_rsx_macro`, the resvg code runs ONLY at compile time on the developer's machine.
+    The wasm binary contains the rasterized bytes (a few KB) and zero resvg code. This is
+    categorically different from runtime deps that pull wasm-hostile code into the target.
+
+35. **egui 0.33's `Context::load_texture` takes 3 args (name, image, `TextureOptions`); 0.34+
+    changed to 2.** Pin to 0.33.3 and pass `TextureOptions::LINEAR`. The macro emits the 3-arg
+    form baked as a literal call.
+
+36. **`ColorImage::from_rgba_unmultiplied` takes `[usize; 2]`, not `[u32; 2]`.** The macro casts
+    raster dims to `usize` before baking. The `&[u8]` payload is the raw `tiny_skia::Pixmap::data()`
+    output (RGBA premultiplied); for opaque-or-transparent SVGs (XP's checkmark/radio-dot) the
+    premultiplied and unpremultiplied representations are identical, so the byte-passthrough is
+    exact. For partial-alpha SVGs you'd want `ColorImage::from_rgba_premultiplied` instead.
+
+37. **The texture is cached per-call-site via a `static OnceLock<TextureHandle>`.** First frame:
+    construct ColorImage from the baked bytes, upload via `ctx.load_texture`, store the handle.
+    Later frames: hit the `OnceLock`, no allocation. The handle lives for the process lifetime
+    (the static never drops), which is fine for UI textures. Each call site gets a unique static
+    name via a module-level `AtomicUsize` counter; the texture-manager string id
+    (`"egui_rsx_svg_N"`) is also unique per call site.
+
+38. **egui_flex 0.5 has `Flex::width/height` but NOT `FlexItem::width/height`.** A flex CHILD div
+    cannot size itself directly: setting `width: 28px; height: 28px` on a flex child is silently
+    dropped by egui_flex (it sees no basis/grow and sizes to content, which is 0x0 for an empty
+    div). Workarounds: (a) make the child `display: flex` so it routes through `emit_flex` which
+    honors width/height via `Flex::width/height`; (b) keep the child non-flex and add
+    `ui::set_min_size` to force a sized Frame (the path the demo takes). The macro now does (b)
+    automatically — `emit_element` honors explicit width/height via `ui.set_min_size` on the
+    Frame's inner ui.
+
+39. **A plain (non-flex) div sizes to content; an empty one is 0x0.** Without `ui.set_min_size`,
+    a `div` with only `background-image` and `width`/`height` would paint nothing — the Frame is
+    sized to its (empty) content, the rect is degenerate, the textured mesh covers zero pixels.
+    `emit_element` now emits `ui.set_min_size(vec2(w, h))` inside the Frame::show closure when
+    width and/or height are explicit (Points only; Percent has no referent for a non-flex div).
+
+40. **Texture z-ordering requires a reserved slot, same as the gradient mesh.** Reserve
+    `__img_slot = painter().add(Shape::Noop)` BEFORE `Frame::show`, then `painter().set(__img_slot,
+    mesh)` AFTER the frame returns. The slot sits at the right paint-list index: under the
+    children (which submit later) but over the gradient/outset mesh (which is in a separate
+    `__bg` slot reserved before `__img_slot`). Without the reservation the texture paint would
+    submit AFTER the children and render on top of them.
+
 ## Running
 
 ```
@@ -334,6 +402,7 @@ changed.
 | `screenshots/07-xp-hover.png` | `OK` button hovered (fill lifts `#dfdfdf` → `#e8e8e0`) |
 | `screenshots/08-xp-pressed.png` | `OK` button held down → bevel inverts (sunken): light now bottom-right, dark top-left |
 | `screenshots/09-flex-layout.png` | Lab 4 flexbox: column-flex root, full-width header (stretch), row-flex toolbar, content-row with `.fixed` (100px) beside `.grow` (`flex-grow:1` fills the remainder) |
+| `screenshots/10-xp-glyph.png` | Lab 5 slice 2: `background-image: svg-load("checkmark.svg", 4)` rasterized at macro time, baked bytes uploaded once via `ctx.load_texture`, painted as a textured mesh. The 7x7 source checkmark hits a 28x28 cell |
 
 `04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
 pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the
@@ -355,6 +424,9 @@ Exact-pinned because dioxus-rsx tracks dioxus internals and its AST churns betwe
 | `egui` | `=0.33.3` | matches the game's shipped egui (vendored gdext-egui pins it); the macro's emitted APIs (`CornerRadius::ZERO`, `Stroke::NONE`, `Mesh::colored_vertex`, `is_pointer_button_down_on`) all exist in 0.33.3 |
 | `egui_kittest` | `=0.33.3` | features `wgpu` + `snapshot`; tracks the egui line |
 | `egui_flex` | `=0.5.0` | flexbox layout (Lab 4); 0.5.0 is the egui 0.33 line (0.6→0.34, 0.7→0.35) |
+| `resvg` | `=0.47.0` | Lab 5 SVG raster orchestrator (proc-macro only; pure-Rust, no native deps) |
+| `usvg` | `=0.47.0` | Lab 5 SVG parser (resvg companion; same version line) |
+| `tiny-skia` | `=0.12.0` | Lab 5 rasterizer (resvg companion; pure-Rust Skia subset) |
 | `image` | `=0.25.10` | save `RgbaImage` from `harness.render()` |
 
 ## Gotchas hit while building

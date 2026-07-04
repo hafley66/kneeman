@@ -229,9 +229,24 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
             let has_gradient = s.base.gradient.is_some();
             let has_image = s.base.background_image.is_some();
             let need_behind = has_gradient || !outset.is_empty();
-            // Fast path: a plain styled Frame (Lab 2 shape) when no gradient/shadow/image is
+            // Lab 5: honor explicit width/height on a plain (non-flex) div. egui's Frame sizes to
+            // content, so an empty div would be 0x0 and the background-image would paint nothing.
+            // set_min_size on the inner ui forces the Frame to wrap a sized cell.
+            let set_size = match (s.base.width, s.base.height) {
+                (Some(Len::Points(w)), Some(Len::Points(h))) => {
+                    quote! { ui.set_min_size(egui::vec2(#w, #h)); }
+                }
+                (Some(Len::Points(w)), None) => {
+                    quote! { ui.set_min_width(#w); }
+                }
+                (None, Some(Len::Points(h))) => {
+                    quote! { ui.set_min_height(#h); }
+                }
+                _ => quote! {},
+            };
+            // Fast path: a plain styled Frame (Lab 2 shape) when no gradient/shadow/image/size is
             // present, so screenshots 04/05 stay byte-identical.
-            if !need_behind && !has_image && inset.is_empty() && reasons.is_empty() {
+            if !need_behind && !has_image && inset.is_empty() && reasons.is_empty() && set_size.is_empty() {
                 return quote! {
                     #frame.show(ui, |ui| {
                         #class
@@ -270,6 +285,7 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
                     #reserve_bg
                     #reserve_img
                     let __ir = #frame.show(ui, |ui| {
+                        #set_size
                         #class
                         #children
                     });
@@ -302,12 +318,21 @@ fn emit_flex(el: &Element, s: &ElemStyles, ctx: &StyleCtx) -> TokenStream2 {
     let flex = build_flex(&s.base);
 
     // Reuse the Lab 3 gradient/outset paint-behind + inset bevel machinery. The flex layout
-    // sits inside the Frame, so the Frame's rect is still the paint target for both.
+    // sits inside the Frame, so the Frame's rect is still the paint target for both. Lab 5 slice
+    // 2: also wire background-image (texture_paint), so a nested-flex div with `background-image`
+    // gets its SVG glyph painted. The image slot is reserved AFTER the bg slot and BEFORE the
+    // frame.show, so it paints over the gradient/outset but under the frame fill + flex children.
     let (inset, outset, reasons) = split_shadow(&s.base.box_shadow);
     let has_gradient = s.base.gradient.is_some();
+    let has_image = s.base.background_image.is_some();
     let need_behind = has_gradient || !outset.is_empty();
-    let reserve = if need_behind {
+    let reserve_bg = if need_behind {
         quote! { let __bg = ui.painter().add(egui::Shape::Noop); }
+    } else {
+        quote! {}
+    };
+    let reserve_img = if has_image {
+        quote! { let __img_slot = ui.painter().add(egui::Shape::Noop); }
     } else {
         quote! {}
     };
@@ -316,12 +341,18 @@ fn emit_flex(el: &Element, s: &ElemStyles, ctx: &StyleCtx) -> TokenStream2 {
     } else {
         quote! {}
     };
+    let image_paint = if has_image {
+        texture_paint(&s.base.background_image)
+    } else {
+        quote! {}
+    };
     let inset_paint = bevel_calls(&inset);
     let unsupported = inert_bindings(&reasons);
 
     quote! {
         {
-            #reserve
+            #reserve_bg
+            #reserve_img
             let __ir = #frame.show(ui, |ui| {
                 #class
                 #flex.show(ui, |__flex| {
@@ -330,6 +361,7 @@ fn emit_flex(el: &Element, s: &ElemStyles, ctx: &StyleCtx) -> TokenStream2 {
             });
             let __r = __ir.response.rect;
             #behind
+            #image_paint
             #inset_paint
             #unsupported
         }
@@ -412,23 +444,6 @@ fn emit_flex_children(children: &[BodyNode], ctx: &StyleCtx) -> TokenStream2 {
                 if let Some(s) = styled {
                     if let Some(g) = s.base.flex_grow {
                         item = quote! { #item.grow(#g) };
-                    }
-                    // Lab 5: honor explicit width/height on flex children so a sized div (e.g. a
-                    // 28x28 .check) gets a cell with the right basis. Without this, egui_flex
-                    // treats an empty content-less div as max_content_size and the cell explodes.
-                    if let Some(l) = s.base.width {
-                        let tok = match l {
-                            Len::Points(p) => quote! { egui_flex::Size::Points(#p) },
-                            Len::Percent(p) => quote! { egui_flex::Size::Percent(#p) },
-                        };
-                        item = quote! { #item.width(#tok) };
-                    }
-                    if let Some(l) = s.base.height {
-                        let tok = match l {
-                            Len::Points(p) => quote! { egui_flex::Size::Points(#p) },
-                            Len::Percent(p) => quote! { egui_flex::Size::Percent(#p) },
-                        };
-                        item = quote! { #item.height(#tok) };
                     }
                 }
                 let nested_flex = styled.map(|s| s.base.display_flex).unwrap_or(false);

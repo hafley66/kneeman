@@ -108,7 +108,7 @@ pub fn view_flex(ui: &mut egui::Ui) {
     }
 }
 
-/// SVG glyph scene (Lab 5 slice 2). A checked-checkbox row: a 28x28 div whose
+/// SVG glyph scene (Lab 5 slice 2). A checked-checkbox: a 28x28 div whose
 /// `background-image: svg-load("checkmark.svg", 4)` rasterizes the 7x7 source SVG at macro time
 /// and paints the baked texture into the cell. The macro reads demo/checkmark.svg via resvg/usvg,
 /// bakes the RGBA bytes as a literal, and the runtime uploads once via ctx.load_texture (cached
@@ -122,10 +122,8 @@ pub fn view_xp_glyph(ui: &mut egui::Ui) {
                 label { class: "title-text", "SVG glyph demo" }
             }
             div { class: "window-body",
-                div { class: "checkbox-row",
-                    div { class: "check" }
-                    label { "Enable XP look" }
-                }
+                div { class: "check" }
+                label { "Enable XP look" }
             }
         }
     }

@@ -273,11 +273,11 @@ pub fn bake_ship() -> InkPath {
 // that emits these same points — never in the tick — so it can't break determinism. See the
 // `ink-paths` skill for the full architecture.
 pub const MAX_PATH_PTS: usize = 24; // points per path → up to MAX_PATH_PTS-1 segments
-pub const MAX_DRAWN: usize = 32; // simultaneous live paths (drawn ink + loaded stage strokes)
-                                 // (2026-07-04 "WAY more of everything": 12 -> 32. A 12-slot board
-                                 // starved the guns and ate landed tetris pieces. 48 blew the lobby
-                                 // harness's stack -- Event/Lobby carry SimState BY VALUE, so state
-                                 // size multiplies through every frame; box those to go bigger.)
+pub const MAX_DRAWN: usize = 48; // simultaneous live paths (drawn ink + loaded stage strokes)
+                                 // (2026-07-04 "WAY more of everything": 12 -> 48. A 12-slot board
+                                 // starved the guns and ate landed tetris pieces; 48 first blew the
+                                 // lobby harness's stack because the net enums carried SimState BY
+                                 // VALUE -- boxed now (net/src/lobby.rs), so capacity is back.)
 
 /// What one segment collides as. Computed ONCE at finalize by `classify` and cached on the path, so
 /// the per-tick collision read is O(segments) with no trig. Grabbability lives here: a `Ledge` is a
