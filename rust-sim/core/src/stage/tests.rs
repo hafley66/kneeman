@@ -643,6 +643,7 @@ fn flying_piece_detonates_a_bomb() {
         tool: ToolKind::TrailPen,
         stroke: 0,
         thrown: false,
+        mount: -1,
     };
     crate::item::ink_hits_items(&mut s, &t);
     assert!(!s.items[0].active(), "bomb pops on ink slam");

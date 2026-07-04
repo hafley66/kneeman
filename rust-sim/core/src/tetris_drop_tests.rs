@@ -50,6 +50,7 @@ fn holding_dropper(facing: f32, gas: f32) -> SimState {
         tool: ToolKind::TrailPen,
         stroke: StrokeRegistry::TETRIS_ROW,
         thrown: false,
+        mount: -1,
     };
     s
 }

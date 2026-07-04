@@ -41,6 +41,8 @@ use za_warudo::reduce_next_state;
 pub mod acts; // actuate a fighter's emitted Act into the SimState: apply_act + footstool
 pub(crate) use acts::apply_act;
 pub mod ship; // the parked ship: helm steering (who's piloting) + the booster exhaust volume
+pub mod station; // ship stations (plans/lovers-ship.md v2): mounted item -> lock a rider to an anchor
+pub use station::{nearest_station, spawn_station, station_anchor, SHIP_STATIONS};
 pub(crate) use ship::{booster_blast, steer_from_riders};
 
 pub mod world; // v2 mvp: the durable event-sourced world layer (types/fold/bridge/migrate; store gated)

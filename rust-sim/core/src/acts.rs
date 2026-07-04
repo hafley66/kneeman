@@ -2,7 +2,7 @@
 //! item effects, plus the footstool cross-fighter effect. Split out of `lib.rs` (R5).
 
 use crate::state::Act;
-use crate::{ac, drop_item, fire_gun, pair_mut, pickup_item, throw_item, SimState, Tune};
+use crate::{ac, drop_item, fire_gun, pair_mut, pickup_item, station, throw_item, SimState, Tune};
 
 /// Actuate one fighter's emitted `Act` into the SimState. The only place item intents become item
 /// effects; `reduce_next_state` decided WHAT to do (purely), this carries it out on the shared item array.
@@ -18,6 +18,8 @@ pub(crate) fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
         Act::Draw => {}
         Act::Footstool { victim } => footstool(n, idx, victim as usize, t),
         Act::ArmFire { aim } => ac::ac_fire(n, idx, aim, t),
+        // occupy a ship station: the one-rider check + lock live in the mount seam module.
+        Act::Occupy { station: s } => station::occupy(n, idx, s),
     }
 }
 

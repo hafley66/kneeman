@@ -94,6 +94,12 @@ pub enum Act {
     ArmFire {
         aim: Vector2,
     },
+    /// Empty-handed interact (attack/grab) over a mounted station in reach: OCCUPY it — lock this
+    /// fighter to `SHIP_STATIONS[station]`. Cross-fighter ("already taken?"), so the FSM only
+    /// describes it; `apply_act` sets `Fighter.station` iff no other rider holds that anchor.
+    Occupy {
+        station: i8,
+    },
 }
 
 /// Directional item throw (Smash-style). Neutral grab is the soft toss (`Act::Drop`); a real stick

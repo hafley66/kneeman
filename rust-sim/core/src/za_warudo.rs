@@ -133,7 +133,13 @@ pub(crate) fn reduce_next_state(
         *f = n;
         return Act::None;
     }
-
+    // stationed (plans/lovers-ship.md): `crate::station` freezes the FSM + pins `pos` to the anchor
+    // (like `Grabbed`), above the launch check so a rider tagged this frame frees rather than re-pins.
+    if n.station >= 0 {
+        crate::station::stationed_step(&mut n, i, paths, t); // pin to the anchor, or release on jump
+        *f = n;
+        return Act::None;
+    }
     // launched: skip the state machine, run the knockback slide (the old training-dummy physics).
     // Friction bleeds horizontal, gravity arcs it down, feet settle on the floor, hitstun ticks.
     if n.hitstun > 0 {
@@ -328,6 +334,8 @@ pub(crate) fn reduce_next_state(
         // an attack press no matter what). No fighter-grab exists in the air today, so this can't
         // collide with one; `grabbing` (below) still keys off `Act::Pickup` either way.
         act = Act::Pickup;
+    } else if let Some(a) = crate::station::occupy_intent(&n, items, i, t, grab) {
+        act = a; // empty-handed interact over a mounted station: OCCUPY it (in `grabbing`, so no jab)
     }
     // footstool: an airborne jump press directly above another body converts to a head-hop.
     // Decided HERE (not the Air arm) so the movement lane is consumed before the double-jump
@@ -359,7 +367,7 @@ pub(crate) fn reduce_next_state(
         };
     }
     let fire = matches!(act, Act::Fire { .. });
-    let grabbing = matches!(act, Act::Pickup | Act::Drop | Act::Throw { .. });
+    let grabbing = matches!(act, Act::Pickup | Act::Drop | Act::Throw { .. } | Act::Occupy { .. });
     let drawing_act = matches!(act, Act::Draw);
     let atk = i.attack && !fire && !grabbing && !drawing_act; // effective attack for jab/aerial
                                                               // grab button with empty hands + no item interaction = a fighter-grab attempt (grounded only).

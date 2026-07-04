@@ -218,6 +218,8 @@ pub const SHIP_SEGS: usize = STAGE0.ship_segs;
 /// Unit 20-gon, CCW from angle 0, one vertex exactly at top and bottom. Literals because the sim
 /// allows no runtime trig (cos/sin are not bit-identical across platforms; these are).
 pub const SHIP_RIM: [Vector2; SHIP_SEGS] = STAGE0.ship_rim;
+// Station anchors + `station_anchor` (the mount seam) live in `crate::station`, not here — the hull
+// geometry consts they read (`SHIP_R`/`SHIP_SLOT`) are the only tie back to this module.
 
 /// The engine, steered from the deck. `aim` is the DESIRED TRAVEL direction (unit vector — never an
 /// angle, no atan2 in the sim); the flame sits on the opposite rim and blows outward along `-aim`.

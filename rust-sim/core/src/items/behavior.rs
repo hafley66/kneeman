@@ -157,11 +157,34 @@ impl ItemBehavior for NoneKind {
     }
 }
 
+/// A mounted ship station (plans/lovers-ship.md "v2: stations"). Inert as an item: not a
+/// projectile, no attach mode (never pocketed — the `mount >= 0` gate in `update_items` skips
+/// its whole tick, and a fighter interacting with it OCCUPIES the station instead of pocketing
+/// it), no gravity, no landing. Only its `spec()` matters; it writes no per-tick hook.
+struct StationKind;
+impl ItemBehavior for StationKind {
+    fn spec(&self) -> ItemSpec {
+        ItemSpec {
+            gravity: false,
+            land: Land::Ignore,
+            aims: false,
+            draws: false,
+            ricochet: false,
+            boom_on_hit: false,
+            is_projectile: false,
+            attach: Attach::None,
+            despawn_when_spent: false,
+            catchable: false,
+        }
+    }
+}
+
 /// The one dispatch match for the data row. The only other shared merge point besides
 /// the `ItemKind` enum itself and `dispatch_tick` below (mod-api.md Tier 0's registry).
 pub(crate) fn spec_for(kind: ItemKind) -> ItemSpec {
     match kind {
         ItemKind::None => NoneKind.spec(),
+        ItemKind::Station => StationKind.spec(),
         ItemKind::LaserGun => LaserGunKind.spec(),
         ItemKind::LaserBolt => LaserBoltKind.spec(),
         ItemKind::BobGun => BobGunKind.spec(),

@@ -1,0 +1,140 @@
+//! Ship stations (plans/lovers-ship.md "v2: stations"): a mounted item socketed to a hull anchor
+//! that LOCKS an interacting fighter to that anchor until they jump out. The whole mount seam lives
+//! here — anchors, the mounted-item spawn, the reach probe, the occupy actuation, and the frozen
+//! per-frame lock the FSM early-returns into — so item.rs / stage / za_warudo carry only thin call
+//! sites (kept off .dl/lint-file-budget.dl's ratchet). Pure; re-exported at the crate root.
+
+use crate::item::PICKUP_VERT_TOL;
+use crate::stage::{SHIP_R, SHIP_SLOT};
+use crate::{
+    airborne, hurtbox, Act, CharState, Fighter, InkPath, InputFrame, Item, ItemKind, SimState, Tune,
+    Vector2, MAX_DRAWN, MAX_ITEMS,
+};
+
+/// Station anchors: hull-local offsets in UNIT scale, like `SHIP_RIM` — each scaled by `SHIP_R` (and
+/// rotated by the hull's `rot`) at read time in `station_anchor`. Literals, no runtime trig (same
+/// reason as `SHIP_RIM`: cos/sin aren't bit-identical across platforms). A station is a mounted item
+/// socketed here AND the point a crew member is locked to on occupy. v1 ships ONE: the helm seat,
+/// down in the cockpit bowl where a rider already stands.
+pub const SHIP_STATIONS: [Vector2; 1] = [
+    Vector2::new(0.0, 0.82), // helm seat: near the bowl floor, dead center under the hatch
+];
+
+/// World-space anchor of ship station `idx`: the hull's `pos` plus the hull-local `SHIP_STATIONS`
+/// offset scaled by `SHIP_R`, rotated by the hull's `rot`. Mirrors `InkPath::world_pt`'s rotation
+/// handling (a plain add while `rot == 0`, i.e. parked), so a spinning/flying hull carries its
+/// stations for free with no extra code. None for an out-of-range index or a despawned hull.
+pub fn station_anchor(paths: &[InkPath; MAX_DRAWN], idx: usize) -> Option<Vector2> {
+    let off = *SHIP_STATIONS.get(idx)? * SHIP_R;
+    let hull = &paths[SHIP_SLOT];
+    if !hull.active() {
+        return None;
+    }
+    if hull.rot == 0.0 {
+        Some(hull.pos + off)
+    } else {
+        let (s, c) = hull.rot.sin_cos();
+        Some(Vector2::new(off.x * c - off.y * s, off.x * s + off.y * c) + hull.pos)
+    }
+}
+
+/// Nearest mounted STATION item (`mount >= 0`) in interact range of a grounded, actionable fighter.
+/// Reuses `nearest_pickup`'s matching rules (the same reach box + grounded/not-stunned gate) but
+/// targets the station fixtures instead of pocketable pickups. None in the air / during hitstun /
+/// hitlag — occupying is a grounded interact, same as a ground pickup.
+pub fn nearest_station(f: &Fighter, items: &[Item; MAX_ITEMS], t: &Tune) -> Option<usize> {
+    if airborne(f.state) || f.hitstun != 0 || f.hitlag != 0 {
+        return None;
+    }
+    let (bc, _br) = hurtbox(f);
+    items.iter().position(|it| {
+        it.active()
+            && it.mount >= 0
+            && (it.pos.x - bc.x).abs() <= t.pickup_reach
+            && (it.pos.y - bc.y).abs() <= PICKUP_VERT_TOL
+    })
+}
+
+/// Seed a mounted station item socketed to ship anchor `station` (the mount v1 spawn path). Mirrors
+/// `bake_ship` seeding the hull: a fixed fixture, not a rolled random spawn. The item sits AT the
+/// anchor world pos with `mount = station`, so it never falls/moves/wears/despawns (the `mount >= 0`
+/// gate in `update_items`), stays out of the field's one-pickup cap, and a crew member interacting
+/// with it OCCUPIES the station. Returns the claimed item slot, or None if the field is full / the
+/// hull is missing.
+pub fn spawn_station(n: &mut SimState, station: i8) -> Option<usize> {
+    let anchor = station_anchor(&n.paths, station as usize)?;
+    let slot = n.items.iter().position(|it| !it.active())?;
+    n.items[slot] = Item {
+        kind: ItemKind::Station,
+        pos: anchor,
+        mount: station,
+        ..Item::EMPTY
+    };
+    Some(slot)
+}
+
+/// The occupy INTENT a fighter's FSM emits: empty-handed (the caller already gated that), not already
+/// stationed, an attack/grab press, and a mounted station in reach → `Act::Occupy`. Pure; the
+/// one-rider "already taken?" check is cross-fighter and lives in `occupy` (actuation).
+pub(crate) fn occupy_intent(
+    f: &Fighter,
+    items: &[Item; MAX_ITEMS],
+    i: &InputFrame,
+    t: &Tune,
+    grab: bool,
+) -> Option<Act> {
+    if f.station >= 0 || !(i.attack || grab) {
+        return None;
+    }
+    let k = nearest_station(f, items, t)?;
+    Some(Act::Occupy {
+        station: items[k].mount,
+    })
+}
+
+/// Actuate `Act::Occupy`: lock fighter `idx` into `station`. One rider per anchor — bail if any OTHER
+/// fighter already holds it. Deterministic by handle order (earlier fighters actuated first), so a
+/// contested anchor goes to the lower index. No-op on a free/invalid index.
+pub(crate) fn occupy(n: &mut SimState, idx: usize, station: i8) {
+    if station < 0 {
+        return;
+    }
+    let taken = n
+        .fighters
+        .iter()
+        .enumerate()
+        .any(|(j, f)| j != idx && f.station == station);
+    if taken {
+        return;
+    }
+    n.fighters[idx].station = station;
+    n.fighters[idx].vel = Vector2::ZERO;
+}
+
+/// One frozen frame of a stationed fighter (called from `reduce_next_state`'s top-of-step
+/// early-return, the same spot `Grabbed` freezes). `pos` follows the anchor exactly the way a grabbed
+/// victim follows its grabber; the FSM is otherwise skipped. Jump releases (pop out the hatch); a
+/// launch (hitstun, from a strike this frame) also knocks the rider loose so the slide owns them next
+/// frame. Mutates `n` in place; the caller writes it back and returns `Act::None`.
+pub(crate) fn stationed_step(
+    n: &mut Fighter,
+    i: &InputFrame,
+    paths: &[InkPath; MAX_DRAWN],
+    t: &Tune,
+) {
+    if i.jump || i.shorthop || n.hitstun > 0 {
+        n.station = -1;
+        n.ground_ink = -1;
+        n.ground_plat = -1;
+        if i.jump || i.shorthop {
+            n.vel.y = t.fullhop_v; // pop up out of the seat, the way you jump out of a grab
+            n.state = CharState::Air; // (a launch keeps its Launched state for the slide)
+        }
+        return;
+    }
+    if let Some(anchor) = station_anchor(paths, n.station as usize) {
+        n.pos = anchor;
+    }
+    n.vel = Vector2::ZERO;
+    n.frame += 1;
+}

@@ -1067,6 +1067,17 @@ impl KneeMan {
                         .width(3.0)
                         .done();
                 }
+                sim::ItemKind::Station => {
+                    // mounted ship station (plans/lovers-ship.md): a console pad on the hull. A
+                    // slate box with a warm indicator so a rider reads it as "interact to crew".
+                    let size = Vector2::new(36.0, 26.0);
+                    self.base_mut().draw_rect(
+                        Rect2::new(c - size * 0.5, size),
+                        Color::from_rgb(0.22, 0.24, 0.30),
+                    );
+                    self.base_mut()
+                        .draw_circle(c + Vector2::new(0.0, -2.0), 6.0, Color::from_rgb(1.0, 0.78, 0.30));
+                }
                 sim::ItemKind::None => {}
             }
         }
