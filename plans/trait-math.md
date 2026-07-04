@@ -149,6 +149,19 @@ both channels sever an edge, and everything after severance is ordinary body phy
   Floor = dot(normal, -g_hat) > cos(floor_tol), jump = -g_hat * v, fastfall along
   g_hat. Customers already queued: topdown badge (g = ZERO), hull structural support
   ("along the gravity vector"), rotated-gravity wall-walk modes.
+  ASSIGNABLE, two levels (directed 2026-07-04): per-body via Gravitable's scale row
+  (0 = floats, already listed) x per-MODE via the world's gravity vector itself --
+  Zelda topdown is g = ZERO for the whole mode, not a per-entity exemption list. The
+  effective force on a body is always mode_gravity * body_scale, so one number chain
+  covers floaty items, zero-g modes, and heavy final-smash cutins.
+- **Mode interludes are reserved: possession + mode rows, never a second engine.**
+  The standing reservation: throw a player into a rail shooter or FPS at any time
+  (Snake final smash shape -- one player's controls/camera/physics swap wholesale
+  while the match continues). Decomposition: a mode row (gravity vector, blast-zone
+  meaning, camera) + possession of a mode-specific body (the targeting reticle IS a
+  possessed body with its own MovesetMap) + the intent lanes rerouting exactly as
+  ItemRemaps already does. 3D/FPS interludes wait on the 3D swap set below, but the
+  TYPE shape is the same one that already runs the ship helm.
 - **Grounded is derived, never a special world (directed 2026-07-04).** Air-vs-ground
   stays first-class SMASH semantics (move tables, landing lag, throw rows key on it),
   but the PREDICATE becomes "standing on a contact whose normal opposes gravity":
