@@ -305,8 +305,13 @@ pub fn closest_seg_seg(p1: Vector2, q1: Vector2, p2: Vector2, q2: Vector2) -> (V
 /// Time `t` in [0, max] at which a point leaving `origin` along `dir` first comes within `radius`
 /// of segment [s0,s1] (i.e. enters the capsule of that segment). None if it never does in range.
 /// This is the swept-circle-vs-segment primitive landings ride on. Sampling-free: solves the two
-/// endpoint circles and the infinite-slab band, takes the earliest valid hit.
-fn ray_vs_capsule(
+/// endpoint circles and the infinite-slab band, takes the earliest valid hit. `pub(crate)`: also
+/// the lateral gate sweep's primitive (`body::sweep_gated_floor_lateral`) -- a bare zero-width
+/// `seg_seg_intersect` lets a fast diagonal mover cut a convex corner between two adjacent
+/// segments without crossing either one's exact bounded line (the endpoint discs here are what
+/// catch that: a body has real width, and the shared vertex between two hull segments is exactly
+/// where a corner-cut would otherwise slip through untouched).
+pub(crate) fn ray_vs_capsule(
     origin: Vector2,
     dir: Vector2,
     s0: Vector2,
@@ -343,6 +348,10 @@ fn ray_vs_capsule(
 }
 
 /// Earliest t>=0 where origin + dir*t hits the circle (center c, radius r). None if it misses.
+/// Already-inside origins (`cc < 0`) count as touching AT t=0 -- the earliest valid t really is
+/// zero there, not the far exit root the two-root solve would otherwise fall back to (a mover
+/// that starts a frame already within another shape's radius has to register as a hit this frame,
+/// not sail past because the quadratic's "first" root looks negative from inside).
 fn ray_vs_circle(origin: Vector2, dir: Vector2, c: Vector2, r: f32) -> Option<f32> {
     let m = origin - c;
     let a = dir.length_squared();
@@ -351,29 +360,34 @@ fn ray_vs_circle(origin: Vector2, dir: Vector2, c: Vector2, r: f32) -> Option<f3
     }
     let b = m.dot(dir);
     let cc = m.length_squared() - r * r;
+    if cc < 0.0 {
+        return Some(0.0);
+    }
     let disc = b * b - a * cc;
     if disc < 0.0 {
         return None;
     }
     let t = (-b - disc.sqrt()) / a;
-    if t >= 0.0 {
-        Some(t)
-    } else {
-        let t2 = (-b + disc.sqrt()) / a;
-        (t2 >= 0.0).then_some(t2)
+    (t >= 0.0).then_some(t)
+}
+
+/// Raw (t, u) solving `p0 + d*t = q0 + e*u` for two lines through (p0,d) and (q0,e). `None` when
+/// parallel. Shared by the ray-vs-segment and segment-vs-segment queries below -- whether t/u then
+/// get bounds-checked as an unbounded ray, a finite segment, or left open is each caller's call.
+fn line_intersect_params(p0: Vector2, d: Vector2, q0: Vector2, e: Vector2) -> Option<(f32, f32)> {
+    let denom = d.perp_dot(e);
+    if denom.abs() < EPS {
+        return None; // parallel
     }
+    let diff = q0 - p0;
+    let t = diff.perp_dot(e) / denom;
+    let u = diff.perp_dot(d) / denom;
+    Some((t, u))
 }
 
 /// Ray (origin, dir) vs segment [a,b]. Returns (t along ray, u along segment) at the crossing.
 fn ray_vs_seg(origin: Vector2, dir: Vector2, a: Vector2, b: Vector2) -> Option<(f32, f32)> {
-    let e = b - a;
-    let denom = dir.perp_dot(e);
-    if denom.abs() < EPS {
-        return None; // parallel
-    }
-    let diff = a - origin;
-    let t = diff.perp_dot(e) / denom;
-    let u = diff.perp_dot(dir) / denom;
+    let (t, u) = line_intersect_params(origin, dir, a, b - a)?;
     if t >= 0.0 && (0.0..=1.0).contains(&u) {
         Some((t, u))
     } else {
@@ -505,6 +519,20 @@ mod tests {
             hit.normal1.y < 0.0,
             "normal should point up out of the platform"
         );
+    }
+
+    #[test]
+    fn swept_ball_already_overlapping_hits_at_t_zero() {
+        // ray_vs_circle's fix: a mover that starts a frame ALREADY within the target's radius
+        // must register at t=0, not fall through to the far exit root (which can land past
+        // `max_toi` and read as a miss -- the corner-cut false-negative this closed).
+        let g = NaiveGeom;
+        let feet = ball(Vector2::new(0.0, 0.0), 6.0);
+        let touching = ball(Vector2::new(5.0, 0.0), 6.0); // 5px apart, well within combined radius
+        let hit = g
+            .cast_shapes(feet, Vector2::new(10.0, 0.0), touching, Vector2::ZERO, 1.0)
+            .expect("already touching at t=0");
+        assert_eq!(hit.time_of_impact, 0.0);
     }
 
     #[test]

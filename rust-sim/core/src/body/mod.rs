@@ -19,6 +19,11 @@ use crate::{geo, Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH
 pub mod contact;
 use contact::{gate_admits, segment_gate_normal, SideGate};
 
+/// Lateral gate sweep tests (dome-shoulder tunneling bug), split into their own file to keep
+/// this one under the R5 file-line budget (.dl/lint-file-budget.dl).
+#[cfg(test)]
+mod gate_tests;
+
 /// Who a surface belongs to: who to stand on, what to credit the contact to.
 /// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
 /// impassible in Ultimate, and items become terrain when their row says so.
@@ -56,6 +61,11 @@ pub struct Surf {
     /// body-unify.md step 5): `Solid`/`Soft` behave exactly as `solid` always has (this
     /// field adds nothing for them); `OneWay` can additionally admit a crossing outright.
     pub gate: SideGate,
+    /// Gate reference axis, fixed at EMISSION from the surface's own a->b tangent -- NEVER
+    /// re-derived from `a`/`b` above, which get reordered per `kind` for the span math and would
+    /// silently flip a closed stroke's winding-consistent normal segment to segment (see
+    /// `stage::bake_ship`). `Solid`/`Soft` never read it.
+    pub gate_normal: Vector2,
 }
 
 impl Surf {
@@ -67,6 +77,7 @@ impl Surf {
         kind: SurfKind::Floor,
         owner: SurfOwner::Platform(0),
         gate: SideGate::Solid,
+        gate_normal: Vector2::ZERO,
     };
 }
 
@@ -90,14 +101,16 @@ pub(crate) fn path_surface_vel(path: &InkPath) -> Vector2 {
 
 impl Randall for Platform {
     fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf)) {
+        let (a, b) = (Vector2::new(self.left, self.y), Vector2::new(self.right, self.y));
         out(Surf {
-            a: Vector2::new(self.left, self.y),
-            b: Vector2::new(self.right, self.y),
+            a,
+            b,
             solid: self.solid,
             vel: Vector2::ZERO,
             kind: SurfKind::Floor,
             owner,
             gate: if self.solid { SideGate::Solid } else { SideGate::Soft }, // no one-way platforms yet
+            gate_normal: segment_gate_normal(a, b), // inert until a platform ever gates
         });
     }
 }
@@ -116,11 +129,20 @@ impl Randall for InkPath {
         // rider inherits it at landing regardless of WHY the surface moves. A still stroke's
         // vel is ZERO, so this is a no-op for settled ink, byte-identical to before.
         let vel = path_surface_vel(self) * FPS;
-        // one gate for the whole stroke (plans/body-unify.md step 5): Floor and Wall rows off
-        // the SAME row share it, so a gated stroke's shoulder and its steep faces gate alike.
+        // One gate for the whole stroke, Floor and Wall sharing it -- EXCEPT a baked/immovable
+        // fixture's (`density <= 0.0`, bake_ship's "not a body" marker) Wall rows, which stay
+        // `Solid` regardless (same precedent as `Soup::collect`'s hardcoded main-stage walls).
+        // The reported bug + egress both live on the Floor arc (the shoulder); the equator was
+        // never broken (`hitstun_launch_into_dome_equator_wall_blocks`) and several OTHER hull
+        // tests depend on it staying a hard wall both ways. A player-drawn one-way wall (plain
+        // PEN density) is unaffected -- this carve-out only fires for baked terrain.
         let gate = contact::material_of(&self.props).gate;
+        let wall_gate = if self.props.density <= 0.0 { SideGate::Solid } else { gate };
         for s in 0..(self.len as usize).saturating_sub(1) {
             let (wa, wb) = self.world_seg(s);
+            // Fixed BEFORE the per-kind reorder below: the stroke's own drawing-order tangent
+            // is the one consistent winding a whole closed loop shares (Surf::gate_normal doc).
+            let gate_normal = segment_gate_normal(wa, wb);
             match self.class[s] {
                 SegClass::Floor | SegClass::Ledge => {
                     let (a, b) = if wa.x <= wb.x { (wa, wb) } else { (wb, wa) };
@@ -132,6 +154,7 @@ impl Randall for InkPath {
                         kind: SurfKind::Floor,
                         owner,
                         gate,
+                        gate_normal,
                     });
                 }
                 SegClass::Wall => {
@@ -143,7 +166,8 @@ impl Randall for InkPath {
                         vel: Vector2::ZERO,
                         kind: SurfKind::Wall,
                         owner,
-                        gate,
+                        gate: wall_gate,
+                        gate_normal,
                     });
                 }
                 SegClass::None => {}
@@ -175,14 +199,16 @@ impl Soup {
         // the main stage's vertical faces: Platform rows carry no depth, so the solid
         // stage emits its own walls (lip to underside), same span the old branch used.
         for x in [FLOOR_LEFT, FLOOR_RIGHT] {
+            let (a, b) = (Vector2::new(x, GROUND_Y), Vector2::new(x, STAGE_BOTTOM));
             soup.push(Surf {
-                a: Vector2::new(x, GROUND_Y),
-                b: Vector2::new(x, STAGE_BOTTOM),
+                a,
+                b,
                 solid: true,
                 vel: Vector2::ZERO,
                 kind: SurfKind::Wall,
                 owner: SurfOwner::Platform(0),
                 gate: SideGate::Solid,
+                gate_normal: segment_gate_normal(a, b), // inert: Solid never reads it
             });
         }
         for (i, p) in paths.iter().enumerate() {
@@ -286,8 +312,12 @@ pub fn sweep_floors(
             continue;
         }
         // one-way filter (plans/body-unify.md step 5): every floor sweep is a DOWNWARD
-        // crossing by construction, so `geo::DOWN` is the mover's velocity for the gate
-        // check regardless of the body's actual horizontal drift.
+        // crossing by construction, so `geo::DOWN` is the mover's velocity for the gate check.
+        // Deliberately `segment_gate_normal(s.a, s.b)`, NOT `s.gate_normal` (the winding-
+        // consistent axis the lateral sweeps need): this LOCAL, per-segment ordering is what
+        // keeps gravity landings working on every arc of a closed one-way loop (the hull) -- a
+        // single consistent normal always disagrees with world-down on one hemisphere of any
+        // convex loop, which would break landings there.
         if gate_admits(s.gate, segment_gate_normal(s.a, s.b), geo::DOWN) {
             continue;
         }
@@ -361,12 +391,83 @@ pub fn sweep_walls(
         // one-way filter (plans/body-unify.md step 5): the travel direction crossing INTO
         // the wall is opposite its outward normal.
         let travel = Vector2::new(-nx, 0.0);
-        if gate_admits(s.gate, segment_gate_normal(s.a, s.b), travel) {
+        if gate_admits(s.gate, s.gate_normal, travel) {
             continue;
         }
         return Some(WallHit { x, nx, owner: s.owner });
     }
     None
+}
+
+pub struct GatedFloorHit {
+    pub pos: Vector2,
+    /// The gate normal at the catching segment -- caller kills `vel`'s component along it.
+    pub normal: Vector2,
+    pub owner: SurfOwner,
+}
+
+/// Lateral swept crossing for GATED Floor segments (the dome-shoulder tunneling bug): `sweep_
+/// floors` only catches a DOWNWARD landing crossing; `sweep_walls` only watches Wall-classified
+/// segments. A sloped Floor segment carrying a one-way gate (the hull's shoulder) has NO lateral
+/// collision anywhere else, so a launched body from the side tunnels straight through.
+///
+/// CRITICAL FENCE: only `SideGate::OneWay` segments are swept here -- `Solid`/`Soft` (`gate_side
+/// == Off`, every ordinary platform/sloped stroke) are skipped before the test runs, so this fn
+/// changes nothing for them.
+///
+/// The mover's one-frame displacement is swept as a CIRCLE of radius `body_r` (`geo::
+/// ray_vs_capsule`, the same primitive landings ride on), not a bare line: a fast diagonal launch
+/// can cut the convex corner between two adjacent segments without crossing either one's exact
+/// bounded span -- the capsule's endpoint discs catch a body-width crossing at a shared vertex.
+/// Admitted (`gate_admits` with the mover's velocity) passes through untouched. Denied clamps
+/// `pos` flush onto the segment's line along its gate normal and hands that normal back.
+pub fn sweep_gated_floor_lateral(
+    prev_pos: Vector2,
+    pos: Vector2,
+    mover_vel: Vector2,
+    body_r: f32,
+    surfs: &[Surf],
+) -> Option<GatedFloorHit> {
+    let disp = pos - prev_pos;
+    for s in surfs {
+        if s.kind != SurfKind::Floor || !matches!(s.gate, SideGate::OneWay { .. }) {
+            continue;
+        }
+        if geo::ray_vs_capsule(prev_pos, disp, s.a, s.b, body_r, 1.0).is_none() {
+            continue; // this frame's displacement (with body width) never reaches the segment
+        }
+        // `prev_pos` needs a full body-width of clearance from the line -- a mover that just
+        // left this exact segment (one frame after `ground_ink` released it) still sits within
+        // `body_r` of it for a few frames, and that's not a genuine approach to block.
+        if (prev_pos - s.a).dot(s.gate_normal).abs() < body_r {
+            continue;
+        }
+        if gate_admits(s.gate, s.gate_normal, mover_vel) {
+            continue; // admitted: pass through untouched
+        }
+        let penetration = (pos - s.a).dot(s.gate_normal);
+        return Some(GatedFloorHit {
+            pos: pos - s.gate_normal * penetration,
+            normal: s.gate_normal,
+            owner: s.owner,
+        });
+    }
+    None
+}
+
+/// One-line call-site wrapper for `sweep_gated_floor_lateral`: writes back pos/vel and refreshes
+/// air resources on a denied crossing, no-op otherwise. Skipped while pinned to an ink floor --
+/// that walk already tracks the surface via `ink_floor_y_near`, and this straight-line sweep
+/// false-positives at a segment vertex right after `ground_ink` releases (see gate_tests.rs).
+/// Keeps both za_warudo.rs call sites (integrate_collide, hitstun_slide) call-site-only.
+pub fn apply_gated_floor_lateral(prev_pos: Vector2, n: &mut Fighter, t: &Tune, body_r: f32, surfs: &[Surf]) {
+    if n.ground_ink < 0 {
+        if let Some(g) = sweep_gated_floor_lateral(prev_pos, n.pos, n.vel, body_r, surfs) {
+            n.pos = g.pos;
+            n.vel = geo::reflect(n.vel, g.normal, 0.0);
+            touch_refresh(n, t);
+        }
+    }
 }
 
 /// THE resource-refresh site (body-bus rule): ANY surface touch resets air resources.
@@ -518,30 +619,34 @@ pub(crate) fn on_real_floor(pos: Vector2, surfs: &[Surf], tol: f32) -> bool {
 mod tests {
     use super::*;
 
-    fn floor(ax: f32, ay: f32, bx: f32, by: f32, solid: bool) -> Surf {
+    pub(super) fn floor(ax: f32, ay: f32, bx: f32, by: f32, solid: bool) -> Surf {
+        let (a, b) = (Vector2::new(ax, ay), Vector2::new(bx, by));
         Surf {
-            a: Vector2::new(ax, ay),
-            b: Vector2::new(bx, by),
+            a,
+            b,
             solid,
             vel: Vector2::ZERO,
             kind: SurfKind::Floor,
             owner: SurfOwner::Platform(0),
             gate: if solid { SideGate::Solid } else { SideGate::Soft },
+            gate_normal: segment_gate_normal(a, b),
         }
     }
-    fn wall(x: f32, top: f32, bot: f32) -> Surf {
+    pub(super) fn wall(x: f32, top: f32, bot: f32) -> Surf {
+        let (a, b) = (Vector2::new(x, top), Vector2::new(x, bot));
         Surf {
-            a: Vector2::new(x, top),
-            b: Vector2::new(x, bot),
+            a,
+            b,
             solid: true,
             vel: Vector2::ZERO,
             kind: SurfKind::Wall,
             owner: SurfOwner::Platform(0),
             gate: SideGate::Solid,
+            gate_normal: segment_gate_normal(a, b),
         }
     }
     /// Same surf, a different gate -- the one-way tests below only ever vary this.
-    fn gated(mut s: Surf, gate: SideGate) -> Surf {
+    pub(super) fn gated(mut s: Surf, gate: SideGate) -> Surf {
         s.gate = gate;
         s
     }

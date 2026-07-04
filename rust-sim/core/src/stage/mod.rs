@@ -244,10 +244,28 @@ impl Helm {
 /// so finalize-style mass rules read it as "not a body" — immovable, unstrikeable, zone-exempt,
 /// exactly the baked-stage gates every ink pass already has. Crew steer from inside; boost/jump
 /// back out the same hole.
+///
+/// The hull is now ALSO one-way (plans/body-unify.md step 5 follow-up, the dome-shoulder
+/// tunneling playtest bug): `gate_side = PassBackward` so the rim blocks a launched fighter
+/// arriving from OUTSIDE while still letting crew drop/boost back OUT through it (the cockpit
+/// bowl's own bottom stays exit-only, as PEN's doc above already promises).
+///
+/// Picking `PassBackward` here (not `PassForward`) is winding-dependent, and the bake's winding
+/// is NOT what `body::Surf`'s per-kind reorder uses for its span math (Floor: ascending x; Wall:
+/// ascending y — that reorder flips a closed loop's normal from one arc to the next, see `Surf::
+/// gate_normal`'s doc). `Surf::gate_normal` is fixed instead from this fn's own un-reordered
+/// `world_seg` tangent, i.e. the loop below's literal `pts[i] -> pts[i+1]` walk: vertex 16 around
+/// through 0 to vertex 14, always increasing `k` (mod `SHIP_SEGS`). For every segment on that
+/// walk, `contact::segment_gate_normal` of the RAW (un-reordered) endpoints points INWARD toward
+/// `SHIP_HOME` (verified directly off this bake for all 18 real segments — not just a couple of
+/// spot checks — before picking this row). `gate_admits` admits when the mover's velocity runs
+/// WITH `PassForward`'s normal, AGAINST it for `PassBackward`; since the raw normal is inward and
+/// we want OUTWARD (egress) to admit, that is the negated normal, i.e. `PassBackward`.
 pub fn bake_ship() -> InkPath {
     let mut p = InkPath::EMPTY;
     p.props = StrokeProps::PEN;
     p.props.density = 0.0;
+    p.props.gate_side = GateSide::PassBackward;
     // open polyline: vertex 16 (right of the top gap) around the bottom to vertex 14
     // (left of the gap). Vertex 15 — the exact top — is the hole.
     let mut i = 0;
