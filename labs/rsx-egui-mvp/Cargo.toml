@@ -1,0 +1,5 @@
+# Standalone workspace. NOT part of rust-sim/ (which is its own workspace).
+# Kept isolated so the lab can pin churny dioxus-rsx without touching the game.
+[workspace]
+resolver = "2"
+members = ["macro", "demo"]

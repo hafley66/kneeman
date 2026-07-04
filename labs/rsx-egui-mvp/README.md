@@ -1,0 +1,276 @@
+# rsx → egui MVP lab
+
+Proves one thing: **dioxus-rsx grammar can drive egui** through a custom proc-macro that folds
+the parsed dioxus AST into plain immediate-mode egui calls. Writing views in *actual* rsx grammar
+means a future migration to dioxus-native/Blitz is "swap the macro import", not a rewrite.
+
+Standalone two-crate workspace. Not part of `rust-sim/`.
+
+```
+labs/rsx-egui-mvp/
+  Cargo.toml        # workspace root: members = ["macro", "demo"]
+  macro/            # proc-macro: parses egui_rsx!{...} with dioxus-rsx's public AST, emits egui
+  demo/             # counter+list view using the macro + headless render test
+  screenshots/      # committed proof PNGs
+  expanded.rs       # real macro expansion of the demo view
+  README.md
+```
+
+## Pipeline
+
+```
+egui_rsx! { div { ... } }                      source (dioxus rsx grammar)
+        │  syn::parse_macro_input as CallBody   dioxus_rsx::CallBody: Parse
+        ▼
+   CallBody { body: TemplateBody { roots: Vec<BodyNode>, .. } }   parsed AST (READ ONLY)
+        │  emit_roots / emit_node  (our fold; we never call the AST's own ToTokens)
+        ▼
+   plain egui calls against ambient `ui: &mut egui::Ui`           TokenStream2
+        │  rustc
+        ▼
+   egui_kittest Harness + wgpu(Metal) headless render → PNGs      proof
+```
+
+The macro reads the dioxus AST and emits egui. It **never** invokes dioxus-rsx's `ToTokens`
+impls — those emit `dioxus_core::Template`/`VNode`/`DynamicNode` code that needs the whole dioxus
+runtime. We only walk the parsed tree.
+
+### Mapping (MVP)
+
+| rsx | egui emission |
+|---|---|
+| `div { .. }` | `egui::Frame::group(ui.style()).show(ui, \|ui\| { ..children.. });` |
+| `button { onclick: h, "text" }` | `if ui.button("text").clicked() { (h)(); }` |
+| `label { ".." }` / bare text | `ui.label(<ifmt>);` |
+| `for pat in expr { .. }` | literal `for pat in expr { .. }` |
+| `if cond { .. } else { .. }` | literal `if`/`else if`/`else` |
+| `class: ".."` | resolved against the stylesheet at expansion time (Lab 2); inert `let _egui_rsx_class = "..";` marker still emitted (see gotcha 4) |
+| `Component { }` | `compile_error!` — out of scope |
+
+`state`, `out`, and event handler bodies are copied verbatim from the parsed tokens, so they close
+over whatever the call site has in scope. State model is the intent-dam: the view only reads
+`&AppState` and pushes `Msg`s into `out: &mut Vec<Msg>`; the caller drains `out` after the ui pass.
+
+## Lab 2 — CSS-ish styling ("CSS at build time, egui at runtime")
+
+`class:` attrs resolve against a real `.css` file **at macro-expansion time**. The view code stays
+maximally jsx-y — `class: "panel"` only, no style-shaped syntax in the rsx. Styling lives in
+`demo/styles.css`. The macro sees the whole static element tree (tags, classes, ancestry), so
+selector matching + the cascade run inside the proc macro and the computed values are baked into
+the egui calls as literals. No shadow tree, no runtime cascade, no stylo.
+
+```rust
+egui_rsx! {
+    stylesheet: "styles.css",          // path resolves against the CALLER crate's CARGO_MANIFEST_DIR
+    div { class: "panel", label { class: "title", "hi" } button { onclick: h, "go" } }
+}
+```
+
+### Selector / property support matrix
+
+| selector | supported | how |
+|---|---|---|
+| `element` (`label`, `button`, `div`) | yes | `has_local_name` |
+| `.class` | yes | simplecss lowers to `[class~=name]` → `attribute_matches("class", Contains)` |
+| `element.class` | yes | compound of the two above |
+| descendant `.panel button` | yes | `parent_element` walk over the flattened tree |
+| `:hover` / `:active` (on button) | yes | re-run the cascade with that pseudo-class asserted; bake into egui widget-state slots |
+| `+` / `~` siblings, `:first-child` | parsed but unused | `prev_sibling_element` is wired; demo has no such rule |
+| `#id`, `*`, attribute selectors | not used | simplecss supports them; no demo rule exercises them |
+
+| property | egui target |
+|---|---|
+| `background-color` (container) | `Frame::fill` |
+| `border: <w>px <style> <color>` | `Frame::stroke` (`Stroke::new(w, color)`; `<style>` ignored) |
+| `border-radius: <r>px` | `Frame::corner_radius(CornerRadius::same(r as u8))` / button `WidgetVisuals::corner_radius` |
+| `padding: <p>px` | `Frame::inner_margin(Margin::same(p as i8))` (single value only) |
+| `color` (label/button text) | `RichText::color` |
+| `font-size: <s>px` | `RichText::size` |
+| `background-color` (label text) | `RichText::background_color` |
+| `background-color` (button) | scoped `ui.visuals_mut().widgets.{inactive,hovered,active}.weak_bg_fill` (+ `bg_fill`) |
+
+Color forms: `#rgb`, `#rrggbb`, `#rrggbbaa`. Specificity + later-wins ties come from simplecss
+(`Selector::specificity() -> [id, class, type]`); rules are applied low→high so the winner is
+applied last. Example: `.title` (class) beats `label` (element) for `color`, so the title label is
+white, not `#333`.
+
+### Why simplecss (=0.2.2)
+
+Hand-rolling a selector matcher with correct specificity is the fiddly part, and `simplecss` (the
+CSS2 parser resvg/usvg use) hands it over for free: `StyleSheet::parse`, `Rule { selector,
+declarations }`, `Selector::{specificity, matches}`, and an `Element` trait you implement over your
+own node type. We implement `simplecss::Element` for a flattened view of the rsx tree
+(`MatchNode { arena, idx, hover, active }`); `parent_element`/`prev_sibling_element` index into the
+arena, `attribute_matches("class", ..)` reads the baked class string, and `pseudo_class_matches`
+returns our `hover`/`active` flag so a `:hover` selector only matches in the hover pass.
+`lightningcss` would be overkill (full CSS3, browser-grade) and pulls a large dep tree into a proc
+macro; a bespoke parser would re-derive specificity by hand. `simplecss` is ~1 small crate, no
+transitive deps.
+
+### `stylesheet:` header parsing (without breaking CallBody)
+
+`dioxus_rsx::CallBody::parse` expects the token stream to be rsx nodes; `stylesheet: "..",` is not a
+valid top-level node. So we peel the header off **first**: `RsxInput: Parse` peeks for `ident :`
+(a top-level rsx node is always `tag { .. }`, i.e. an ident followed by a *brace*, so `ident :`
+unambiguously flags the header), consumes `stylesheet : "literal" ,` if the ident is `stylesheet`,
+then hands the *remaining* stream to `CallBody::parse`. CallBody never sees the header. The path
+resolves against the **caller** crate's `CARGO_MANIFEST_DIR` (cargo sets it on the rustc process
+running the proc macro, so `"styles.css"` → `demo/styles.css`); a missing file is a `compile_error!`
+aimed at the header span.
+
+The unstyled `view` (no header) takes the exact Lab 1 emission path (`Frame::group` + plain
+`ui.label`), so screenshots 01/02/03 stay byte-identical — the styled path is gated on
+`StyleCtx::styles.is_some()`.
+
+## Running
+
+```
+cd labs/rsx-egui-mvp
+cargo test                 # builds macro + demo, runs both render tests, writes screenshots/*.png
+```
+
+Regenerate `expanded.rs` (debug dump baked into the macro, no cargo-expand needed). The dump fires
+only for the STYLED invocation (`stylesheet:` present), so `expanded.rs` shows the baked CSS
+literals:
+
+```
+touch demo/src/lib.rs
+EGUI_RSX_DUMP="$PWD/expanded.rs" cargo build -p egui-rsx-demo
+```
+
+## Screenshots (the proof)
+
+Rendered headless via `egui_kittest` with the wgpu feature (Metal on this mac). The test clicks
+the button, drains the intent into state, and asserts both `state.count` and the rendered pixels
+changed.
+
+| file | shows |
+|---|---|
+| `screenshots/01-initial.png` | `count: 0`, `[increment]`, `alpha`, `beta` — inside the div group border |
+| `screenshots/02-after-click.png` | `count: 1` after one click + drain |
+| `screenshots/03-if-branch.png` | `count: 3`, plus the `high` label from the `if count > 2` branch |
+| `screenshots/04-styled.png` | Lab 2 styled view: `#ece9d8` panel, `#0054e3` border, white-on-blue `.title`, `#333` labels, `#f0f0ea` button |
+| `screenshots/05-styled-hover.png` | button hovered → fill repaints `#f0f0ea` → `#fff7e0` (egui_kittest `Node::hover()` works) |
+
+`04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
+pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the
+CSS value survived parse → cascade → baked literal → `Frame::fill` → wgpu render, plus that the
+inactive button fill `#f0f0ea` and the hover fill `#fff7e0` reach real pixels.
+
+## Dependency pins
+
+Exact-pinned because dioxus-rsx tracks dioxus internals and its AST churns between releases.
+
+| crate | version | why this one |
+|---|---|---|
+| `dioxus-rsx` | `=0.6.2` | last 0.6.x; AST parses standalone (see below) |
+| `syn` | `=2.0.118` | `full` for Expr/Pat inside for/if |
+| `quote` | `=1.0.46` | |
+| `proc-macro2` | `=1.0.106` | dioxus-rsx also wants `span-locations`; cargo unifies |
+| `prettyplease` | `=0.2.37` | only for the `EGUI_RSX_DUMP` debug path |
+| `simplecss` | `=0.2.2` | CSS2 parse + selector matching + specificity (Lab 2); resvg/usvg's parser |
+| `egui` | `=0.35.0` | |
+| `egui_kittest` | `=0.35.0` | features `wgpu` + `snapshot` |
+| `image` | `=0.25.10` | save `RgbaImage` from `harness.render()` |
+
+## Gotchas hit while building
+
+1. **dioxus-rsx AST parses standalone — no dioxus_core context needed at parse time.**
+   `CallBody`, `BodyNode`, `Element`, `Attribute`, etc. all implement `syn::parse::Parse`, and
+   parsing pulls in zero dioxus runtime. `dioxus_core` only shows up in the AST's `ToTokens`
+   impls, which we don't call. So `syn::parse_macro_input!(input as CallBody)` Just Works with
+   the library crate alone. This is the whole reason the lab is viable; it was the main risk in
+   the plan and it did not bite.
+
+2. **The AST is deeper than docs.rs shows.** docs.rs renders the type list but not field types
+   (33% doc coverage on 0.6.2). Had to read the crate source to learn the real shapes:
+   - `CallBody { body: TemplateBody, .. }`, `TemplateBody { roots: Vec<BodyNode>, .. }` — the
+     node list you want is `call_body.body.roots`, not a field on CallBody directly.
+   - `BodyNode` variants: `Element`, `Component`, `Text(TextNode)`, `RawExpr(ExprNode)`,
+     `ForLoop(ForLoop)`, `IfChain(IfChain)`.
+   - `Element { name: ElementName, raw_attributes: Vec<Attribute>, children: Vec<BodyNode>, .. }`.
+     Use `raw_attributes` (lossless, pre-merge); `merged_attributes` is for dioxus's own codegen.
+   - `ForLoop { pat: syn::Pat, expr: Box<syn::Expr>, body: TemplateBody, .. }`.
+   - `IfChain { cond: Box<Expr>, then_branch: TemplateBody, else_if_branch: Option<Box<IfChain>>,
+     else_branch: Option<TemplateBody>, .. }` — else-if is a nested `IfChain`, recurse on it.
+
+3. **rsx text is an `IfmtInput`, and its own `ToTokens` is exactly what egui wants.**
+   `TextNode { input: HotReloadFormattedSegment, .. }` and `HotReloadFormattedSegment.formatted_input`
+   is an `IfmtInput`. `IfmtInput::to_tokens` emits a bare `&str` literal for a static string, or
+   `::std::format!(..)` when it has splices — no dioxus types. So `label { "count: {state.count}" }`
+   becomes `ui.label(::std::format!("count: {0:}", state.count))` for free by reusing that impl,
+   rather than re-deriving format args. `{state.count}` is a field access (not a bare ident) so it
+   goes positional (`{0:}`); a bare `{name}` stays `format!("{name}")`.
+
+4. **A proc-macro cannot emit `//` comments.** The plan wanted `class:` "recorded as a comment".
+   Token streams carry no comments (they are whitespace, stripped by the lexer). So the emitter
+   records the class as an inert `let _egui_rsx_class = "panel";` binding — visible in `expanded.rs`,
+   underscore-prefixed so it never warns, and dead (egui has no styling here; that is a later lab).
+
+5. **`onclick` closures are `PartialClosure`, not `syn::ExprClosure`.** dioxus wraps event handlers
+   in its own `PartialClosure` type (for partial-expansion autocomplete). It still `ToTokens` back
+   to a normal closure, so `(#handler)()` works. The demo uses a zero-arg `|| out.push(Msg::Inc)`
+   to match the plan's `(h)()` call shape; a real event handler taking `|e|` would need an argument.
+
+6. **`egui_kittest` needs the builder + `wgpu` feature to render; `new_ui` alone can't.**
+   `Harness::new_ui(..)` uses a `LazyRenderer` whose `render()` errors. Use
+   `Harness::builder().wgpu().build_ui(..)`; then `harness.render()` returns `image::RgbaImage`.
+   We save that directly instead of `harness.snapshot(name)` — `snapshot()` diffs against a
+   committed baseline and panics on first run unless `UPDATE_SNAPSHOTS=1`, whereas `render()+save`
+   gives the PNG unconditionally and we assert pixel inequality ourselves.
+
+7. **Interior mutability for the harness closure.** `build_ui` holds the view closure for the
+   harness lifetime, so it captures `state`/`out` by shared reference. To also mutate them between
+   `run()`s (the drain step), both are `RefCell`; the closure borrows at frame time, the test
+   borrows between frames, no aliasing conflict.
+
+8. **`render()` paints a mouse-cursor overlay** at the last hover position. After a click the
+   cursor sits on the button, which would clutter the PNG. `harness.remove_cursor(); harness.run();`
+   before rendering drops it, so the screenshots show only the UI.
+
+## Gotchas hit in Lab 2 (styling)
+
+9. **`class:` value extraction needs `IfmtInput::to_static`.** `class: "panel"` parses to
+   `AttributeValue::AttrLiteral(HotLiteral::Fmted(seg))` where `seg.formatted_input` is an
+   `IfmtInput`. `IfmtInput::to_static() -> Option<String>` returns `Some` only when every segment
+   is a literal (no `{expr}` splice), which is exactly the static-class case selectors can match.
+   `HotLiteral` is re-exported from the crate root (`dioxus_rsx::HotLiteral`).
+
+10. **simplecss lowers `.class` to an attribute selector.** There is no dedicated class token in the
+    `Element` trait — `.panel` becomes `attribute_matches("class", AttributeOperator::Contains("panel"))`
+    (`~=` semantics: whitespace-separated word match). Implement that arm or class selectors silently
+    never match. `#id` similarly lowers to `attribute_matches("id", Matches(..))`.
+
+11. **Compile-time cascade = re-run matching per interaction state.** egui has no runtime cascade to
+    lean on, so `:hover`/`:active` are baked as three separate `ComputedStyle`s (base/hover/active).
+    Each is the same specificity-ordered fold with the pseudo-class flag flipped in the
+    `Element` impl's `pseudo_class_matches`. A `button:hover` rule (specificity `[0,1,1]`) overlays
+    the plain `button` rule (`[0,0,1]`) only in the hover pass. The result lands in
+    `ui.visuals_mut().widgets.{inactive,hovered,active}`, scoped and restored after the button call.
+
+12. **Button fill is `weak_bg_fill`, not `bg_fill`.** egui buttons are "optional-fill" widgets: their
+    background comes from `WidgetVisuals::weak_bg_fill`. Setting only `bg_fill` does nothing visible
+    for a button. We set both to be safe, but `weak_bg_fill` is the one that paints.
+
+13. **egui_kittest CAN hover.** `Node::hover()` sends `Event::PointerMoved(rect.center())`, enough to
+    put the button in its `hovered` visuals slot for the next frame — so `05-styled-hover.png` is
+    real, not a stretch drop. Caveat: do **not** call `remove_cursor()` before rendering the hover
+    frame; it sends `PointerGone`, which drops the pointer and un-hovers the button. The cursor
+    overlay therefore shows in `05` (expected — it is why the button is hovered).
+
+14. **AST-pointer identity keys the per-element styles.** The macro walks the tree twice (once to
+    build the match arena + cascade, once to emit), and `BodyNode` has no id. We key the computed
+    styles by `el as *const Element`; the parsed `body` is immutable for the macro's lifetime, so the
+    pointers are stable across both walks. `BodyNode::Element(Element)` is inline (not boxed), which
+    is fine as long as the owning `Vec` never reallocates — it does not, `body` is read-only.
+
+15. **What egui could not express.** No box-shadow (the `.title` blue bar has no drop shadow; egui
+    `Frame` has shadows but the subset omits the property). No per-side border/padding (`Margin::same`
+    / a single `Stroke` only). Label `background-color` via `RichText` tints only the text run's
+    background, not a full-width bar — acceptable for the `.title` demo but not true block backgrounds.
+    Layout properties (width/height/flex) are out of scope (taffy is a later lab).
+
+## Out of scope (next labs)
+
+Components, focus handling, futures-signals holes, layout (width/flex/margin-collapsing → taffy),
+inheritance beyond direct color/font-size, `!important`, media queries, runtime restyle.

@@ -1,0 +1,10 @@
+/* Lab 2 stylesheet — resolved at MACRO-EXPANSION time against the static element tree.
+   Subset only: background-color, color, border (width+color), border-radius, padding, font-size.
+   Selectors: element, .class, element.class, descendant, :hover/:active on button.
+   Specificity + later-wins ties come from simplecss (Selector::specificity). */
+
+.panel  { background-color: #ece9d8; border: 1px solid #0054e3; border-radius: 4px; padding: 8px; }
+.title  { color: #ffffff; background-color: #0054e3; font-size: 14px; }
+label   { color: #333333; }
+button  { background-color: #f0f0ea; color: #222222; border-radius: 3px; }
+button:hover { background-color: #fff7e0; }
