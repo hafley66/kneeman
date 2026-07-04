@@ -62,3 +62,30 @@ on repeat.
   shadow copy that can drift.
 - "World is big" (SimState now ~15 KiB at MAX_ITEMS=128) is accepted for now; the local
   scrub ring sizes off the same snapshots rollback already takes.
+
+## Godot AnimationPlayer as the editor frontend (captured 2026-07-04)
+
+Directed: bridge our world's animations into Godot so they are editable with Godot's
+own animation tooling, and bridge the edits back. The observation that unlocks it: a
+move is already rows (Hitbox windows + WindowFx opcodes keyed to frame ranges), and a
+Godot Animation resource is a text .tres of typed keyframe tracks -- both sides are
+data, so the bridge is a translator, never a runtime dependency.
+
+- **Export (world -> Godot)**: a generator walks the move rows and writes one
+  Animation .tres per move: value tracks for hitbox offset/radius/damage/angle keyed
+  at window starts/ends, method-call or custom tracks for fx opcodes. Track names are
+  the row field names, so the mapping is self-describing.
+- **Edit**: Godot's animation panel gives the timeline UI (scrub, keys, easing,
+  copy-paste across moves) for free -- this is the cheap first version of the timeline
+  editor above, before any bespoke egui editor exists.
+- **Import (Godot -> world)**: parse the .tres back into rows. The fx vocabulary is
+  CLOSED (enums), so the importer rejects unknown track names/types with a diagnostic
+  instead of absorbing arbitrary Godot features -- the rollback fence stays intact.
+  Output is either pretty-printed Rust consts (checked in) or a WorldStore::put_asset
+  blob, the same two outputs the timeline-editor section already names.
+- **Round trip**: `just anim-sync` (export, edit in Godot, import, diff). Dev-time
+  only; core never links godot. Live feel-checks ride the existing tune-panel seam
+  (create mode, no netplay).
+- **Fence**: easing curves between keys are a Godot-side nicety; on import they get
+  SAMPLED at frame boundaries into the flat per-frame rows -- the sim never learns
+  about curves. Anything that cannot be expressed as rows fails the import loudly.
