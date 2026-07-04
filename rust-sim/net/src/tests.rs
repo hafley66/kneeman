@@ -201,6 +201,9 @@ fn simstate_bincode_roundtrip_resumes_identically() {
 /// revert-and-remeasure. Run `cargo test -p smash_net item_cap_raise_size_report -- --nocapture` to
 /// see the printed numbers; the `assert_eq!` just pins that arithmetic so a future `Item` field can't
 /// silently drift this report out of sync with the real encoding.
+///
+/// Current reading (2026-07-04, after `Item.hp: f32` for item-strikeable): 52 B/item (was 48 -- the
+/// appended 4-byte `hp`), so 9810 B (MAX_ITEMS=20) -> 15426 B (MAX_ITEMS=128), = 52 x 108 = +5616 B.
 #[test]
 fn item_cap_raise_size_report() {
     use smash_core::{state_size_bytes, Item, MAX_ITEMS};

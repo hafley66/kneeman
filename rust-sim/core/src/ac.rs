@@ -125,6 +125,7 @@ pub(crate) fn ac_fire(n: &mut SimState, idx: usize, aim: Vector2, _t: &Tune) {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: crate::items::hurt::item_hp(spec.shot), // projectile shots opt out (0.0)
     };
     debug_assert!(item_logic(spec.shot).land != crate::item::Land::Settle);
     n.fighters[idx].arm_cd = spec.cadence;

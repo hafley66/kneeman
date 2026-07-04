@@ -51,6 +51,7 @@ fn holding_dropper(facing: f32, gas: f32) -> SimState {
         stroke: StrokeRegistry::TETRIS_ROW,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     };
     s
 }

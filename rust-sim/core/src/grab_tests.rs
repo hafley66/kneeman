@@ -36,6 +36,7 @@ fn laser_gun_at(pos: Vector2) -> Item {
         stroke: 0,
         thrown: false,
         mount: -1,
+        hp: 0.0,
     }
 }
 

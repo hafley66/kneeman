@@ -287,6 +287,9 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
             resolve_combat(fa, b, fb, aim_b, &tunes[a], &tunes[b]); // a attacks b (victim b DIs)
         }
     }
+    // Items are strikeable bodies (Strikeable, plans/trait-math.md): after fighter-vs-fighter
+    // combat, live hitboxes chip item hp + knock items back; a 0-hp item despawns.
+    items::hurt::item_strikes(&mut n, np, &tunes);
     for a in 0..np {
         for b in 0..np {
             if a == b {
@@ -349,6 +352,8 @@ mod foundations_tests;
 mod geo_wiring_tests;
 #[cfg(test)]
 mod grab_tests;
+#[cfg(test)]
+mod item_hurt_tests;
 #[cfg(test)]
 mod land_cancel_tests;
 #[cfg(test)]
