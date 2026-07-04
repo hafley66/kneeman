@@ -68,6 +68,17 @@ or an editable/synced row. Editor-editability is the consequence, never the reas
     the tool lane. All three compose on one entity (boss item: knocked around more over
     time AND eventually dies AND runs dry) -- three fields, three spenders.
 
+Ink meter lifecycle (directed 2026-07-04): inks come in all kinds along this axis.
+Knockback-only inks carry percent alone (today's InkPath.hp field IS percent-shaped
+despite the name -- scales knockback taken, flag for rename). Anchored inks carry hp
+that gates the ATTACHMENT: damage chips it, and at zero the stroke breaks off its
+anchored parent/sibling -- detach IS the destruction event, not deletion. The detached
+stroke then lives on as a free body governed by percent knockback. So hp is the meter
+of the EDGE (the pin/joint), percent is the meter of the BODY; one stroke transitions
+attached(hp) -> detach event -> free(percent). This is the same two-channel break as
+the fracture plan (chip damage vs over-threshold impulse, plans/body-unify.md step 7):
+both channels sever an edge, and everything after severance is ordinary body physics.
+
 ## The unifications
 
 - **Ink vs item = Extent only.** A 1-segment throwable ink and an item differ in one
@@ -117,6 +128,16 @@ or an editable/synced row. Editor-editability is the consequence, never the reas
   Floor = dot(normal, -g_hat) > cos(floor_tol), jump = -g_hat * v, fastfall along
   g_hat. Customers already queued: topdown badge (g = ZERO), hull structural support
   ("along the gravity vector"), rotated-gravity wall-walk modes.
+- **Grounded is derived, never a special world (directed 2026-07-04).** Air-vs-ground
+  stays first-class SMASH semantics (move tables, landing lag, throw rows key on it),
+  but the PREDICATE becomes "standing on a contact whose normal opposes gravity":
+  grounded = has a supporting contact with dot(normal, -g_hat) > cos(floor_tol). The
+  fighter keeps its grounded flag as cached state; what changes is where it comes from
+  -- the gravity-relative contact test, not a hardcoded y-floor check. Rotated gravity
+  then makes walls into floors for free, and the PM feel bar is preserved because the
+  FSM still branches on the flag exactly as Melee does; only its derivation is
+  geometry + materials. Acceptance bar for the whole physics arc: replicate PM feel,
+  with physics/materials/geometry as the composition underneath.
 - **3D-someday is the same discipline.** The trait/enum/struct system, rows, pins,
   fx vocabularies, fold points, and both physics lanes are dimension-free. Swap set is
   known and bounded: Vector2 -> Vector3, rot f32 -> quaternion, scalar cross, polyline

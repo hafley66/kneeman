@@ -254,9 +254,9 @@ fn weak_strike_shakes_without_unlocking_and_strong_strike_launches() {
         "below ink_launch_speed: still locked"
     );
     assert!(ink.shake > 0, "shakes as its hitstun");
-    assert!(ink.hp > 0.0, "chip damage builds hp");
+    assert!(ink.percent > 0.0, "chip damage builds hp");
     // strong: the item-throw hit launches; an off-center contact spins it (the soccer ball)
-    let hp_before = ink.hp;
+    let percent_before = ink.percent;
     let corner = ink.world_pt(0);
     resolve_hit_ink(
         &t.throw_item.hit,
@@ -272,7 +272,7 @@ fn weak_strike_shakes_without_unlocking_and_strong_strike_launches() {
         "launched up-and-out toward facing"
     );
     assert!(ink.omega != 0.0, "an off-center hit torques the body");
-    assert!(ink.hp > hp_before);
+    assert!(ink.percent > percent_before);
 }
 
 #[test]
@@ -282,13 +282,13 @@ fn strikes_never_touch_baked_or_still_authored_ink() {
     baked.mass = 0.0; // baked stage sentinel
     resolve_hit_ink(&t.throw_item.hit, 9.0, 1.0, baked.pos, &mut baked, &t);
     assert_eq!(baked.vel, Vector2::ZERO);
-    assert_eq!(baked.hp, 0.0);
+    assert_eq!(baked.percent, 0.0);
 
     let mut drawing = body_at(Vector2::new(600.0, 500.0));
     drawing.drawing = true;
     resolve_hit_ink(&t.throw_item.hit, 9.0, 1.0, drawing.pos, &mut drawing, &t);
     assert_eq!(drawing.vel, Vector2::ZERO);
-    assert_eq!(drawing.hp, 0.0);
+    assert_eq!(drawing.percent, 0.0);
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn strike_ink_hits_by_contact_and_reports_it() {
         1.0,
         &t
     ));
-    assert_eq!(paths2[0].hp, 0.0);
+    assert_eq!(paths2[0].percent, 0.0);
 }
 
 // --- billiards (plans/body-bus.md step 6) ---------------------------------------------------------

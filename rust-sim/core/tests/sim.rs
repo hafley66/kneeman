@@ -1087,9 +1087,9 @@ fn a_jab_strikes_the_ink_it_touches() {
         s = step(&s, &[&idle(), &idle()], &t);
     }
     assert!(
-        s.paths[0].hp > 0.0,
+        s.paths[0].percent > 0.0,
         "the jab connected with the ink (hp = {})",
-        s.paths[0].hp
+        s.paths[0].percent
     );
 }
 

@@ -276,7 +276,7 @@ pub fn checksum(s: &SimState) -> u128 {
         fold(p.pos.y.to_bits() as u64);
         fold(p.vel.x.to_bits() as u64);
         fold(p.vel.y.to_bits() as u64);
-        fold(p.hp.to_bits() as u64);
+        fold(p.percent.to_bits() as u64);
         fold(p.mass.to_bits() as u64);
         fold(p.shake as u64);
         fold(p.rot.to_bits() as u64);

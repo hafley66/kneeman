@@ -489,7 +489,7 @@ pub struct InkPath {
     // ── rigid body (translation only) ──
     pub pos: Vector2, // reference point (centroid at finalize), world space
     pub vel: Vector2, // px/s; ZERO = still, nonzero = traveling
-    pub hp: f32,      // damage %, scales knockback taken (fighters' formula)
+    pub percent: f32, // damage %, scales knockback taken (fighters' formula) -- an amplifier, never a gate
     pub mass: f32,    // Σ|seg|·density at finalize; 0.0 = not a body (baked/drawing)
     pub shake: i64,   // hitstun frames left from a too-weak strike (cosmetic jitter)
     pub rot: f32,     // orientation (rad) — nonzero ONLY in flight; settle bakes it
@@ -513,7 +513,7 @@ impl InkPath {
         budget: 0.0,
         pos: Vector2::ZERO,
         vel: Vector2::ZERO,
-        hp: 0.0,
+        percent: 0.0,
         mass: 0.0,
         shake: 0,
         rot: 0.0,
@@ -1291,7 +1291,7 @@ pub fn resolve_hit_ink(
 
 /// Ink is another Sandbag (plans/body-bus.md): hurt shapes + damage% + weight into the shared
 /// KB formula, no FSM, never promoted to fighter. The launch-vs-shake threshold — a weak graze
-/// can't knock a platform out from under someone, but chip damage still builds `hp` toward a
+/// can't knock a platform out from under someone, but chip damage still builds `percent` toward a
 /// real launch — is THIS impl's policy, living in `absorb`, not bus law.
 impl PunchableFace for InkPath {
     fn bound(&self) -> (Vector2, f32) {
@@ -1307,7 +1307,7 @@ impl PunchableFace for InkPath {
         }
     }
     fn percent(&self) -> f32 {
-        self.hp
+        self.percent
     }
     fn heft(&self, _t: &Tune) -> f32 {
         mass_as_weight(self.mass)
@@ -1320,7 +1320,7 @@ impl PunchableFace for InkPath {
         }
     }
     fn absorb(&mut self, l: crate::combat::Launch, contact: Vector2, t: &Tune) {
-        self.hp += l.dmg;
+        self.percent += l.dmg;
         if l.speed >= t.ink_launch_speed {
             // ink vel is px/frame (integrate_ink adds gravity and steps pos += vel with no DT).
             self.vel = l.vel * DT;
