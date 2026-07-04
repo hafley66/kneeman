@@ -132,10 +132,13 @@ pub fn menu<T: Theme>(
             });
         });
 
-        // Breadcrumb: the only nav in compact mode (so it always renders there), and a "how did I
-        // get here" strip once roomy mode's rail has actually been navigated away from the landing
-        // page (stack depth > 1, i.e. at least one real crumb).
-        if compact || !real_crumbs.is_empty() {
+        // Breadcrumb: the only nav in compact mode (so it always renders there). In roomy mode the
+        // rail IS the top-level nav, so the crumb strip appears only for pages nested BELOW a rail
+        // entry (CharEdit): rail for the level, breadcrumb for the nesting, never both saying the
+        // same thing. (The Esc-arm's Menu-root seeding means real_crumbs alone is never empty on a
+        // reopen, so it can't be the roomy gate by itself -- that was the double-nav regression.)
+        let nested = !matches!(loc.base, Route::Menu) && !NAV.iter().any(|&(r, _)| r == loc.base);
+        if compact || (nested && !real_crumbs.is_empty()) {
             ui.separator();
             breadcrumb(ui, theme, &real_crumbs, loc.base, out, compact);
         }
@@ -150,11 +153,15 @@ pub fn menu<T: Theme>(
                 });
         } else {
             ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(132.0);
-                    rail(ui, theme, &cx, out);
-                });
-                ui.separator();
+                // Roomy + the root page: menu_root_page's body IS the section list, so the rail
+                // (the identical list) drops out -- the nav never renders itself twice.
+                if !matches!(loc.base, Route::Menu) {
+                    ui.vertical(|ui| {
+                        ui.set_width(132.0);
+                        rail(ui, theme, &cx, out);
+                    });
+                    ui.separator();
+                }
                 ui.vertical(|ui| {
                     ui.set_min_width(248.0);
                     egui::ScrollArea::vertical()
