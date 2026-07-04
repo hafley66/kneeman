@@ -1,0 +1,21 @@
+# Lint: ban trait objects (dyn) in core sim
+# Doctrine: zero dyn in the sim core (monomorphic, no vtables)
+# See plans/trait-math.md for the rationale.
+#
+# This rail catches `dyn` (trait objects: `dyn Trait`, `Box<dyn ...>`) anywhere in
+# rust-sim/core/src/**/*.rs using lexical match (not ast-grep), which catches
+# type positions, paths, generics, and comments. Comments are acceptable noise.
+
+# Core files where dyn may appear (currently none exist, but for forward-compat):
+rel allowed(path: file).
+
+# Trait object references in core sim source.
+rel dyn_ref(path: file, line: int).
+dyn_ref(p, line) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  match(p, rev, /\bdyn\s/, line).
+
+# The rail: dyn outside the (empty) allowlist.
+diag(path: p, line: line, severity: "error", code: "no-dyn",
+     msg: "trait object (dyn) in core sim") <-
+  dyn_ref(p, line), !allowed(p).
