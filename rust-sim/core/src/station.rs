@@ -73,6 +73,22 @@ pub fn spawn_station(n: &mut SimState, station: i8) -> Option<usize> {
     Some(slot)
 }
 
+/// Re-pin every mounted station item to its LIVE anchor. Runs AFTER the frame's ink
+/// integration + billiard (the hull's pos/rot are final), so the console travels with the
+/// flying ship exactly -- not one frame behind (2026-07-04 playtest: the helm item stayed
+/// parked where the ship used to be, and occupy reach reads the ITEM's pos). Same
+/// `station_anchor` read `stationed_step` pins the seated pilot with.
+pub(crate) fn repin_mounted(n: &mut SimState) {
+    for k in 0..MAX_ITEMS {
+        let m = n.items[k].mount;
+        if n.items[k].active() && m >= 0 {
+            if let Some(anchor) = station_anchor(&n.paths, m as usize) {
+                n.items[k].pos = anchor;
+            }
+        }
+    }
+}
+
 /// The occupy INTENT a fighter's FSM emits: empty-handed (the caller already gated that), not already
 /// stationed, an attack/grab press, and a mounted station in reach → `Act::Occupy`. Pure; the
 /// one-rider "already taken?" check is cross-fighter and lives in `occupy` (actuation).

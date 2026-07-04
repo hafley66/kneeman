@@ -576,6 +576,34 @@ fn mounted_station_never_falls_or_despawns_but_a_free_item_does() {
 }
 
 #[test]
+fn mounted_station_item_rides_the_flying_hull() {
+    // 2026-07-04 playtest: "the item for the control helm does not move" -- the console's pos
+    // was written once at spawn, so the flying ship left it parked behind (and out of occupy
+    // reach, which reads the ITEM's pos). update_items re-pins mounted items to the live
+    // anchor every frame, the same `station_anchor` read the seated pilot follows.
+    let (mut s, t) = seated();
+    let slot = station_slot(&s);
+    let start = s.items[slot].pos;
+    let boost = InputFrame { cx: 1.0, attack: true, attack_held: true, ..IDLE };
+    for f in 0..40 {
+        s = step(&s, &[&boost, &IDLE], &t);
+        let anchor = station_anchor(&s.paths, 0).unwrap();
+        assert!(
+            (s.items[slot].pos - anchor).length() < 1e-3,
+            "console pinned to the live anchor at frame {f}: {:?} vs {:?}",
+            s.items[slot].pos,
+            anchor
+        );
+    }
+    assert!(
+        (s.items[slot].pos - start).length() > 5.0,
+        "the console actually flew with the ship: {:?} -> {:?}",
+        start,
+        s.items[slot].pos
+    );
+}
+
+#[test]
 fn a_second_fighter_cannot_take_an_occupied_station() {
     // One rider per anchor: with fighter 0 locked in, fighter 0 keeps it and a second interacting
     // fighter is refused (its `station` stays -1).

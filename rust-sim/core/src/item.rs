@@ -762,6 +762,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
         }
         if it.mount >= 0 {
             continue; // mounted station (crate::station): inert fixture — skip physics/decay/hit
+                      // (station::repin_mounted, after ink integration, is what moves it)
         }
         if it.kind.is_held_tool() && it.thrown {
             // armed throw in flight: arc under gravity, damage the first non-thrower it grazes,

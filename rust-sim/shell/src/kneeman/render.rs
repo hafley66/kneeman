@@ -107,21 +107,35 @@ impl KneeMan {
         // whenever zoom is still catching up to a fresh target.
         let half_w = view.x * 0.5 / fit;
         let half_h = view.y * 0.5 / fit;
-        let (cx0, cx1) = (sim::BLAST_LEFT + half_w, sim::BLAST_RIGHT - half_w);
-        let (cy0, cy1) = (sim::BLAST_TOP + half_h, sim::BLAST_Y - half_h);
-        // Degenerate case: the blast span is narrower than the view (clamp range inverted, e.g. a
-        // very zoomed-out fit on a narrow stage axis). Fall back to the blast-frame center so the
+        // Clamp against the frame's LIVE zone rect, not the static blast frame: the zone-material
+        // hull extends it (`ZoneRect::extended`, same resolution the sim's KO check uses), so the
+        // camera keeps following a pilot flying the ship past where the static kill line used to
+        // be -- while parked this is byte-identical to the old static clamp.
+        let zone = sim::zone::ZoneRect::extended(sim::ink_blast_zone(&s.paths));
+        let (cx0, cx1) = (zone.lo.x + half_w, zone.hi.x - half_w);
+        let (cy0, cy1) = (zone.lo.y + half_h, zone.hi.y - half_h);
+        // Degenerate case: the zone span is narrower than the view (clamp range inverted, e.g. a
+        // very zoomed-out fit on a narrow stage axis). Fall back to the zone-rect center so the
         // camera holds still and centered instead of clamping backwards.
         let cx = if cx0 <= cx1 {
             focus.x.clamp(cx0, cx1)
         } else {
-            (sim::BLAST_LEFT + sim::BLAST_RIGHT) * 0.5
+            (zone.lo.x + zone.hi.x) * 0.5
         };
         let cy = if cy0 <= cy1 {
             focus.y.clamp(cy0, cy1)
         } else {
-            (sim::BLAST_TOP + sim::BLAST_Y) * 0.5
+            (zone.lo.y + zone.hi.y) * 0.5
         };
+        // LOCAL fighter is never allowed off-frame (the ship pickle: pilot far off-left, opponent
+        // on the stage -- the pack midpoint at the zoom floor loses both). After the zone clamp,
+        // pull the center just far enough that the local player stays inside the view with a
+        // margin; this deliberately WINS over the zone-edge clamp.
+        let m = 90.0_f32; // world-px margin from the view edge
+        let (lx0, lx1) = (local.x - half_w + m, local.x + half_w - m);
+        let (ly0, ly1) = (local.y - half_h + m, local.y + half_h - m);
+        let cx = if lx0 <= lx1 { cx.clamp(lx0, lx1) } else { local.x };
+        let cy = if ly0 <= ly1 { cy.clamp(ly0, ly1) } else { local.y };
         let target = Vector2::new(cx, cy);
         let zoom = Vector2::splat(fit);
         let k = 0.12; // ease factor per frame
@@ -420,14 +434,31 @@ impl KneeMan {
     ) {
         let local = self.local_handle.min(active.saturating_sub(1));
         let lf = s.fighters[local];
-        if let Some(idx) = sim::nearest_pickup(&lf, &s.items, t) {
-            let it = s.items[idx];
-            if let Some(card) = sim::MENU_ITEMS.iter().find(|c| c.kind == it.kind) {
+        // Three tooltip sources, most specific first: seated at the helm (the piloting
+        // controls), a mounted station in interact reach (how to take it -- `nearest_pickup`
+        // never matches stations, they are neither held tools nor badges), then an ordinary
+        // pickup's MENU_ITEMS card.
+        let helm: Option<(&str, &str)> = if lf.station >= 0 {
+            Some(("Helm", "c-stick: aim + hold attack: burn + jump: bail"))
+        } else if sim::nearest_station(&lf, &s.items, t).is_some() {
+            Some(("Helm", "attack: take the helm and fly the ship"))
+        } else {
+            None
+        };
+        let pickup: Option<(&str, &str)> = sim::nearest_pickup(&lf, &s.items, t)
+            .and_then(|idx| {
+                sim::MENU_ITEMS
+                    .iter()
+                    .find(|c| c.kind == s.items[idx].kind)
+                    .map(|c| (c.name, c.how))
+            });
+        if let Some((name, how)) = helm.or(pickup) {
+            {
                 const HEAD_CLEARANCE: f32 = 40.0; // above the ECB top, clear of the nametag too
                 let name_fs = 15;
                 let how_fs = 12;
-                let name_w = card.name.len() as f32 * name_fs as f32 * 0.56;
-                let how_w = card.how.len() as f32 * how_fs as f32 * 0.5;
+                let name_w = name.len() as f32 * name_fs as f32 * 0.56;
+                let how_w = how.len() as f32 * how_fs as f32 * 0.5;
                 let box_w = name_w.max(how_w) + 18.0;
                 let box_h = name_fs as f32 + how_fs as f32 + 16.0;
                 let head_y = (lf.pos.y - sim::ECB_HALF_H * 2.0 - HEAD_CLEARANCE)
@@ -458,14 +489,14 @@ impl KneeMan {
                     // resource wired up -- same ThemeDb fallback-only trick `draw_mech` uses).
                     for off in [Vector2::ZERO, Vector2::new(1.0, 0.0)] {
                         self.base_mut()
-                            .draw_string_ex(&font, name_pos + off, card.name)
+                            .draw_string_ex(&font, name_pos + off, name)
                             .font_size(name_fs)
                             .modulate(Color::from_rgb(1.0, 1.0, 1.0))
                             .done();
                     }
                     let how_pos = name_pos + Vector2::new(0.0, how_fs as f32 + 4.0);
                     self.base_mut()
-                        .draw_string_ex(&font, how_pos, card.how)
+                        .draw_string_ex(&font, how_pos, how)
                         .font_size(how_fs)
                         .modulate(Color::from_rgba(0.82, 0.88, 0.95, 0.95))
                         .done();

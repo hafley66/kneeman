@@ -323,6 +323,7 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
         n.paths[i] = p;
     }
     stage::resolve_ink_billiard(&mut n, t); // traveling↔ink impulse: momentum, spin, the un-lock chain
+    station::repin_mounted(&mut n); // hull pos/rot final: mounted consoles follow the flying ship
     ink_hits_items(&mut n, t); // flying ink pops bombs, ricochets bolts, shoves ground items
     ink_hits_fighters(&mut n, np, t); // a flying piece is a live hazard — its maker included
     stage::prune_outside(&mut n); // still ink that settled outside the blast zone dies
