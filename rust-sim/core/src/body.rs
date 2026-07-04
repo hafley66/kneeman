@@ -379,6 +379,26 @@ pub(crate) fn wall_deflect_into(wall_nx: f32, dir_sgn: f32, dir_mag: f32) -> boo
     wall_nx != 0.0 && dir_sgn == -wall_nx && dir_mag >= WALK_THRESH
 }
 
+/// Wall-jump payout for a jump off wall `wall_nx` (za_warudo spends the window, this writes the
+/// velocity): a stick deflected past `WALK_THRESH` keeps the PM kick -- horizontal punch off the
+/// wall plus the face-away turn. A NEUTRAL stick is the quiet hop: straight up along the wall,
+/// facing kept, zero horizontal, so releasing to neutral before jumping out of a cling no longer
+/// bounces you off in a sharp turn (2026-07-04: walljump was too touchy for the cling mechanics
+/// being stacked on it).
+pub(crate) fn wall_jump_apply(n: &mut Fighter, mag: f32, t: &Tune) {
+    if mag >= WALK_THRESH {
+        if n.wall_nx != 0.0 {
+            n.facing = crate::sign(n.wall_nx); // face away from the wall
+        }
+        n.vel.x = n.wall_nx * t.walljump_h;
+    } else {
+        n.vel.x = 0.0; // neutral hop: rise along the wall, keep facing
+    }
+    n.vel.y = t.walljump_v;
+    n.fast_falling = false;
+    n.cling_used = 0; // fresh airtime cling budget after any wall-jump payout
+}
+
 /// Air-state fast-fall + gravity for one frame, OR the wall-cling freeze in its place: while
 /// `clinging` (queue-2026-07-03 item 1), vertical motion holds instead of falling -- the caller
 /// decides `clinging` from `wall_deflect_into` plus the `Fighter::cling_used` budget vs

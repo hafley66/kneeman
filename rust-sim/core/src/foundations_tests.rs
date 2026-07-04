@@ -250,9 +250,12 @@ fn walljump_kicks_off_the_stage_face() {
     let into = InputFrame { dir: -1.0, ..IDLE };
     let mut c = step(&s, &[&into, &IDLE], &t);
     assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    // stick DEFLECTED (away) on the jump frame: this is the kick path. A neutral-stick
+    // jump is the quiet hop now (see neutral_jump_from_wall_hops_straight_up).
     let jump = InputFrame {
         jump: true,
         jump_held: true,
+        dir: 1.0,
         ..IDLE
     };
     c = step(&c, &[&jump, &IDLE], &t);
@@ -266,6 +269,39 @@ fn walljump_kicks_off_the_stage_face() {
     assert!(f.vel.x > 0.0, "kicked away from the wall (rightward)");
     assert_eq!(f.air_jumps, 1, "no air jump spent");
     assert_eq!(f.wall_touch, 0, "the window is spent");
+}
+
+#[test]
+fn neutral_jump_from_wall_hops_straight_up() {
+    // let go of the stick, THEN jump: no kick, no sharp turn -- a straight-up hop along
+    // the wall (2026-07-04: walljump was too touchy jumping out of a cling from neutral).
+    let t = Tune::from_char(&CharData::KNEEMAN);
+    let mut s = SimState::spawn();
+    let f = &mut s.fighters[0];
+    f.state = CharState::Air;
+    f.ground_plat = -1;
+    f.pos = Vector2::new(FLOOR_RIGHT + ECB_HALF_W + 6.0, GROUND_Y + 150.0);
+    f.vel = Vector2::new(-400.0, 60.0);
+    let facing_before = f.facing;
+    let into = InputFrame { dir: -1.0, ..IDLE };
+    let mut c = step(&s, &[&into, &IDLE], &t);
+    assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    let jump = InputFrame {
+        jump: true,
+        jump_held: true,
+        ..IDLE // stick at NEUTRAL
+    };
+    c = step(&c, &[&jump, &IDLE], &t);
+    let f = c.fighters[0];
+    assert_eq!(f.vel.x, 0.0, "no horizontal kick from a neutral-stick jump");
+    assert!(
+        (f.vel.y - (t.walljump_v + t.gravity * DT)).abs() < 1.0,
+        "vertical hop, got {}",
+        f.vel.y
+    );
+    assert_eq!(f.facing, facing_before, "no face-away turn on the neutral hop");
+    assert_eq!(f.air_jumps, 1, "no air jump spent");
+    assert_eq!(f.wall_touch, 0, "the window is spent either way");
 }
 
 // ── buttonless walljump + wall cling (queue-2026-07-03 item 1) ──────────────

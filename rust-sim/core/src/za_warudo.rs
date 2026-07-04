@@ -878,18 +878,12 @@ fn transition(
                     n.wall_touch > 0 && crate::body::wall_deflect_into(n.wall_nx, sgn, mag);
                 let clinging = wall_into && n.cling_used < t.cling_frames;
                 if (want_djump || wall_away) && n.wall_touch > 0 && n.coyote == 0 {
-                    // walljump: a fresh wall contact converts the jump into a kick off the
-                    // wall. No air jump spent; the window is spent instead, so re-arming
-                    // takes a new touch (drift back in, or another surface).
+                    // walljump: a fresh wall contact converts the jump. Deflected stick =
+                    // the kick; NEUTRAL stick = straight-up hop (body::wall_jump_apply).
+                    // No air jump spent; the window is, so re-arming takes a new touch.
                     n.clear_lane(Lane::Movement);
                     n.wall_touch = 0;
-                    if n.wall_nx != 0.0 {
-                        n.facing = sign(n.wall_nx); // face away from the wall
-                    }
-                    n.vel.x = n.wall_nx * t.walljump_h;
-                    n.vel.y = t.walljump_v;
-                    n.fast_falling = false;
-                    n.cling_used = 0; // fresh airtime cling budget after a kick-off
+                    crate::body::wall_jump_apply(n, mag, t);
                 } else if clinging {
                     n.cling_used += 1; // spent by `apply_air_gravity` below
                 } else if want_djump && n.coyote > 0 {

@@ -41,9 +41,12 @@ fn walljump_kicks_off_the_ink_pillar() {
         c.fighters[0].wall_touch > 0,
         "ink wall contact arms the window"
     );
+    // stick DEFLECTED (away, leftward) on the jump frame: the kick path. Neutral-stick
+    // jumps hop straight up now (foundations_tests::neutral_jump_from_wall_hops_straight_up).
     let jump = InputFrame {
         jump: true,
         jump_held: true,
+        dir: -1.0,
         ..IDLE
     };
     c = step(&c, &[&jump, &IDLE], &t);
