@@ -133,14 +133,16 @@ impl Harness {
             Effect::AddIce => {}
             Effect::Teardown => {}
             Effect::BeginSession { seed, tune, role } => {
+                // `seed` is boxed on the wire between the reducer and here; `SimState` is Copy, so
+                // dereferencing it doesn't consume the box and both reads below are independent copies.
                 self.began[peer] = Some(Began {
-                    seed,
+                    seed: *seed,
                     tune_bytes: bincode::serialize(&tune).unwrap(),
                     role,
                 });
                 // Adopt the agreed seed, then advance a hair so a later reconnect resumes from a
                 // non-spawn state we can distinguish.
-                let mut s = seed;
+                let mut s = *seed;
                 s.tick = s.tick.wrapping_add(7);
                 self.live_state[peer] = s;
             }
@@ -325,14 +327,14 @@ fn channel_drop_reconnects_and_resumes_from_host_snapshot() {
     h.push(
         0,
         Event::ChannelClosed {
-            last_state: h.live_state[0],
+            last_state: Box::new(h.live_state[0]),
             now_ms: now,
         },
     );
     h.push(
         1,
         Event::ChannelClosed {
-            last_state: h.live_state[1],
+            last_state: Box::new(h.live_state[1]),
             now_ms: now,
         },
     );
@@ -364,7 +366,7 @@ fn reconnect_window_expires_to_offline() {
 
     lobby.reduce(
         Event::ChannelClosed {
-            last_state: SimState::spawn(),
+            last_state: Box::new(SimState::spawn()),
             now_ms: 1_000,
         },
         &mut out,
