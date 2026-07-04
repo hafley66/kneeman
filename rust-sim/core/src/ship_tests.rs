@@ -598,21 +598,20 @@ fn a_second_fighter_cannot_take_an_occupied_station() {
     }
 }
 
-// ── Part A playtest bug (plans/body-unify.md step 5 investigation) ───────────────────────────────
+// ── Part A/B playtest bug + fix (plans/body-unify.md step 5 follow-up) ────────────────────────────
 //
 // Report: "was able to hit other char into ship but blue never stopped them and they fell thru."
-// Root cause (diagnosed, out of step-5 scope -- see the doc on the ignored test below): the hull's
-// mid-slope "shoulder" segments classify as `SegClass::Floor` (StrokeProps::PEN's comment: "Blue
-// (Floor/Ledge) segments are SOFT"), and `Surf`'s Floor kind has NO horizontal collision anywhere
-// in the movement lane -- `sweep_floors` only catches a body that crosses a Floor's height going
-// DOWN across it (a landing), never a body arriving from the side. Only the near-vertical band
-// (`slope >= wall_tol`, `SegClass::Wall`) blocks sideways, via `sweep_walls`. A launched fighter
-// whose trajectory carries it into the shoulder band -- instead of squarely onto the flat crown or
-// squarely into the near-vertical equator wall -- passes straight through into the hull interior.
-// `sweep_walls` itself is fine (the control test below pins that it blocks the equator correctly),
-// ruling out "walls aren't checked in hitstun_slide" and "tunneling from raw speed" as the cause:
-// the shoulder gap reproduces the same way whether the closing speed is a full smash-attack launch
-// or (given enough distance before `DUMMY_FRICTION` zeroes the drift) far slower.
+// Root cause: the hull's mid-slope "shoulder" segments classify as `SegClass::Floor`
+// (StrokeProps::PEN: "Blue (Floor/Ledge) segments are SOFT"), and `Surf`'s Floor kind had NO
+// horizontal collision anywhere in the movement lane -- `sweep_floors` only ever catches a body
+// crossing a Floor's height going DOWN (a landing), never one arriving from the side. Only the
+// near-vertical band (`SegClass::Wall`) blocked sideways, via `sweep_walls` (the control test
+// below pins that it's fine, isolating the bug to the Floor-classified shoulder).
+//
+// Fixed by `body::sweep_gated_floor_lateral` (Part A: a swept-capsule lateral crossing test for
+// GATED Floor segments only) + `stage::bake_ship` setting `gate_side = PassBackward` on the whole
+// hull (Part B: outside->in denied, inside->out admitted -- the equator's Wall rows stay plain
+// Solid, see `body/mod.rs`'s `wall_gate` comment for why).
 
 #[test]
 fn hitstun_launch_into_dome_equator_wall_blocks() {
@@ -644,19 +643,14 @@ fn hitstun_launch_into_dome_equator_wall_blocks() {
 }
 
 #[test]
-#[ignore = "Part A diagnosis: Floor-classified segments (the shoulder band, floor_tol..wall_tol) \
-            have no horizontal collision in the movement lane at all -- a fix means adding \
-            side-blocking to sweep_floors/classify, which is shared by every floor/platform in the \
-            game, not an ink-specific gap. Out of scope for body-unify step 5 (SideGate::OneWay is \
-            a contact FILTER on the ink billiard lane; this bug lives in the separate movement-lane \
-            sweep, which trait-math.md's \"two physics lanes, decided\" keeps deliberately apart). \
-            Left failing + ignored to pin the diagnosis for whoever picks up the movement-lane fix."]
-fn hitstun_launch_into_dome_shoulder_tunnels_through() {
-    // Right shoulder of the dome: segments 1-2 (Floor, moderately sloped) span roughly x in
-    // [-10, 101], y in [272, 425] world (SHIP_HOME.x=-190). At y=350 the hull boundary sits at
-    // about x=62.6. Launch a tumbling fighter from OUTSIDE that boundary (x=210, well clear of it)
-    // moving left at a moderate smash-attack speed, so it approaches the shoulder from the SIDE
-    // rather than falling onto it from above.
+fn hitstun_launch_into_dome_shoulder_blocks() {
+    // Part A fix (sweep_gated_floor_lateral, body/mod.rs) + Part B (the hull's Floor rows are now
+    // GateSide::PassBackward): the shoulder band -- segments 1-2, Floor-classified, moderately
+    // sloped, span roughly x in [-10, 101], y in [272, 425] world (SHIP_HOME.x=-190) -- now blocks
+    // an outside-arriving body laterally instead of tunneling through. At y=350 the hull boundary
+    // sits at about x=62.6. Launch a tumbling fighter from OUTSIDE that boundary (x=210, well clear
+    // of it) moving left at a moderate smash-attack speed, so it approaches the shoulder from the
+    // SIDE rather than falling onto it from above.
     let t = tune();
     let mut s = SimState::spawn();
     s.fighters[0].pos = Vector2::new(SHIP_HOME.x + 400.0, SHIP_HOME.y - 170.0);
@@ -675,7 +669,42 @@ fn hitstun_launch_into_dome_shoulder_tunnels_through() {
     let f = &s.fighters[0];
     assert!(
         (f.pos - SHIP_HOME).length() >= SHIP_R - 20.0,
-        "launched body must not tunnel through the dome shoulder into the hull interior: \
+        "the shoulder must now BLOCK a body arriving from outside, same as the equator control: \
+         final pos={:?} dist_from_center={}",
+        f.pos,
+        (f.pos - SHIP_HOME).length()
+    );
+}
+
+#[test]
+fn hitstun_launch_from_inside_the_shoulder_still_escapes() {
+    // The inverse of the repro above (Part B: "inside->out admitted"): a fighter INSIDE the hull,
+    // launched OUTWARD through the SAME shoulder band (segment 2), must still pass clean through
+    // -- the one-way gate only denies ingress, never egress. Start well inside the boundary (at
+    // y=350 the hull sits at x=62.6 world; x=0 is comfortably inside, dist_from_center ~255 <
+    // SHIP_R=306) and launch outward (+x, away from center) at the same speed as the blocked
+    // repro's launch.
+    let t = tune();
+    let mut s = SimState::spawn();
+    s.fighters[0].pos = Vector2::new(0.0, SHIP_HOME.y - 170.0);
+    s.fighters[0].vel = Vector2::new(600.0, 0.0);
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].hitstun = 60;
+    s.fighters[0].tumble = true;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    let start_dist = (s.fighters[0].pos - SHIP_HOME).length();
+    assert!(start_dist < SHIP_R - 20.0, "sanity: must actually start inside, dist={start_dist}");
+    for _ in 0..20 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+    }
+    let f = &s.fighters[0];
+    assert!(
+        (f.pos - SHIP_HOME).length() > start_dist + 40.0,
+        "egress through the shoulder must not be blocked: start_dist={start_dist} \
          final pos={:?} dist_from_center={}",
         f.pos,
         (f.pos - SHIP_HOME).length()
