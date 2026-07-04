@@ -28,7 +28,13 @@ pub struct StrokeProps {
     pub solid: bool, // true = blocks all sides; false = soft (land from above, drop through w/ down)
     pub force_wall: bool, // classify EVERY segment as Wall (ignore slope) — a pure wall pen, no hollow bits
     pub zone: bool,       // still ink of this material EXTENDS the blast zone (the zone-maker pen)
-    pub gate_side: GateSide, // appended last (bincode positional): Off = unchanged solid/soft
+    pub gate_side: GateSide, // Off = unchanged solid/soft
+    // appended last (bincode positional): a per-stroke gravity multiplier, not a per-body special
+    // case. `integrate_ink` always multiplies by this row (plans/body-unify.md step 6) -- 1.0
+    // (every existing preset) reproduces today's fall exactly; 0.0 (the ship hull's row) means
+    // gravity contributes NOTHING, so thrust is the only force. The row IS the mechanism: no
+    // owner/slot check anywhere in the integrator.
+    pub gravity_scale: f32,
 }
 
 impl StrokeProps {
@@ -53,6 +59,7 @@ impl StrokeProps {
         force_wall: false, // classify by slope (flat Floor / steep Wall / mid sloped Floor)
         zone: false,  // the prototype pencil: temporary ink, does NOT grow the blast zone
         gate_side: GateSide::Off, // ordinary solid/soft, not a one-way gate
+        gravity_scale: 1.0, // full gravity: every ordinary stroke falls exactly as before
     };
 
     /// Permanent piece material (the tetris gun): never times out (`stroke_life < 0` is the

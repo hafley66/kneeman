@@ -117,3 +117,70 @@ fn landing_on_a_traveling_stroke_inherits_its_velocity() {
     }
     assert!(landed, "never landed on the traveling stroke");
 }
+
+// ── unpark the ship (plans/body-unify.md step 6): the ACTUAL hull, not a synthetic bar ──────────
+
+#[test]
+fn flying_hull_bounces_off_the_invincible_stage() {
+    // Step 2's generic solve, exercised by the real baked hull: a restitution > 0 material (the
+    // hull inherits PEN's `bounce: 0.4` unedited) rebounds off the main stage floor instead of
+    // locking, same shape as `stage::tests::restitution_positive_bounces_off_the_baked_stage_then_bakes`.
+    let t = Tune::default();
+    let empty = [InkPath::EMPTY; MAX_DRAWN];
+    let mut hull = bake_ship();
+    assert_eq!(hull.props.bounce, 0.4, "unedited PEN restitution row");
+    assert_eq!(hull.props.gravity_scale, 0.0, "zero-g: only the drop-in vel below moves it");
+    // reposition over the main stage floor (y=760, x in [150,1050]) and give it a falling vel --
+    // no thrust involved, this test is purely about the stage-contact machinery.
+    hull.pos = Vector2::new(400.0, 700.0);
+    hull.vel = Vector2::new(0.0, 2.0);
+    let mut bounced = false;
+    let mut frames = 0;
+    while hull.traveling() && frames < 2000 {
+        integrate_ink(&mut hull, &empty, SHIP_SLOT, &t);
+        if hull.vel.y < 0.0 {
+            bounced = true;
+        }
+        frames += 1;
+    }
+    assert!(bounced, "the flying hull rebounded off the stage before settling");
+}
+
+#[test]
+fn prune_exemption_keys_on_owner_not_stillness() {
+    // The hull is `owner: -1` always (never expires); `prune_outside` must exempt it whether it's
+    // parked OR mid-flight far outside the blast frame -- the exemption checks `owner`/mass, never
+    // "is it still" (step 6 audit item).
+    let mut s = SimState::spawn();
+    s.paths[SHIP_SLOT].pos = Vector2::new(BLAST_RIGHT + 5000.0, BLAST_Y + 5000.0);
+    s.paths[SHIP_SLOT].vel = Vector2::new(50.0, 50.0); // traveling, well outside every blast edge
+    assert!(s.paths[SHIP_SLOT].traveling(), "moving, not parked");
+    prune_outside(&mut s);
+    assert!(s.paths[SHIP_SLOT].active(), "the hull survives prune while flying, same as parked");
+}
+
+#[test]
+fn a_launched_hull_survives_crossing_the_blast_floor() {
+    // Companion to the prune exemption above, but for `integrate_ink`'s own BLAST_Y wipe: giving
+    // the hull mass makes it strikeable (`PunchableFace::guard` reads `mass > 0` as Open), so a
+    // hard enough hit could otherwise send it past this line and delete it outright, permanently,
+    // with no respawn -- unlike a fighter. `owner < 0` must survive the crossing the same way it
+    // survives prune.
+    let t = Tune::default();
+    let empty = [InkPath::EMPTY; MAX_DRAWN];
+    let mut hull = bake_ship();
+    hull.pos = Vector2::new(SHIP_HOME.x, BLAST_Y - 5.0);
+    hull.vel = Vector2::new(0.0, 50.0); // native px/frame, well clear of BLAST_Y next step
+    integrate_ink(&mut hull, &empty, SHIP_SLOT, &t);
+    assert!(hull.active(), "the hull survives crossing the blast floor, unlike ordinary ink");
+    assert!(hull.pos.y > BLAST_Y, "sanity: it really did cross");
+
+    // control: an ordinary (owner >= 0) traveling stroke IS wiped crossing the same line --
+    // pins that the exemption is scoped to owner, not a change to the wipe itself.
+    let mut ordinary = bake_ship();
+    ordinary.owner = 0;
+    ordinary.pos = Vector2::new(SHIP_HOME.x, BLAST_Y - 5.0);
+    ordinary.vel = Vector2::new(0.0, 50.0);
+    integrate_ink(&mut ordinary, &empty, SHIP_SLOT, &t);
+    assert!(!ordinary.active(), "an owned stroke still dies crossing the blast floor");
+}

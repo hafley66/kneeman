@@ -330,6 +330,11 @@ pub struct MatchTune {
     pub booster_cos: f32,     // sector half-angle as its cosine (0.86 ≈ ±30°)
     pub booster_kb: f32,      // launch speed at full throttle (px/s)
     pub booster_stun: i64,    // hitstun per blast pulse (also the re-blast cadence)
+    // ship thrust (plans/body-unify.md step 6, "unpark the ship"): the exhaust's reaction impulse
+    // on the hull itself, along `helm.aim` -- an acceleration (px/s^2), converted to ink-native
+    // px/frame the same way `integrate_ink` converts gravity (`* DT * DT`). The hull's own
+    // `gravity_scale` row is 0 (zero-g), so this is the ONLY force that ever moves it.
+    pub ship_thrust_accel: f32,
     // wall cling (queue-2026-07-03 item 1; consumes Fighter::cling_used, resets on landing/kick)
     pub cling_frames: i64, // budget of frames a held wall cling can hang before it releases
 }
@@ -382,6 +387,9 @@ impl Default for MatchTune {
             booster_cos: 0.86,    // ±30° sector
             booster_kb: vel(2.6), // walljump-kick class shove at full throttle
             booster_stun: 20,
+            // a big, heavy-feeling ship: ~1s of sustained thrust reaches roughly a fighter's walk
+            // speed (v = a*t at this DT*DT conversion), tune freely.
+            ship_thrust_accel: 400.0,
             cling_frames: 90, // 1.5s @ 60Hz
         }
     }
@@ -557,6 +565,7 @@ pub struct Tune {
     pub booster_cos: f32,  // sector half-angle as its cosine (0.86 ≈ ±30°)
     pub booster_kb: f32,   // launch speed at full throttle (px/s)
     pub booster_stun: i64, // hitstun per blast pulse (also the re-blast cadence)
+    pub ship_thrust_accel: f32, // the hull's own thrust reaction accel along helm.aim (px/s^2)
     // wall cling (queue-2026-07-03 item 1; consumes Fighter::cling_used, resets on landing/kick)
     pub cling_frames: i64, // budget of frames a held wall cling can hang before it releases
     /// The character rows this config can resolve, indexed by `Fighter::char_id`. Row 0 is the
@@ -712,6 +721,7 @@ impl Tune {
             booster_cos: m.booster_cos,
             booster_kb: m.booster_kb,
             booster_stun: m.booster_stun,
+            ship_thrust_accel: m.ship_thrust_accel,
             cling_frames: m.cling_frames,
             roster: [*spec; ROSTER_N],
         }
@@ -766,6 +776,7 @@ impl Tune {
             booster_cos: self.booster_cos,
             booster_kb: self.booster_kb,
             booster_stun: self.booster_stun,
+            ship_thrust_accel: self.ship_thrust_accel,
             cling_frames: self.cling_frames,
         }
     }
