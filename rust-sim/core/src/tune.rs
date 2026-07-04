@@ -145,6 +145,7 @@ pub struct CharSpec {
     pub pummel_damage: f32, // damage per pummel tap while holding
     pub pummel_bonus: i64,  // hold extended per pummel (capped at grab_hold)
     pub weight: f32,        // victim weight in the KB formula (Falcon/KneeMan-ish ~104)
+    pub zone_exempt: bool, // never KO'd by the blast zone (Static or InkExtends); Off already spares everyone
     // smash charge
     pub charge_max: i64, // max frames a smash can bank at the pin
     pub charge_dmg: f32, // damage/kb multiplier at a full bank (linear from 1.0)
@@ -213,6 +214,7 @@ impl CharSpec {
         pummel_damage: 2.4,
         pummel_bonus: 14,
         weight: 104.0, // Falcon/KneeMan-ish; lighter = flies further (the PM combo weight)
+        zone_exempt: false,
         charge_max: 60,
         charge_dmg: 1.4,
         shield_max: crate::SHIELD_MAX, // 60: ~3.5 fsmashes, or ~5s of raw hold
@@ -256,6 +258,18 @@ impl CharSpec {
     }
 }
 
+/// How the frame's fighter blast zone is computed (the live/toggleable blast zone, plans queue).
+/// Menu-edited match config, so it lives on `Tune`/`MatchTune`, not `SimState` -- `Tune` sits
+/// outside the rollback checksum. Items are UNAFFECTED by this: they always despawn off the static
+/// `BLAST_*` frame (`out_of_bounds`), never this mode (see the read site in `step`).
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
+pub enum ZoneMode {
+    #[default]
+    Static, // the fixed BLAST_* rect (today's behavior)
+    InkExtends, // BLAST_* unioned with the live zone-maker ink AABB (`ink_blast_zone`), if any is down
+    Off, // fighters never KO at the edges this frame (items still do -- see the doc above)
+}
+
 /// Match-global, panel-owned config: items, spawn rules, kill formula, and universal "feel" that is
 /// NOT a property of a character. Split off `CharSpec` so a character mod cannot change match rules
 /// and the egui panel can live-edit the rules without touching a character. Pixel-space; the few
@@ -268,6 +282,7 @@ pub struct MatchTune {
     pub di_max_angle: f32, // max degrees the victim's stick can rotate a launch trajectory
     pub coyote_frames: i64, // grace after walking off an edge to still get a full grounded jump
     pub plat_drop_window: i64, // soft-platform drop tilt-window (1 = instant drop / frame-perfect tilt)
+    pub zone_mode: ZoneMode, // how the fighter blast zone is computed each frame (menu-toggleable)
     // items (match settings, not character-derived)
     pub items_on: bool,           // master switch for item spawns
     pub item_spawn_interval: i64, // frames between spawn attempts (0 = off)
@@ -327,6 +342,7 @@ impl Default for MatchTune {
             di_max_angle: 18.0, // ~18 deg of trajectory DI, the survival-DI ceiling
             coyote_frames: 9,   // walk off the lip and you keep your real jump for ~9f
             plat_drop_window: 3, // PM-ish: 3f to convert a platform Down tap into a Dtilt
+            zone_mode: ZoneMode::Static,
             items_on: true,
             item_spawn_interval: 1200, // ~20s between spawns (one item at a time, so keep it rare)
             one_item_at_a_time: true,
@@ -455,8 +471,10 @@ pub struct Tune {
     pub pickup_r: f32, // legacy capsule radius: unused since the reach became an ECB box (kept for layout)
     pub spawn_iframes: i64, // respawn invulnerability window (frames)
     pub knockback_mult: f32, // global launch-speed multiplier (>1 = everything flies further)
+    pub zone_mode: ZoneMode, // how the fighter blast zone is computed each frame (menu-toggleable)
     // knockback model (community / Project-M formula; see `knockback_units`). NOT the Melee decomp.
     pub weight: f32,     // victim weight in the KB formula (Falcon/KneeMan-ish ~104)
+    pub zone_exempt: bool, // this character is never KO'd by the blast zone (config, not sim state)
     pub kb_speed: f32,   // px/s per KB unit (turns formula units into launch velocity)
     pub kb_hitstun: f32, // hitstun frames per KB unit (community 0.4: floor(0.4 * KB))
     pub laser: ItemConfig,
@@ -623,6 +641,7 @@ impl Tune {
             pummel_damage: spec.pummel_damage,
             pummel_bonus: spec.pummel_bonus,
             weight: spec.weight,
+            zone_exempt: spec.zone_exempt,
             // smash charge (character)
             charge_max: spec.charge_max,
             charge_dmg: spec.charge_dmg,
@@ -652,6 +671,7 @@ impl Tune {
             di_max_angle: m.di_max_angle,
             coyote_frames: m.coyote_frames,
             plat_drop_window: m.plat_drop_window,
+            zone_mode: m.zone_mode,
             // match-global items
             items_on: m.items_on,
             item_spawn_interval: m.item_spawn_interval,
@@ -706,6 +726,7 @@ impl Tune {
             di_max_angle: self.di_max_angle,
             coyote_frames: self.coyote_frames,
             plat_drop_window: self.plat_drop_window,
+            zone_mode: self.zone_mode,
             items_on: self.items_on,
             item_spawn_interval: self.item_spawn_interval,
             one_item_at_a_time: self.one_item_at_a_time,

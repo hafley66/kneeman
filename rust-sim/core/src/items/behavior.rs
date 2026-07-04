@@ -223,7 +223,9 @@ pub(crate) fn straight_burn_tick(
     let p = it.pos + it.vel * DT;
     it.pos = p;
     it.timer -= 1;
-    let mut spent = it.timer <= 0 || out_of_bounds(p);
+    // items always read the static frame here (never `Tune::zone_mode` -- see item.rs's despawn
+    // sites): `cfg.zone_exempt` is the only escape hatch.
+    let mut spent = it.timer <= 0 || (out_of_bounds(p) && !cfg.zone_exempt);
     if extra_bounds {
         spent = spent || p.x < FLOOR_LEFT - 400.0 || p.x > FLOOR_RIGHT + 400.0;
     }
@@ -305,8 +307,10 @@ pub(crate) fn blast_round_tick(
             boom = true;
         }
     }
-    if out_of_bounds(p) {
-        (Item::EMPTY, ItemFx::Despawn) // fell past a blast zone: quiet despawn, NO explosion
+    if out_of_bounds(p) && !cx.t.bomb.zone_exempt {
+        // fell past a blast zone: quiet despawn, NO explosion. Static frame only (item rule, not
+        // `Tune::zone_mode`); `bomb.zone_exempt` covers Rocket too (it shares the Bomb config row).
+        (Item::EMPTY, ItemFx::Despawn)
     } else if boom {
         (Item::EMPTY, ItemFx::Explode(p))
     } else {

@@ -5,6 +5,7 @@
 
 use crate::body::{collide, BodyBits};
 use crate::combat::{strike, Aim, Guard, PunchableFace, Swing};
+use crate::zone::ink_blast_zone;
 use crate::{geo, Fighter, Hitbox, InputFrame, SimState, Tune, Vector2, DT, HITLAG_PER_DMG};
 use serde::{Deserialize, Serialize};
 
@@ -358,11 +359,20 @@ impl StrokeRegistry {
     /// Registry row of the permanent tetris-platform material.
     pub const TETRIS_ROW: StrokeId = 1;
 
+    /// Registry row of the zone-maker material (`StrokeProps.zone = true`): still ink of this
+    /// material EXTENDS the live blast zone under `ZoneMode::InkExtends` (see `ink_blast_zone`).
+    /// Otherwise plain PEN (permanent, soft) -- only the zone bit differs.
+    pub const ZONE_ROW: StrokeId = 2;
+
     /// Every slot starts at the baseline pen; row 0 is the default, row 1 the permanent tetris
-    /// material. Panels/serde override rows later.
+    /// material, row 2 the zone-maker pen. Panels/serde override rows later.
     pub const DEFAULT: Self = {
         let mut presets = [StrokeProps::PEN; STROKE_SLOTS];
         presets[Self::TETRIS_ROW as usize] = StrokeProps::TETRIS;
+        presets[Self::ZONE_ROW as usize] = StrokeProps {
+            zone: true,
+            ..StrokeProps::PEN
+        };
         Self { presets }
     };
 
@@ -1217,25 +1227,6 @@ pub fn tetromino_path(
     finalize_path(&mut p);
     p.vel = vel;
     p
-}
-
-/// The live blast zone: AABB (min, max corner) of every STILL, zone-material player stroke.
-/// `None` when no zone ink exists — callers fall back to the static `BLAST_*` frame.
-pub fn ink_blast_zone(paths: &[InkPath; MAX_DRAWN]) -> Option<(Vector2, Vector2)> {
-    let mut zone: Option<(Vector2, Vector2)> = None;
-    for p in paths {
-        if !p.active() || p.owner < 0 || p.mass <= 0.0 || p.traveling() || !p.props.zone {
-            continue;
-        }
-        for i in 0..p.len as usize {
-            let w = p.world_pt(i);
-            zone = Some(match zone {
-                None => (w, w),
-                Some((lo, hi)) => (lo.min(w), hi.max(w)),
-            });
-        }
-    }
-    zone
 }
 
 /// Kill still player ink whose reference point settled outside the blast zone (reading A: the zone

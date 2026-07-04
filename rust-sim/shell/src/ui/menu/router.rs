@@ -264,6 +264,9 @@ pub enum Intent {
         slot: usize,
         idx: i64,
     },
+    /// Rules page: how the fighter blast zone is computed each frame. Writes the tune cell directly
+    /// (match-global config, not per-slot like `SetChar`).
+    SetZoneMode(sim::ZoneMode),
     /// Rename the local player. Writes the identity cell; KneeMan's `sync_identity` persists the
     /// change and refreshes the nametag. Cap applied here, trim/empty fallback at `sanitize_name`.
     SetName(String),
@@ -329,6 +332,11 @@ impl Router {
                     c[slot] = idx;
                     cells.charsel.set(c);
                 }
+            }
+            Intent::SetZoneMode(mode) => {
+                let mut tv = cells.tune.get();
+                tv.zone_mode = mode;
+                cells.tune.set(tv);
             }
             Intent::SetName(name) => {
                 let mut id = cells.identity.get_cloned();

@@ -5,6 +5,7 @@
 use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
 use crate::items::{behavior, wear};
+use crate::zone::item_zone_exempt;
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
     CharState, Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT,
@@ -27,6 +28,7 @@ pub struct ItemConfig {
     pub blast_r: f32,      // explosion radius on detonation (0 = single-target bolt, no AoE)
     pub model_id: u8,      // shell sprite key (rendering only; sim ignores it)
     pub hit: Hitbox,       // projectile / explosion damage + knockback (one box; transcendent)
+    pub zone_exempt: bool, // this kind's items are never quiet-despawned by the blast zone
 }
 
 impl ItemConfig {
@@ -50,6 +52,7 @@ impl ItemConfig {
             transcendent: true,
             ..Hitbox::NONE
         },
+        zone_exempt: false,
     };
 
     /// The AC energy cannon's round (and any future cannon's): slow, fat, hits like a truck.
@@ -75,6 +78,7 @@ impl ItemConfig {
             transcendent: true,
             ..Hitbox::NONE
         },
+        zone_exempt: false,
     };
 
     /// Tetris gun: lobs a whole closed tetromino INK BODY per shot (no Item projectile — the piece
@@ -93,6 +97,7 @@ impl ItemConfig {
         blast_r: 0.0,
         model_id: 2,
         hit: Hitbox::NONE,
+        zone_exempt: false,
     };
 
     /// Red gun: low ammo, lobs a slow arcing bomb that detonates on contact or fuse and blasts
@@ -117,6 +122,7 @@ impl ItemConfig {
             transcendent: true,
             ..Hitbox::NONE // launches hard -> kills at mid %
         },
+        zone_exempt: false,
     };
 }
 
@@ -276,87 +282,6 @@ impl Item {
         !matches!(self.kind, ItemKind::None)
     }
 }
-
-/// A menu-facing description of a spawnable item: which kind, plus the name + one-line blurb the
-/// item screen shows, plus the pen loadout (`tool` + `stroke` registry row — two cards can share
-/// `ItemKind::Pen` and differ only in material, per the anti-bespoke rule). Host-independent so
-/// the shell renders the roster without knowing the kinds.
-pub struct ItemCard {
-    pub kind: ItemKind,
-    pub name: &'static str,
-    pub blurb: &'static str,
-    pub how: &'static str, // one-line usage tell, shown in the pickup-reach tooltip
-    pub tool: ToolKind,
-    pub stroke: StrokeId,
-}
-
-/// The items the menu offers to spawn. Order here is the order the screen lists them.
-pub const MENU_ITEMS: &[ItemCard] = &[
-    ItemCard {
-        kind: ItemKind::LaserGun,
-        name: "Laser Gun",
-        blurb: "hold attack to spray flat bolts",
-        how: "hold attack: spray bolts",
-        tool: ToolKind::TrailPen,
-        stroke: 0,
-    },
-    ItemCard {
-        kind: ItemKind::BobGun,
-        name: "Bob Gun",
-        blurb: "lobs an arcing bomb that blasts",
-        how: "attack: lob a bomb",
-        tool: ToolKind::TrailPen,
-        stroke: 0,
-    },
-    ItemCard {
-        kind: ItemKind::Pen,
-        name: "Pen",
-        blurb: "tap attack to paint terrain as you move, tap again to set it",
-        how: "attack: draw ink, release: done",
-        tool: ToolKind::TrailPen,
-        stroke: 0,
-    },
-    ItemCard {
-        kind: ItemKind::InkGun,
-        name: "Ink Gun",
-        blurb: "tap attack to paint (stick draws), tap again to fire the shape",
-        how: "attack: draw a shape, tap again: fire it",
-        tool: ToolKind::TrailPen, // unused: anchored drawing has its own cursor
-        stroke: 0,
-    },
-    ItemCard {
-        kind: ItemKind::TetrisGun,
-        name: "Tetris Gun",
-        blurb: "lobs a big blocky boy — stand on it, smack it away",
-        how: "attack: lob a block",
-        tool: ToolKind::TrailPen, // unused: it's a gun
-        stroke: crate::StrokeRegistry::TETRIS_ROW,
-    },
-    ItemCard {
-        kind: ItemKind::WingsBadge,
-        name: "Wings",
-        blurb: "grab it and it's part of you: air jumps never run out",
-        how: "walk up + attack: attach",
-        tool: ToolKind::TrailPen, // unused: badges aren't tools
-        stroke: 0,
-    },
-    ItemCard {
-        kind: ItemKind::AcCore,
-        name: "AC Core",
-        blurb: "touch it: body replaced by a mech — boost frame + c-stick arm gun",
-        how: "touch it: transform",
-        tool: ToolKind::TrailPen, // unused
-        stroke: 0,
-    },
-    ItemCard {
-        kind: ItemKind::TetrisDropper,
-        name: "Tetris Dropper",
-        blurb: "drops a blocky boy flat, straight down right in front of you",
-        how: "attack: drop a block (stick up/down at fire picks the piece)",
-        tool: ToolKind::TrailPen, // unused: it's a gun
-        stroke: crate::StrokeRegistry::TETRIS_ROW,
-    },
-];
 
 // --- items ---------------------------------------------------------------------------------------
 
@@ -898,8 +823,10 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             if strike_ink(&mut n.paths, p, ti.r, &ti, ti.damage, it.facing, t) {
                 hit_someone = true;
             }
-            if out_of_bounds(p) {
-                n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
+            if out_of_bounds(p) && !item_zone_exempt(it.kind, t) {
+                // crossed a blast zone: quiet despawn. Items always read the STATIC frame here
+                // (out_of_bounds), never `Tune::zone_mode` -- the live/toggleable zone is fighter-only.
+                n.items[k] = Item::EMPTY;
             } else if hit_someone {
                 n.items[k] = Item::EMPTY; // spent on impact
             } else if let Some(h) = landing {
@@ -940,8 +867,10 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             }
             n.items[k].pos = p;
             n.items[k].vel = v;
-            if out_of_bounds(p) {
-                n.items[k] = Item::EMPTY; // crossed a blast zone: quiet despawn
+            if out_of_bounds(p) && !item_zone_exempt(it.kind, t) {
+                // crossed a blast zone: quiet despawn. Static frame only -- see the comment on the
+                // thrown-item despawn above; the live/toggleable zone never applies to items.
+                n.items[k] = Item::EMPTY;
             } else if rested && it.kind.despawn_when_spent() && it.gas < 1.0 {
                 // an empty pen's "unload": once it's idle on the ground with no ink left it
                 // despawns (unlike a spent gun, which vanishes the instant it empties). It stays

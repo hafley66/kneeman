@@ -10,11 +10,11 @@ use crate::body::{
 use crate::geo;
 use crate::{
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, grab_ledge,
-    ink_floor_y_near, is_special, move_toward, nearest_pickup, out_of_bounds, respawn, run_special,
+    ink_floor_y_near, is_special, move_toward, nearest_pickup, out_of_zone, respawn, run_special,
     sign, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame, Item, Lane,
-    ThrowDir, Tune, Vector2, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W, FLOOR_LEFT,
-    FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN, MAX_ITEMS,
-    MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
+    ThrowDir, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H, ECB_HALF_W,
+    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, LEDGE_FALL_EPS, LEDGE_REACH_X, MAX_DRAWN,
+    MAX_ITEMS, MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
 /// Downhill pull (px/s² of horizontal accel) applied while grounded on a sloped ink Floor whose tilt
@@ -104,6 +104,7 @@ pub(crate) fn reduce_next_state(
     foes: &[Option<(Vector2, f32)>; MAX_PLAYERS],
     i: &InputFrame,
     t: &Tune,
+    zone: Option<ZoneRect>,
 ) -> Act {
     let mut n = *f;
     let prev = n.state;
@@ -136,7 +137,7 @@ pub(crate) fn reduce_next_state(
     // launched: skip the state machine, run the knockback slide (the old training-dummy physics).
     // Friction bleeds horizontal, gravity arcs it down, feet settle on the floor, hitstun ticks.
     if n.hitstun > 0 {
-        hitstun_slide(f, n, paths, i, t, r.sgn, r.mag);
+        hitstun_slide(f, n, paths, i, t, r.sgn, r.mag, zone);
         return Act::None;
     }
 
@@ -382,10 +383,14 @@ pub(crate) fn reduce_next_state(
     // ── integrate + collide ─────────────────────────────────────────────────
     integrate_collide(&mut n, f.pos, paths, i, t, r.sgn);
 
-    // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not here)
-    if out_of_bounds(n.pos) {
-        *f = respawn(&n, t);
-        return Act::None;
+    // blast zone (any of 4 edges) -> respawn this fighter (combat lives in resolve_combat, not
+    // here). `zone` is `None` under `ZoneMode::Off` (nobody KOs at the edges this frame); a
+    // `zone_exempt` character never KOs here regardless of mode.
+    if let Some(z) = zone {
+        if !t.zone_exempt && out_of_zone(n.pos, &z) {
+            *f = respawn(&n, t);
+            return Act::None;
+        }
     }
 
     // frame counter resets on transition (or a forced re-enter), else advances
@@ -423,6 +428,7 @@ fn hitstun_slide(
     t: &Tune,
     sgn: f32,
     mag: f32,
+    zone: Option<ZoneRect>,
 ) {
     let soup = Soup::collect(paths);
     // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
@@ -560,9 +566,11 @@ fn hitstun_slide(
             }
         }
     }
-    if out_of_bounds(n.pos) {
-        *f = respawn(&n, t);
-        return;
+    if let Some(z) = zone {
+        if !t.zone_exempt && out_of_zone(n.pos, &z) {
+            *f = respawn(&n, t);
+            return;
+        }
     }
     *f = n;
 }

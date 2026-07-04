@@ -17,6 +17,7 @@ mod laser_gun;
 mod pen;
 mod plasma;
 mod rocket;
+pub(crate) mod cards; // menu-facing roster data (ItemCard/MENU_ITEMS), re-exported at crate root
 pub(crate) mod tetris_drop; // exposes `shape_from_aim_y` to item.rs's fire_gun, not just spec()
 mod tetris_gun;
 pub(crate) mod wear;

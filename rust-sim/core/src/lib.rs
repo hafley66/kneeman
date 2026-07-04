@@ -23,12 +23,15 @@ pub mod geo; // deterministic collision geometry, API-shaped to mirror parry2d (
 pub mod slice; // reducer trait + combinators: Slice/Never/Then/MapEffect (plans/step-slices.md)
 pub mod stage; // all surfaces: static stage geometry + drawn ink paths
 pub use stage::*;
+pub mod zone; // the live/toggleable blast zone: ZoneRect + zone-maker ink AABB + item exemptions
+pub use zone::*;
 pub mod physics; // kinematics: DI, drift, dodge, ledge snap, math helpers
 pub(crate) use physics::*; // all crate-internal helpers; nothing here is part of the public API
 pub mod item; // items + projectiles: pickups, bolts/bombs, spawning, projectile resolution
 pub use item::*;
 pub mod ac; // the Armored Core overlay: badge-gated boost frame + decoupled arm weapons
 mod items; // per-kind item behavior (plans/mod-api.md Tier 0): sealed trait, one file per kind
+pub use items::cards::{ItemCard, MENU_ITEMS};
 pub mod moves; // moves by kind: shared attack data + special + throw
 pub use moves::*;
 pub mod tune; // character attributes (CharData) + derived pixel-space feel config (Tune)
@@ -182,6 +185,15 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     let paths = n.paths; // ink is fixed for the frame (it mutates last, in update_paths); snapshot to collide
                          // frame-start hurtbox snapshot (footstool targets); guarded bodies are already excluded
                          // so the FSM never converts a jump into a footstool on an intangible foe.
+    // The frame's effective FIGHTER blast rect, resolved once from this ink snapshot so every
+    // fighter's KO check this tick sees the same rect. `None` is `ZoneMode::Off` (fighters never
+    // KO at the edges). Items are UNAFFECTED by `zone_mode` -- they always despawn off the static
+    // `out_of_bounds` frame (item.rs's despawn sites), never this rect.
+    let zone: Option<ZoneRect> = match t.zone_mode {
+        ZoneMode::Off => None,
+        ZoneMode::Static => Some(ZoneRect::STATIC),
+        ZoneMode::InkExtends => Some(ZoneRect::extended(ink_blast_zone(&paths))),
+    };
     let mut bodies = [None; MAX_PLAYERS];
     for p in 0..np {
         let f = &n.fighters[p];
@@ -201,6 +213,7 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
             &foes,
             inputs[p],
             &tunes[p],
+            zone,
         );
     }
     // Phase 2: actuate in handle order (spawns bolts / drops / picks up on the shared item array).
@@ -331,3 +344,5 @@ mod teleport_tests;
 mod tetris_drop_tests;
 #[cfg(test)]
 mod wings_wear_tests;
+#[cfg(test)]
+mod zone_tests;

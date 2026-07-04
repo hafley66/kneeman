@@ -38,7 +38,9 @@ impl ItemBehavior for AcCoreKind {
         }
         it.pos = p;
         it.vel = v;
-        if out_of_bounds(p) {
+        // static frame only (item rule, not `Tune::zone_mode`); reuses the plasma-round config's
+        // zone_exempt flag, matching `item_zone_exempt`'s AcCore mapping.
+        if out_of_bounds(p) && !cx.t.plasma.zone_exempt {
             return (Item::EMPTY, ItemFx::Despawn);
         }
         for fi in 0..cx.np {
