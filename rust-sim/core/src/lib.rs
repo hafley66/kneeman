@@ -355,6 +355,8 @@ mod grab_tests;
 #[cfg(test)]
 mod item_hurt_tests;
 #[cfg(test)]
+mod items_land_tests;
+#[cfg(test)]
 mod land_cancel_tests;
 #[cfg(test)]
 mod mover_tests;

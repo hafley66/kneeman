@@ -14,6 +14,7 @@ pub(crate) mod hurt; // items as strikeable bodies: PunchableFace for Item + the
 mod ac_core;
 pub(crate) mod remaps;
 mod bomb;
+pub(crate) mod floor; // free-item floor contact: material row + generic solve (body-unify step 3)
 mod ink_gun;
 mod laser_gun;
 mod pen;

@@ -4,7 +4,7 @@
 
 use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
-use crate::items::{behavior, wear};
+use crate::items::{behavior, floor, wear};
 use crate::zone::item_zone_exempt;
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
@@ -842,12 +842,20 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             } else if hit_someone {
                 n.items[k] = Item::EMPTY; // spent on impact
             } else if let Some(h) = landing {
-                // landed harmlessly (platform, ink, or the main floor — one sweep):
-                // disarm back into a normal unowned ground item
-                n.items[k].pos = Vector2::new(p.x, h.y);
-                n.items[k].vel = Vector2::ZERO;
-                n.items[k].thrown = false;
-                n.items[k].owner = -1;
+                // landed harmlessly (platform, ink, or the main floor — one sweep): the GENERIC
+                // SOLVE always runs (plans/body-unify.md step 3, items/floor.rs), then its settle
+                // override decides whether the contact disarms back into a normal unowned ground
+                // item. Every kind reaching this arm has a restitution-0 row except the pen, so
+                // `settled` is true on the very first contact for them -- same as before. A pen
+                // that hasn't finished rebounding stays `thrown` and re-enters this same arm next
+                // frame, bouncing until its rebound decays.
+                let (pos, vel, settled) = floor::resolve_floor_contact(it.kind, p, v, &h);
+                n.items[k].pos = pos;
+                n.items[k].vel = vel;
+                if settled {
+                    n.items[k].thrown = false;
+                    n.items[k].owner = -1;
+                }
             }
         } else if it.kind.is_held_tool() && it.owner >= 0 {
             let o = it.owner as usize;
@@ -871,9 +879,15 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
             p += v * DT;
             let mut rested = false;
             if let Some(h) = item_landing(&it, p, v, &soup) {
-                p.y = h.y;
-                v = Vector2::ZERO;
-                rested = true;
+                // GENERIC SOLVE + settle override (plans/body-unify.md step 3, items/floor.rs):
+                // a restitution-0 row (every kind except the pen) settles dead-stop on this very
+                // first contact, same as the old unconditional branch it replaces; the pen's row
+                // can instead come back not-`rested`, in which case it keeps falling/bouncing and
+                // re-enters this same arm next frame against whatever floor it meets next.
+                let (pos, vel, settled) = floor::resolve_floor_contact(it.kind, p, v, &h);
+                p = pos;
+                v = vel;
+                rested = settled;
             } else {
                 v.y += t.gravity * DT; // no floor under us: keep falling
             }
