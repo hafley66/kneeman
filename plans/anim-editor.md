@@ -32,6 +32,29 @@ on repeat.
 - Hitbox/hurtbox visualization is a prerequisite for tuning by eye; debug draw exists,
   extend to show the row being edited.
 
+## Timeline editor + the combinatorics answer (captured 2026-07-04)
+
+- The move editor is video-editor shaped: tracks = fx lanes, clips = `Window` rows.
+  PSA/Project Smash Attacks precedent: Brawl/PM moves were event lists on frame
+  timelines over a FIXED opcode vocabulary, and that fixed set generated a decade of
+  PM content. Finite vocab, combinatorial space: moves = windows x fx variants x their
+  payload fields; growth = appending parameterized variants (bincode positional,
+  append-only).
+- Two editor outputs, both free because rows derive Serialize:
+  1. data: rows saved as a world asset (`WorldStore::put_asset`), loadable live;
+  2. code: pretty-print the struct as a Rust `const` literal (the expanded.rs trick),
+     for promoting a tuned move into the shipped kit.
+- Interrupts stay OUT of move data: the FSM owns exits (interrupt -> Launched;
+  `attack_for(Launched)` is None so remaining windows never fire). A move is a passive
+  program; the machine decides when the tape stops being read.
+- Statuses/debuffs/typed attacks are the same shape one level up: `StatusId` enum +
+  `Status { id, stacks, timer }` rows in a fixed per-fighter array; effects compose
+  through a small set of COMMUTATIVE fold points (mul damage, add speed, scale
+  gravity) at named read sites; a new status declares which folds it feeds. Typed
+  attacks = a `DamageType` field on Hitbox + a const MATCHUP matrix (the type chart is
+  a table the editor renders as a grid). Refuse pairwise status x status special
+  cases; a needed interaction becomes its own fold point.
+
 ## Constraints to respect
 
 - No `Tune` mutation path in netplay mode; the editor mounts only in create/local.

@@ -158,6 +158,18 @@ Correction from the top, overriding the v2 4-station spread where they conflict:
 - **Items describe their own input remap as data** — spec split out to
   plans/intent-glyph-widgets.md (applies to every item, not just the ship).
 
+### Ship shields: a composed system, swappable rows (captured 2026-07-04)
+
+The ship shield is its own system COMPOSED from the primitives (plans/trait-math.md),
+never a new mechanic: a shield is just BOXES -- a GuardSet (N shapes, same primitive as
+HurtSet) pinned to the rim by the shield station, plus a GuardPolicy row (Lovers rule:
+{hp: None, OnlyStill} -- invincible held still, off while moving). Actual Lovers ships
+3-4 shield types (gem-slotted variants: wider arc, split arcs, reflective); ours = rows
+in a ShieldKind table {shapes: GuardSet, policy, reflect: bool}, so "pick a different
+shield later" is loadout selection, the same slot-a-row move as swapping a station kind
+or a stroke material. Slotting a gem item INTO a station to change its row is the
+badge/acquire path pointed at a station instead of a fighter.
+
 ### Destructible hull with structural gravity (captured 2026-07-04)
 
 An ink segment dying should MATTER structurally: chip a hull segment to death and the
