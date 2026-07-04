@@ -363,6 +363,8 @@ mod mover_tests;
 #[cfg(test)]
 mod ship_tests;
 #[cfg(test)]
+mod surf_vel_tests;
+#[cfg(test)]
 mod teleport_tests;
 #[cfg(test)]
 mod tetris_drop_tests;

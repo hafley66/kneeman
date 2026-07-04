@@ -70,6 +70,18 @@ pub trait Randall {
     fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf));
 }
 
+/// The ONE seam every moving-surface consumer reads (plans/body-unify.md step 4): a path's
+/// this-frame translation, ink-native units (px/frame) — whatever produced it. A KINEMATIC
+/// baked fixture (mass 0, the mover) has it written from `SimState.tick` by `drive_mover`,
+/// BEFORE the frame's ink snapshot; a live TRAVELING stroke (mass > 0) has it written by
+/// `integrate_ink`'s gravity/bounce solve or `resolve_ink_billiard`'s writeback. Either way
+/// `vel` already holds this frame's answer by the time `Soup::collect` runs, so this is a
+/// pure projection, never a new source of truth — the consumer never asks WHY the surface
+/// moved, only reads the seam.
+pub(crate) fn path_surface_vel(path: &InkPath) -> Vector2 {
+    path.vel
+}
+
 impl Randall for Platform {
     fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf)) {
         out(Surf {
@@ -90,17 +102,13 @@ impl Randall for InkPath {
         if !self.active() || self.drawing {
             return;
         }
-        // Surface velocity (the Randall hook, px/s): only a KINEMATIC baked stroke — mass 0,
-        // driven by writing `pos`/`vel` from the tick (the mover fixture) — puts its `vel`
-        // (px/frame native) on its Floor rows, so a rider inherits it at landing. Traveling
-        // player ink stays ZERO on purpose: its `vel` flips through bounces/settles and
-        // billiard knocks, and the grounded re-pin already tracks a rider vertically —
-        // inheriting that churn at landing would jerk the rider, not carry them.
-        let vel = if self.mass <= 0.0 {
-            self.vel * FPS
-        } else {
-            Vector2::ZERO
-        };
+        // Surface velocity (the Randall hook, px/s): the one seam (`path_surface_vel`,
+        // plans/body-unify.md step 4), converted from ink-native px/frame. ANY moving path
+        // puts its vel on its Floor rows now — a KINEMATIC baked fixture (the mover, driven
+        // from the tick) or a live TRAVELING stroke (still arcing/bouncing) alike — so a
+        // rider inherits it at landing regardless of WHY the surface moves. A still stroke's
+        // vel is ZERO, so this is a no-op for settled ink, byte-identical to before.
+        let vel = path_surface_vel(self) * FPS;
         for s in 0..(self.len as usize).saturating_sub(1) {
             let (wa, wb) = self.world_seg(s);
             match self.class[s] {
