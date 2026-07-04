@@ -531,6 +531,56 @@ fn a_drawn_ink_wall_blocks_horizontal_movement() {
     );
 }
 
+/// Same vertical stroke as `a_drawn_ink_wall_blocks_horizontal_movement`, but gated one-way
+/// (plans/body-unify.md step 5). `gate` picks the orientation; `expect_pass` is whether walking
+/// RIGHT into it from the left should pass clean through (true) or block like a plain wall (false).
+fn one_way_wall_walk(gate: GateSide, expect_pass: bool) {
+    let (mut s, t) = settled();
+    let start = s.fighters[0].pos;
+    let wall_x = start.x + 60.0;
+    let mut wall = InkPath::EMPTY;
+    wall.props = StrokeProps {
+        gate_side: gate,
+        ..StrokeProps::PEN
+    };
+    wall.owner = 0;
+    wall.pts[0] = Vector2::new(wall_x, start.y - 200.0);
+    wall.pts[1] = Vector2::new(wall_x, start.y + 40.0);
+    wall.len = 2;
+    classify(&mut wall);
+    assert_eq!(wall.class[0], SegClass::Wall, "vertical stroke classifies as a wall");
+    s.paths[0] = wall;
+    for _ in 0..40 {
+        s = step(&s, &[&press(|i| i.dir = 1.0), &idle()], &t);
+    }
+    let f = &s.fighters[0];
+    if expect_pass {
+        assert!(
+            f.pos.x > wall_x + 10.0,
+            "gated the pass direction: must walk clean through, got x={}",
+            f.pos.x
+        );
+    } else {
+        assert!(
+            f.pos.x <= wall_x - 38.0 + 1.0,
+            "gated AGAINST the pass direction: must block like a plain wall, got x={}",
+            f.pos.x
+        );
+    }
+}
+
+#[test]
+fn one_way_ink_passes_a_fighter_moving_with_the_pass_direction() {
+    // PassBackward makes rightward the pass direction for this segment's orientation (a top-to-
+    // bottom drawn wall): see body::contact::tests for the underlying sign derivation.
+    one_way_wall_walk(GateSide::PassBackward, true);
+}
+
+#[test]
+fn one_way_ink_walls_a_fighter_moving_against_the_pass_direction() {
+    one_way_wall_walk(GateSide::PassForward, false);
+}
+
 #[test]
 fn stroke_registry_resolves_by_id_and_falls_back_to_default() {
     // probe with force_wall: no built-in preset sets it, so it marks row 1 unambiguously

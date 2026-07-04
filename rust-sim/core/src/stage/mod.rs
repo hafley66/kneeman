@@ -291,6 +291,16 @@ pub enum SegClass {
     Ledge, // a Floor tip with a sharp corner: grabbable lip
 }
 
+/// One-way pass orientation (plans/body-unify.md step 5): `Off` is plain solid/soft; the two
+/// `Pass*` variants flip which side of `contact::segment_gate_normal` admits a crossing.
+#[derive(Copy, Clone, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+pub enum GateSide {
+    #[default]
+    Off,
+    PassForward,
+    PassBackward,
+}
+
 /// Per-stroke material. Plain `Copy` data stamped onto every node a tool lays, so "different pens →
 /// different surfaces" needs no new state shape — just a different `StrokeProps`. Lives on the path
 /// (and is editable per-tool via `DrawTool::props`).
@@ -306,6 +316,7 @@ pub struct StrokeProps {
     pub solid: bool, // true = blocks all sides; false = soft (land from above, drop through w/ down)
     pub force_wall: bool, // classify EVERY segment as Wall (ignore slope) — a pure wall pen, no hollow bits
     pub zone: bool,       // still ink of this material EXTENDS the blast zone (the zone-maker pen)
+    pub gate_side: GateSide, // appended last (bincode positional): Off = unchanged solid/soft
 }
 
 impl StrokeProps {
@@ -329,6 +340,7 @@ impl StrokeProps {
         solid: false, // blue floors are soft platforms: land on top, held down drops through
         force_wall: false, // classify by slope (flat Floor / steep Wall / mid sloped Floor)
         zone: false,  // the prototype pencil: temporary ink, does NOT grow the blast zone
+        gate_side: GateSide::Off, // ordinary solid/soft, not a one-way gate
     };
 
     /// Permanent piece material (the tetris gun): never times out (`stroke_life < 0` is the
@@ -1084,6 +1096,9 @@ pub(crate) fn resolve_ink_billiard(n: &mut SimState, t: &Tune) {
             let Some(hit) = contact::ink_vs_ink(&a, &b) else {
                 continue;
             };
+            if contact::ink_pair_gate_admits(&a.props, &b.props, &hit) {
+                continue; // one-way filter (plans/body-unify.md step 5): an open gate drops it
+            }
             let e = a.props.bounce.max(b.props.bounce);
             // pass 1, as-if-free: what would each side take if both were live bodies?
             let (mut fa, mut fb) = (a.body_bits(), b.body_bits());
