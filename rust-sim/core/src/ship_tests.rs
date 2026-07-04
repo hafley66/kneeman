@@ -42,17 +42,25 @@ fn crewed() -> (SimState, Tune) {
     (s, t)
 }
 
-/// Fighter 0 seated at the ship's one station (spawn + an attack-press occupy); fighter 1 parked
-/// on the main stage. The occupy press itself never leaks into a steer/thrust read: `station` is
-/// still -1 when `ship::steer_from_riders` runs at the top of THIS same step (steer runs before
-/// the FSM phase that actuates `Act::Occupy`), so the seat only starts piloting next frame.
+/// Fighter 0 seated at the ship's one station (the helm fixture `SimState::spawn` seeds, occupied
+/// via an attack press); fighter 1 parked on the main stage. The occupy press itself never leaks
+/// into a steer/thrust read: `station` is still -1 when `ship::steer_from_riders` runs at the top
+/// of THIS same step (steer runs before the FSM phase that actuates `Act::Occupy`), so the seat
+/// only starts piloting next frame.
 fn seated() -> (SimState, Tune) {
     let (mut s, t) = crewed();
-    spawn_station(&mut s, 0).expect("station seeds next to the hull");
     let attack = InputFrame { attack: true, ..IDLE };
     s = step(&s, &[&attack, &IDLE], &t);
     assert_eq!(s.fighters[0].station, 0, "seated for the steer/thrust tests");
     (s, t)
+}
+
+/// The item slot of the helm station fixture `SimState::spawn` seeds (mount 0).
+fn station_slot(s: &SimState) -> usize {
+    s.items
+        .iter()
+        .position(|it| it.active() && it.mount == 0)
+        .expect("spawn seeds the helm station fixture")
 }
 
 #[test]
@@ -445,7 +453,7 @@ fn occupying_locks_pos_to_the_anchor() {
     // A crew member interacts with a mounted station and is LOCKED to the anchor: pos snaps there
     // and stays pinned frame after frame, and the station item is NOT pocketed.
     let (mut s, t) = crewed();
-    let slot = spawn_station(&mut s, 0).expect("station seeds next to the hull");
+    let slot = station_slot(&s);
     assert_eq!(s.items[slot].mount, 0, "seeded item is mounted to anchor 0");
     let anchor = station_anchor(&s.paths, 0).unwrap();
 
@@ -477,7 +485,6 @@ fn jump_releases_the_station_and_restores_movement() {
     // Jump breaks the lock: the rider pops out of the seat, becomes airborne, and is free to move
     // again (leaves the anchor point) instead of staying pinned.
     let (mut s, t) = crewed();
-    spawn_station(&mut s, 0).unwrap();
     let attack = InputFrame { attack: true, ..IDLE };
     s = step(&s, &[&attack, &IDLE], &t);
     assert_eq!(s.fighters[0].station, 0, "occupied");
@@ -519,8 +526,8 @@ fn mounted_station_never_falls_or_despawns_but_a_free_item_does() {
     // while an ordinary unowned item dropped where no floor catches it falls and despawns.
     let mut t = tune();
     t.items_on = false; // no stray random spawns cluttering the field mid-test
-    let mut s = SimState::spawn(); // hull is baked from frame 0
-    let st_slot = spawn_station(&mut s, 0).expect("station seeds");
+    let mut s = SimState::spawn(); // hull + helm station are baked from frame 0
+    let st_slot = station_slot(&s);
     let anchor = station_anchor(&s.paths, 0).unwrap();
 
     // a free (unmounted) item off-world, left of the hull where no platform/hull catches it
@@ -573,7 +580,6 @@ fn a_second_fighter_cannot_take_an_occupied_station() {
     // One rider per anchor: with fighter 0 locked in, fighter 0 keeps it and a second interacting
     // fighter is refused (its `station` stays -1).
     let (mut s, t) = crewed();
-    spawn_station(&mut s, 0).unwrap();
     let anchor = station_anchor(&s.paths, 0).unwrap();
 
     let attack = InputFrame { attack: true, ..IDLE };
@@ -596,119 +602,6 @@ fn a_second_fighter_cannot_take_an_occupied_station() {
         );
         assert_eq!(s.fighters[0].station, 0, "fighter 0 keeps the station");
     }
-}
-
-// ── Part A/B playtest bug + fix (plans/body-unify.md step 5 follow-up) ────────────────────────────
-//
-// Report: "was able to hit other char into ship but blue never stopped them and they fell thru."
-// Root cause: the hull's mid-slope "shoulder" segments classify as `SegClass::Floor`
-// (StrokeProps::PEN: "Blue (Floor/Ledge) segments are SOFT"), and `Surf`'s Floor kind had NO
-// horizontal collision anywhere in the movement lane -- `sweep_floors` only ever catches a body
-// crossing a Floor's height going DOWN (a landing), never one arriving from the side. Only the
-// near-vertical band (`SegClass::Wall`) blocked sideways, via `sweep_walls` (the control test
-// below pins that it's fine, isolating the bug to the Floor-classified shoulder).
-//
-// Fixed by `body::sweep_gated_floor_lateral` (Part A: a swept-capsule lateral crossing test for
-// GATED Floor segments only) + `stage::bake_ship` setting `gate_side = PassBackward` on the whole
-// hull (Part B: outside->in denied, inside->out admitted -- the equator's Wall rows stay plain
-// Solid, see `body/mod.rs`'s `wall_gate` comment for why).
-
-#[test]
-fn hitstun_launch_into_dome_equator_wall_blocks() {
-    // Control: same launch shape as the failing shoulder test below, aimed at the EQUATOR instead
-    // (y=520, segments 3/4, classified Wall). This must block -- pins that `sweep_walls` runs and
-    // works correctly in `hitstun_slide`, isolating the bug to the Floor-classified shoulder band.
-    let t = tune();
-    let mut s = SimState::spawn();
-    s.fighters[0].pos = Vector2::new(SHIP_HOME.x + 400.0, SHIP_HOME.y);
-    s.fighters[0].vel = Vector2::new(-600.0, 0.0);
-    s.fighters[0].state = CharState::Air;
-    s.fighters[0].hitstun = 60;
-    s.fighters[0].tumble = true;
-    s.fighters[0].ground_ink = -1;
-    s.fighters[0].ground_plat = -1;
-    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
-    s.fighters[1].state = CharState::Stand;
-    s.fighters[1].ground_plat = 0;
-    for _ in 0..60 {
-        s = step(&s, &[&IDLE, &IDLE], &t);
-    }
-    let f = &s.fighters[0];
-    assert!(
-        (f.pos - SHIP_HOME).length() >= SHIP_R - 20.0,
-        "the equator wall must block: final pos={:?} dist_from_center={}",
-        f.pos,
-        (f.pos - SHIP_HOME).length()
-    );
-}
-
-#[test]
-fn hitstun_launch_into_dome_shoulder_blocks() {
-    // Part A fix (sweep_gated_floor_lateral, body/mod.rs) + Part B (the hull's Floor rows are now
-    // GateSide::PassBackward): the shoulder band -- segments 1-2, Floor-classified, moderately
-    // sloped, span roughly x in [-10, 101], y in [272, 425] world (SHIP_HOME.x=-190) -- now blocks
-    // an outside-arriving body laterally instead of tunneling through. At y=350 the hull boundary
-    // sits at about x=62.6. Launch a tumbling fighter from OUTSIDE that boundary (x=210, well clear
-    // of it) moving left at a moderate smash-attack speed, so it approaches the shoulder from the
-    // SIDE rather than falling onto it from above.
-    let t = tune();
-    let mut s = SimState::spawn();
-    s.fighters[0].pos = Vector2::new(SHIP_HOME.x + 400.0, SHIP_HOME.y - 170.0);
-    s.fighters[0].vel = Vector2::new(-600.0, 0.0);
-    s.fighters[0].state = CharState::Air;
-    s.fighters[0].hitstun = 60;
-    s.fighters[0].tumble = true;
-    s.fighters[0].ground_ink = -1;
-    s.fighters[0].ground_plat = -1;
-    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
-    s.fighters[1].state = CharState::Stand;
-    s.fighters[1].ground_plat = 0;
-    for _ in 0..60 {
-        s = step(&s, &[&IDLE, &IDLE], &t);
-    }
-    let f = &s.fighters[0];
-    assert!(
-        (f.pos - SHIP_HOME).length() >= SHIP_R - 20.0,
-        "the shoulder must now BLOCK a body arriving from outside, same as the equator control: \
-         final pos={:?} dist_from_center={}",
-        f.pos,
-        (f.pos - SHIP_HOME).length()
-    );
-}
-
-#[test]
-fn hitstun_launch_from_inside_the_shoulder_still_escapes() {
-    // The inverse of the repro above (Part B: "inside->out admitted"): a fighter INSIDE the hull,
-    // launched OUTWARD through the SAME shoulder band (segment 2), must still pass clean through
-    // -- the one-way gate only denies ingress, never egress. Start well inside the boundary (at
-    // y=350 the hull sits at x=62.6 world; x=0 is comfortably inside, dist_from_center ~255 <
-    // SHIP_R=306) and launch outward (+x, away from center) at the same speed as the blocked
-    // repro's launch.
-    let t = tune();
-    let mut s = SimState::spawn();
-    s.fighters[0].pos = Vector2::new(0.0, SHIP_HOME.y - 170.0);
-    s.fighters[0].vel = Vector2::new(600.0, 0.0);
-    s.fighters[0].state = CharState::Air;
-    s.fighters[0].hitstun = 60;
-    s.fighters[0].tumble = true;
-    s.fighters[0].ground_ink = -1;
-    s.fighters[0].ground_plat = -1;
-    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
-    s.fighters[1].state = CharState::Stand;
-    s.fighters[1].ground_plat = 0;
-    let start_dist = (s.fighters[0].pos - SHIP_HOME).length();
-    assert!(start_dist < SHIP_R - 20.0, "sanity: must actually start inside, dist={start_dist}");
-    for _ in 0..20 {
-        s = step(&s, &[&IDLE, &IDLE], &t);
-    }
-    let f = &s.fighters[0];
-    assert!(
-        (f.pos - SHIP_HOME).length() > start_dist + 40.0,
-        "egress through the shoulder must not be blocked: start_dist={start_dist} \
-         final pos={:?} dist_from_center={}",
-        f.pos,
-        (f.pos - SHIP_HOME).length()
-    );
 }
 
 // ── unpark the ship (plans/body-unify.md step 6) ──────────────────────────────────────────────────

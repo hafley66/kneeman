@@ -31,17 +31,46 @@ fn sweep_gated_floor_lateral_denies_or_admits_by_gate_direction() {
 }
 
 #[test]
-fn sweep_gated_floor_lateral_never_fires_for_gate_off_floors() {
-    // CRITICAL FENCE: an ordinary Off-gated floor gets NO new lateral block, even for the
-    // exact same crossing the OneWay test above blocks.
+fn sweep_gated_floor_lateral_never_fires_for_platform_or_soft_floors() {
+    // CRITICAL FENCE: Platform-owned rows (the main stage, whatever their gate) and Soft rows
+    // (every ordinary blue stroke, whoever owns them) get NO lateral block, even for the exact
+    // same crossing the OneWay test above blocks.
     let prev_pos = Vector2::new(20.0, 80.0);
     let pos = Vector2::new(80.0, 20.0);
     let vel = Vector2::new(600.0, -600.0);
     for solid in [true, false] {
-        let plain = floor(0.0, 0.0, 100.0, 100.0, solid);
+        let plain = floor(0.0, 0.0, 100.0, 100.0, solid); // owner: Platform(0)
         assert!(
             sweep_gated_floor_lateral(prev_pos, pos, vel, 0.0, &[plain]).is_none(),
-            "gate Off must never lateral-block (solid={solid})"
+            "a Platform-owned floor must never lateral-block (solid={solid})"
+        );
+    }
+    let mut soft_ink = floor(0.0, 0.0, 100.0, 100.0, false);
+    soft_ink.owner = SurfOwner::Ink(3);
+    assert!(
+        sweep_gated_floor_lateral(prev_pos, pos, vel, 0.0, &[soft_ink]).is_none(),
+        "a Soft ink floor must never lateral-block"
+    );
+}
+
+#[test]
+fn sweep_gated_floor_lateral_blocks_solid_ink_floors_both_directions() {
+    // The container hull (2026-07-04 playtest): a SOLID ink-owned sloped Floor blocks a lateral
+    // crossing from EITHER side -- unlike OneWay there is no admitted direction. Same 45-degree
+    // shoulder and perpendicular crossing as the OneWay test above, run both ways.
+    let mut shoulder = floor(0.0, 0.0, 100.0, 100.0, true);
+    shoulder.owner = SurfOwner::Ink(7);
+    for (prev_pos, pos) in [
+        (Vector2::new(20.0, 80.0), Vector2::new(80.0, 20.0)), // from below-left of the line
+        (Vector2::new(80.0, 20.0), Vector2::new(20.0, 80.0)), // from above-right of the line
+    ] {
+        let vel = (pos - prev_pos) * 6.0;
+        let hit = sweep_gated_floor_lateral(prev_pos, pos, vel, 0.0, &[shoulder])
+            .expect("solid ink floor blocks a lateral crossing from either side");
+        assert!(
+            (hit.pos - Vector2::new(50.0, 50.0)).length() < 1e-3,
+            "clamped flush to the crossing point: {:?}",
+            hit.pos
         );
     }
 }

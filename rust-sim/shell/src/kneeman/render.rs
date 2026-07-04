@@ -21,6 +21,46 @@ use super::{fx_jitter, gv, KneeMan};
 const FIRE_TEX: &str = "res://assets/fx/fire.png";
 
 impl KneeMan {
+    /// One-way gate ticks for one ink segment: a gated stroke (`gate_side != Off`) shows WHICH
+    /// side passes -- short bright ticks pointing along the oriented pass normal
+    /// (`segment_gate_normal` of the RAW drawing-order endpoints, sign-flipped for PassBackward
+    /// -- the same axis + sign `gate_admits` tests, so the drawing IS the collision truth).
+    /// Bodies moving WITH the ticks pass; against them, blocked. No-op for ungated/mid-draw
+    /// strokes and None segments.
+    pub(super) fn draw_gate_ticks(
+        &mut self,
+        p: &sim::InkPath,
+        seg: usize,
+        origin: Vector2,
+        jit: Vector2,
+    ) {
+        if p.drawing
+            || p.props.gate_side == sim::GateSide::Off
+            || p.class[seg] == sim::SegClass::None
+        {
+            return;
+        }
+        let (wa, wb) = (p.world_pt(seg), p.world_pt(seg + 1));
+        let raw = sim::body::contact::segment_gate_normal(wa, wb);
+        let pass = if p.props.gate_side == sim::GateSide::PassForward {
+            raw
+        } else {
+            -raw
+        };
+        for frac in [0.3_f32, 0.7] {
+            let base = wa + (wb - wa) * frac;
+            let tip = base + pass * 14.0;
+            self.base_mut()
+                .draw_line_ex(
+                    gv(base) - origin + jit,
+                    gv(tip) - origin + jit,
+                    Color::from_rgb(0.35, 1.0, 0.55),
+                )
+                .width(3.0)
+                .done();
+        }
+    }
+
     /// Bottom damage panel: name + % per fighter, P1 anchored bottom-left, P2 bottom-right. The %
     /// tints from white toward red as damage climbs (the "about to die" read).
     /// Track the camera to keep both fighters framed: center on their midpoint, zoom out so the

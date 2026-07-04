@@ -247,36 +247,34 @@ impl Helm {
 
 /// The hull as a circle stroke with a HATCH: the two segments around the top vertex are left
 /// out (a 36° / ~105px opening), so you drop in through the roof and stand INSIDE the bowl — the
-/// cockpit. The rest is PEN material (soft floors, blocking walls, never expires) at PEN's own
-/// density -- a real body (plans/body-unify.md step 6, "unpark the ship"), not the old density-0
-/// "not a body" sentinel -- with `gravity_scale` zeroed so it never falls; thrust
-/// (`ship::booster_blast`'s reaction impulse) is its only force. `owner: -1` (never expires) and
-/// `pos: SHIP_HOME` (baked in place, not built via `finalize_path`, so the reference point stays
-/// exactly the geometric center every station anchor / test fixture keys off, rather than the
-/// open polyline's slightly-off centroid) are unchanged from the parked hull. Crew steer from
-/// inside; boost/jump back out the same hole.
+/// cockpit. PEN material at PEN's own density -- a real body (plans/body-unify.md step 6,
+/// "unpark the ship"), not the old density-0 "not a body" sentinel -- with `gravity_scale`
+/// zeroed so it never falls; thrust (`ship::booster_blast`'s reaction impulse) is its only
+/// force. `spin_scale` is zeroed too: an off-center strike / billiard graze never turns the
+/// hull, so the hatch stays up and the station anchors stay put (2026-07-04 playtest: "why is
+/// ship rotating its inks"). `owner: -1` (never expires) and `pos: SHIP_HOME` (baked in place,
+/// not built via `finalize_path`, so the reference point stays exactly the geometric center
+/// every station anchor / test fixture keys off, rather than the open polyline's slightly-off
+/// centroid) are unchanged from the parked hull.
 ///
-/// The hull is ALSO one-way (plans/body-unify.md step 5 follow-up, the dome-shoulder
-/// tunneling playtest bug): `gate_side = PassBackward` so the rim blocks a launched fighter
-/// arriving from OUTSIDE while still letting crew drop/boost back OUT through it (the cockpit
-/// bowl's own bottom stays exit-only, as PEN's doc above already promises).
-///
-/// Picking `PassBackward` here (not `PassForward`) is winding-dependent, and the bake's winding
-/// is NOT what `body::Surf`'s per-kind reorder uses for its span math (Floor: ascending x; Wall:
-/// ascending y — that reorder flips a closed loop's normal from one arc to the next, see `Surf::
-/// gate_normal`'s doc). `Surf::gate_normal` is fixed instead from this fn's own un-reordered
-/// `world_seg` tangent, i.e. the loop below's literal `pts[i] -> pts[i+1]` walk: vertex 16 around
-/// through 0 to vertex 14, always increasing `k` (mod `SHIP_SEGS`). For every segment on that
-/// walk, `contact::segment_gate_normal` of the RAW (un-reordered) endpoints points INWARD toward
-/// `SHIP_HOME` (verified directly off this bake for all 18 real segments — not just a couple of
-/// spot checks — before picking this row). `gate_admits` admits when the mover's velocity runs
-/// WITH `PassForward`'s normal, AGAINST it for `PassBackward`; since the raw normal is inward and
-/// we want OUTWARD (egress) to admit, that is the negated normal, i.e. `PassBackward`.
+/// The hull is a CONTAINER (2026-07-04 playtest: crew "randomly clip out of blue things on the
+/// weird sloping parts"): `solid = true`, `gate_side = Off`, so every rim segment blocks BOTH
+/// ways -- no held-down drop through the bowl bottom, no hitstun-slide egress through the
+/// shoulder. The step-5 `PassBackward` experiment (exit-only rim) is retired: the HATCH is the
+/// one door, in and out. Lateral tunneling protection for the sloped Floor-class rim segments
+/// comes from `body::sweep_gated_floor_lateral`, which sweeps Solid ink-owned floors as well as
+/// OneWay ones (same dome-shoulder bug, now blocked from inside too). `zone = true`: the hull
+/// is zone-maker material, so under `ZoneMode::InkExtends` the live blast zone follows the
+/// flying ship (`ink_blast_zone` carries baked zone strokes even mid-flight) -- crew riding it
+/// off-map are not KO'd by the static frame.
 pub fn bake_ship() -> InkPath {
     let mut p = InkPath::EMPTY;
     p.props = StrokeProps::PEN;
     p.props.gravity_scale = 0.0; // the row: thrust-only flight, never a fall (director's call, zero-g)
-    p.props.gate_side = GateSide::PassBackward;
+    p.props.spin_scale = 0.0; // the row: strikes/grazes never rotate the hull
+    p.props.solid = true; // container: no drop-through anywhere on the rim
+    p.props.gate_side = GateSide::Off; // blocks both ways; the hatch is the door
+    p.props.zone = true; // the flying ship CARRIES the blast zone (ZoneMode::InkExtends)
     // open polyline: vertex 16 (right of the top gap) around the bottom to vertex 14
     // (left of the gap). Vertex 15 — the exact top — is the hole.
     let mut i = 0;
@@ -926,6 +924,10 @@ pub(crate) fn integrate_ink(p: &mut InkPath, others: &[InkPath; MAX_DRAWN], me: 
     p.vel.y = (p.vel.y + t.gravity * DT * DT * INK_FLOAT * p.props.gravity_scale)
         .min(t.max_fall * DT * INK_FLOAT);
     p.pos += p.vel;
+    // `spin_scale` is the tumble twin of `gravity_scale` (same row-not-special-case rule):
+    // applied BEFORE the accrual so a 0.0 row (the hull) never turns, whoever wrote `omega`
+    // this frame (strike absorb, billiard writeback, the roll below). 1.0 is byte-identical.
+    p.omega *= p.props.spin_scale;
     p.rot += p.omega;
     p.omega *= INK_SPIN_DAMP;
     // `owner < 0` never expires (the hull's own doc comment) -- true already for `prune_outside`,
@@ -1191,10 +1193,17 @@ pub fn tetromino_path(
 /// judged when it settles); baked stage (mass 0 / owner < 0) is exempt always. With no zone ink
 /// down yet, the static fighter blast frame is the boundary.
 pub(crate) fn prune_outside(n: &mut SimState) {
-    let (lo, hi) = ink_blast_zone(&n.paths).unwrap_or((
-        Vector2::new(BLAST_LEFT, BLAST_TOP),
-        Vector2::new(BLAST_RIGHT, BLAST_Y),
-    ));
+    // Static frame UNIONED with the live zone-ink AABB, mirroring `ZoneRect::extended`: zone
+    // ink (which now always includes the zone-material hull) only ever GROWS the survivable
+    // rect. Pre-hull this fn REPLACED the rect with the zone AABB -- with the hull counted,
+    // that shrank the whole world to the ship's own box and pruned every settled stroke on
+    // the stage (2026-07-04: dropped tetris pieces vanished on landing).
+    let stat_lo = Vector2::new(BLAST_LEFT, BLAST_TOP);
+    let stat_hi = Vector2::new(BLAST_RIGHT, BLAST_Y);
+    let (lo, hi) = match ink_blast_zone(&n.paths) {
+        None => (stat_lo, stat_hi),
+        Some((zlo, zhi)) => (stat_lo.min(zlo), stat_hi.max(zhi)),
+    };
     for p in n.paths.iter_mut() {
         if !p.active() || p.owner < 0 || p.mass <= 0.0 || p.traveling() || p.drawing {
             continue;

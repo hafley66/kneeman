@@ -1222,6 +1222,7 @@ impl KneeMan {
                     }
                 };
                 self.base_mut().draw_line_ex(a, b, col).width(width).done();
+                self.draw_gate_ticks(p, seg, origin, jit); // one-way pass-side markers
             }
 
             // Start-dot: an anchored (ink gun) draw highlights its first node — the close-loop

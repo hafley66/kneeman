@@ -168,6 +168,7 @@ fn off_stage_traveling_ink_falls_to_the_blast_floor_and_dies() {
 #[test]
 fn blast_zone_is_the_aabb_of_still_zone_ink_and_prunes_outsiders() {
     let mut n = crate::SimState::spawn();
+    n.paths[SHIP_SLOT] = InkPath::EMPTY; // isolate PLAYER zone ink (the hull is zone material too)
     // zone ink: a bar around x=600 marks the zone
     let mut zone_ink = body_at(Vector2::new(600.0, 500.0));
     zone_ink.props.zone = true;
@@ -195,6 +196,7 @@ fn blast_zone_is_the_aabb_of_still_zone_ink_and_prunes_outsiders() {
 #[test]
 fn without_zone_ink_the_static_blast_frame_bounds_pruning() {
     let mut n = crate::SimState::spawn();
+    n.paths[SHIP_SLOT] = InkPath::EMPTY; // isolate: the hull itself is zone material now
     n.paths[0] = body_at(Vector2::new(600.0, 500.0)); // well inside the frame
     n.paths[1] = body_at(Vector2::new(BLAST_RIGHT + 300.0, 500.0)); // past the right edge
     assert!(ink_blast_zone(&n.paths).is_none(), "no zone material down");
@@ -529,7 +531,7 @@ fn firing_the_tetris_gun_spawns_a_piece_not_a_projectile() {
         StrokeRegistry::TETRIS_ROW,
         &t,
     );
-    let k = n.items.iter().position(|it| it.active()).unwrap();
+    let k = n.items.iter().position(|it| it.active() && it.mount < 0).unwrap();
     n.items[k].owner = 0;
     n.fighters[0].holding = k as i8;
     let gas_before = n.items[k].gas;
@@ -547,8 +549,8 @@ fn firing_the_tetris_gun_spawns_a_piece_not_a_projectile() {
     );
     assert_eq!(piece.owner, 0, "attributed to the shooter");
     assert!(
-        n.items.iter().filter(|it| it.active()).count() == 1,
-        "no Item projectile spawned — the gun itself is the only item"
+        n.items.iter().filter(|it| it.active() && it.mount < 0).count() == 1,
+        "no Item projectile spawned — the gun itself is the only field item"
     );
 }
 
@@ -563,7 +565,7 @@ fn full_board_evicts_the_oldest_stroke_and_a_dry_fire_keeps_ammo() {
         StrokeRegistry::TETRIS_ROW,
         &t,
     );
-    let k = n.items.iter().position(|it| it.active()).unwrap();
+    let k = n.items.iter().position(|it| it.active() && it.mount < 0).unwrap();
     n.items[k].owner = 0;
     n.fighters[0].holding = k as i8;
     // every path slot taken by a settled player stroke; slot 5 is the OLDEST (smallest born)
@@ -593,7 +595,7 @@ fn full_board_evicts_the_oldest_stroke_and_a_dry_fire_keeps_ammo() {
         StrokeRegistry::TETRIS_ROW,
         &t,
     );
-    let k2 = n2.items.iter().position(|it| it.active()).unwrap();
+    let k2 = n2.items.iter().position(|it| it.active() && it.mount < 0).unwrap();
     n2.items[k2].owner = 0;
     n2.fighters[0].holding = k2 as i8;
     for i in 0..MAX_DRAWN {

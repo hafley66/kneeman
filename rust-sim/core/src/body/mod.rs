@@ -407,14 +407,17 @@ pub struct GatedFloorHit {
     pub owner: SurfOwner,
 }
 
-/// Lateral swept crossing for GATED Floor segments (the dome-shoulder tunneling bug): `sweep_
-/// floors` only catches a DOWNWARD landing crossing; `sweep_walls` only watches Wall-classified
-/// segments. A sloped Floor segment carrying a one-way gate (the hull's shoulder) has NO lateral
-/// collision anywhere else, so a launched body from the side tunnels straight through.
+/// Lateral swept crossing for GATED and SOLID-INK Floor segments (the dome-shoulder tunneling
+/// bug): `sweep_floors` only catches a DOWNWARD landing crossing; `sweep_walls` only watches
+/// Wall-classified segments. A sloped Floor segment has NO lateral collision anywhere else, so
+/// a launched body from the side tunnels straight through it.
 ///
-/// CRITICAL FENCE: only `SideGate::OneWay` segments are swept here -- `Solid`/`Soft` (`gate_side
-/// == Off`, every ordinary platform/sloped stroke) are skipped before the test runs, so this fn
-/// changes nothing for them.
+/// CRITICAL FENCE: swept here are `SideGate::OneWay` segments (any owner) and `Solid` Floor
+/// segments OWNED BY INK (`SurfOwner::Ink` -- the hull's container rim, a player's solid sloped
+/// stroke). `Soft` (every ordinary blue platform stroke) and Platform-owned rows (the main
+/// stage, whose lateral entry the stage walls already guard, and whose flat tops the ledge
+/// machinery crosses on purpose) are skipped before the test runs, so this fn changes nothing
+/// for them. A `Solid` catch never consults `gate_admits` -- solid blocks both directions.
 ///
 /// The mover's one-frame displacement is swept as a CIRCLE of radius `body_r` (`geo::
 /// ray_vs_capsule`, the same primitive landings ride on), not a bare line: a fast diagonal launch
@@ -431,7 +434,12 @@ pub fn sweep_gated_floor_lateral(
 ) -> Option<GatedFloorHit> {
     let disp = pos - prev_pos;
     for s in surfs {
-        if s.kind != SurfKind::Floor || !matches!(s.gate, SideGate::OneWay { .. }) {
+        let swept = match s.gate {
+            SideGate::OneWay { .. } => true,
+            SideGate::Solid => matches!(s.owner, SurfOwner::Ink(_)),
+            SideGate::Soft => false,
+        };
+        if s.kind != SurfKind::Floor || !swept {
             continue;
         }
         if geo::ray_vs_capsule(prev_pos, disp, s.a, s.b, body_r, 1.0).is_none() {
@@ -444,7 +452,7 @@ pub fn sweep_gated_floor_lateral(
             continue;
         }
         if gate_admits(s.gate, s.gate_normal, mover_vel) {
-            continue; // admitted: pass through untouched
+            continue; // admitted: pass through untouched (Solid never admits -- blocks both ways)
         }
         let penetration = (pos - s.a).dot(s.gate_normal);
         return Some(GatedFloorHit {

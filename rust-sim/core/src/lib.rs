@@ -134,7 +134,7 @@ impl SimState {
         paths[stage::SHIP_SLOT] = stage::bake_ship(); // the parked hull, terrain from frame 0
         paths[stage::PILLAR_SLOT] = stage::bake_pillar(); // walljump-on-ink wall fixture
         paths[stage::MOVER_SLOT] = stage::bake_mover(); // the triangle-wave moving platform
-        Self {
+        let mut state = Self {
             fighters,
             active: count as u8,
             items: [Item::EMPTY; MAX_ITEMS],
@@ -144,7 +144,13 @@ impl SimState {
             helm: Helm::PARKED,
             fx: [Fx::EMPTY; MAX_FX],
             fx_head: 0,
-        }
+        };
+        // The helm station is a FIXTURE, seeded like the hull it's socketed to (2026-07-04
+        // playtest: with no station in a live match the ship was unpilotable -- `spawn_station`
+        // was only ever called from tests). Walk up + attack/grab occupies; c-stick aims,
+        // attack thrusts (`ship::steer_from_riders`).
+        station::spawn_station(&mut state, 0).expect("fresh item array always has a free slot");
+        state
     }
 }
 
@@ -361,6 +367,8 @@ mod items_land_tests;
 mod land_cancel_tests;
 #[cfg(test)]
 mod mover_tests;
+#[cfg(test)]
+mod ship_contain_tests;
 #[cfg(test)]
 mod ship_tests;
 #[cfg(test)]

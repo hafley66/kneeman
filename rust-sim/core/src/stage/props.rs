@@ -35,6 +35,12 @@ pub struct StrokeProps {
     // gravity contributes NOTHING, so thrust is the only force. The row IS the mechanism: no
     // owner/slot check anywhere in the integrator.
     pub gravity_scale: f32,
+    // appended last (bincode positional, after gravity_scale): per-frame spin retention.
+    // `integrate_ink` multiplies `omega` by this row every frame BEFORE the `rot += omega`
+    // accrual -- 1.0 (every ordinary preset) keeps the strike/billiard tumble exactly as
+    // before; 0.0 (the ship hull's row) means an off-center hit never turns the body, so the
+    // hatch and station anchors stay upright. Same row-not-special-case rule as gravity_scale.
+    pub spin_scale: f32,
 }
 
 impl StrokeProps {
@@ -60,6 +66,7 @@ impl StrokeProps {
         zone: false,  // the prototype pencil: temporary ink, does NOT grow the blast zone
         gate_side: GateSide::Off, // ordinary solid/soft, not a one-way gate
         gravity_scale: 1.0, // full gravity: every ordinary stroke falls exactly as before
+        spin_scale: 1.0,    // full tumble: off-center hits spin the body exactly as before
     };
 
     /// Permanent piece material (the tetris gun): never times out (`stroke_life < 0` is the
@@ -101,13 +108,25 @@ impl StrokeRegistry {
     /// Otherwise plain PEN (permanent, soft) -- only the zone bit differs.
     pub const ZONE_ROW: StrokeId = 2;
 
+    /// Registry row of the one-way gate material (`gate_side = PassForward`): every segment
+    /// admits a crossing WITH its drawing-order gate normal (`contact::segment_gate_normal`,
+    /// the stroke's own a->b tangent rotated 90 degrees) and blocks against it -- so the side
+    /// the pen was traveling toward is the pass side. The shell draws pass-side ticks on gated
+    /// segments, so which way a drawn gate admits is visible, not guessed.
+    pub const GATE_ROW: StrokeId = 3;
+
     /// Every slot starts at the baseline pen; row 0 is the default, row 1 the permanent tetris
-    /// material, row 2 the zone-maker pen. Panels/serde override rows later.
+    /// material, row 2 the zone-maker pen, row 3 the one-way gate pen. Panels/serde override
+    /// rows later.
     pub const DEFAULT: Self = {
         let mut presets = [StrokeProps::PEN; STROKE_SLOTS];
         presets[Self::TETRIS_ROW as usize] = StrokeProps::TETRIS;
         presets[Self::ZONE_ROW as usize] = StrokeProps {
             zone: true,
+            ..StrokeProps::PEN
+        };
+        presets[Self::GATE_ROW as usize] = StrokeProps {
+            gate_side: GateSide::PassForward,
             ..StrokeProps::PEN
         };
         Self { presets }

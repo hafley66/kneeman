@@ -51,6 +51,14 @@ pub const MENU_ITEMS: &[ItemCard] = &[
         stroke: crate::StrokeRegistry::ZONE_ROW,
     },
     ItemCard {
+        kind: ItemKind::Pen,
+        name: "Gate Pen",
+        blurb: "paint one-way walls -- bodies pass WITH the ticks, blocked against them",
+        how: "attack: draw a one-way wall, release: done",
+        tool: ToolKind::TrailPen,
+        stroke: crate::StrokeRegistry::GATE_ROW,
+    },
+    ItemCard {
         kind: ItemKind::InkGun,
         name: "Ink Gun",
         blurb: "tap attack to paint (stick draws), tap again to fire the shape",

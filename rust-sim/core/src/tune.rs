@@ -347,7 +347,10 @@ impl Default for MatchTune {
             di_max_angle: 18.0, // ~18 deg of trajectory DI, the survival-DI ceiling
             coyote_frames: 9,   // walk off the lip and you keep your real jump for ~9f
             plat_drop_window: 3, // PM-ish: 3f to convert a platform Down tap into a Dtilt
-            zone_mode: ZoneMode::Static,
+            // InkExtends: identical to Static until zone ink exists -- and the zone-material
+            // ship hull is INSIDE the static frame while parked, so this only diverges when
+            // zone ink is drawn or the ship flies (the zone follows it; crew aren't KO'd).
+            zone_mode: ZoneMode::InkExtends,
             items_on: true,
             item_spawn_interval: 1200, // ~20s between spawns (one item at a time, so keep it rare)
             one_item_at_a_time: true,

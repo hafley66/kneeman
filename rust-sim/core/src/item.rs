@@ -431,8 +431,15 @@ pub fn spawn_kind(n: &mut SimState, kind: ItemKind, tool: ToolKind, stroke: Stro
 }
 
 /// Clear every item slot and unhand both fighters (the menu's "clear field" button).
+/// Mounted station fixtures (`mount >= 0`, the ship's helm) survive: they are terrain
+/// furniture seeded at spawn like the hull itself, not field pickups -- wiping one would
+/// strand the ship unpilotable for the rest of the match.
 pub fn clear_items(n: &mut SimState) {
-    n.items = [Item::EMPTY; MAX_ITEMS];
+    for it in &mut n.items {
+        if it.mount < 0 {
+            *it = Item::EMPTY;
+        }
+    }
     for f in &mut n.fighters {
         f.holding = -1;
     }
