@@ -561,10 +561,23 @@ impl INode2D for KneeMan {
     /// Window/tab regained focus (desktop WM focus or browser tab focus on web). Re-ping the relay
     /// to check whether a deploy left this client running a stale build. The browser tab case is the
     /// one that matters: a tab backgrounded across a redeploy comes back on cached, mismatched wasm.
+    ///
+    /// BOTH focus edges also release every pressed input (`controls::release_all` -- the stuck-
+    /// shield fix; see its doc for the full failure story). Releasing on focus-out covers a focus
+    /// steal mid-hold; releasing on focus-in self-heals a keyup eaten while focused.
     fn on_notification(&mut self, what: godot::classes::notify::CanvasItemNotification) {
         use godot::classes::notify::CanvasItemNotification as N;
         if matches!(what, N::WM_WINDOW_FOCUS_IN | N::APPLICATION_FOCUS_IN) {
             self.ping_version();
+        }
+        if matches!(
+            what,
+            N::WM_WINDOW_FOCUS_IN
+                | N::APPLICATION_FOCUS_IN
+                | N::WM_WINDOW_FOCUS_OUT
+                | N::APPLICATION_FOCUS_OUT
+        ) {
+            crate::controls::release_all();
         }
     }
 

@@ -23,7 +23,9 @@ pub mod pad;
 
 use std::cell::Cell;
 
-use godot::classes::{Input, InputEvent, InputEventScreenDrag, InputEventScreenTouch};
+use godot::classes::{
+    Input, InputEvent, InputEventKey, InputEventScreenDrag, InputEventScreenTouch,
+};
 use godot::global::{JoyAxis, JoyButton, Key};
 use godot::prelude::*;
 
@@ -47,6 +49,43 @@ thread_local! {
     static P1_DOWN_PREV: Cell<bool> = const { Cell::new(false) };
     // Player two's raw-button edge tracker (held -> pressed); stays impure (per-device history).
     static P2_PREV_MASK: Cell<u8> = const { Cell::new(0) };
+}
+
+/// Release every input this module reads: all named actions (incl. the WASD `move_*` axis pair)
+/// and synthetic keyups for the four arrow keys `poll` reads RAW for the c-stick. Called on both
+/// window-focus edges (`KneeMan::on_notification`): a keyup the browser never delivers -- focus
+/// stolen mid-hold, or macOS eating the Shift release of a Cmd+Shift+4 screenshot -- leaves that
+/// key pressed FOREVER in Godot's event-driven state. A stuck Shift is a stuck shield: every
+/// grounded direction rolls, the air dodge never fires (no fresh shield_pressed edge is
+/// possible), and the shield lane outranks the c-stick. `action_release` clears action state (no
+/// event ever un-releases it); `parse_input_event` keyups clear the raw `is_physical_key_pressed`
+/// reads AND any `ui_*` menu action riding those keys. The engine's `release_pressed_events` is
+/// exactly this, but gdext 0.4.5's generated `Input` binding doesn't expose it. Worst case is one
+/// neutral frame for a key genuinely held across a refocus.
+pub fn release_all() {
+    let mut input = Input::singleton();
+    for a in [
+        GameAction::Jump,
+        GameAction::ShortHop,
+        GameAction::Attack,
+        GameAction::Shield,
+        GameAction::Grab,
+        GameAction::Special,
+        GameAction::Down,
+    ] {
+        for name in a.names() {
+            input.action_release(*name);
+        }
+    }
+    for name in ["move_left", "move_right", "move_up", "move_down"] {
+        input.action_release(name);
+    }
+    for key in [Key::UP, Key::DOWN, Key::LEFT, Key::RIGHT] {
+        let mut ev = InputEventKey::new_gd();
+        ev.set_physical_keycode(key);
+        ev.set_pressed(false);
+        input.parse_input_event(&ev);
+    }
 }
 
 /// The action universe. Every game-meaningful input is one of these; nothing downstream names a
