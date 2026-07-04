@@ -13,6 +13,11 @@ use crate::stage::{
 };
 use crate::{Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH};
 
+/// Contact generation (plans/body-unify.md step 1) + materials (step 2): the one
+/// `Contact` dialect every collision pair emits, and the `Material` rows the generic
+/// solve reads. Lives next to `collide()` -- the solve those contacts feed.
+pub mod contact;
+
 /// Who a surface belongs to: who to stand on, what to credit the contact to.
 /// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
 /// impassible in Ultimate, and items become terrain when their row says so.
