@@ -121,3 +121,74 @@ The engine is already "just knockback"; flight is its reaction force:
 Stage-as-data (plans/open-source-extraction.md step 4) makes the ship a stage element
 like any other; in-map char-switch + home-room vision both want the same "stage is
 state" move.
+
+## v3 simplification (directed 2026-07-04): no zones, one station, item-owned remap
+
+Correction from the top, overriding the v2 4-station spread where they conflict:
+
+- **Zones as an abstraction are rejected.** `zone.rs` stays exactly what it is (the
+  fighter KO rect + the zone-maker ink AABB) and does not grow into a generic
+  Region/Field/ZoneRow table — that was duplicative geometric meaning. The ship is wired
+  from existing primitives only: items, strokes, surfs, the intent dam.
+- **One station, at the bottom of the ship.** The shipped helm seat anchor
+  (`SHIP_STATIONS[0]`, bowl floor) is the whole v3 station set. Behavior:
+  1. highlights/tooltips like any ground item (mounted items already ride the pickup
+     tooltip path — keep that, it is the discoverability story);
+  2. interact pins the char to the anchor (shipped: `occupy` + `stationed_step`);
+  3. the station ITEM intercepts the rider's c-stick for its own render + physics ticks —
+     move the steer gate from "standing on hull" (`ground_ink == SHIP_SLOT`) to
+     "occupying the station" (`fighter.station >= 0`), so a groundling in the bowl keeps
+     smashes and only the seated pilot steers;
+  4. attack (A) while seated = the boost. Thrust stops being c-stick deflection; c-stick
+     is aim only, A fires.
+  That's it. Turret/shield/engine stations: cut until wanted.
+- **One-way passable ink (bubble-shield logic).** A stroke side gate: passable
+  approaching from one side of the segment normal, blocking from the other; render blue
+  on the pass side, purple on the block side. This is NEW — today's `solid: false` is
+  gravity-axis drop-through (floors only, land-from-above, down-to-drop; `body.rs`
+  `Surf.solid`), not orientation-free side gating. Seam: a per-stroke `StrokeProps` gate
+  + a signed-side check where the responder decides block vs pass; walls currently
+  "block regardless" and that rule relaxes only for gated strokes.
+- **Destructible ink: already covered.** `strike_ink` hp + segment chipping exist; the
+  lovers/zelda-shooter destructible walls reuse it, no new system.
+- **Exhaust: physics-field version is NOT wanted as-is.** Open choice, parked: either
+  keep a hitbox-shaped blast (Lovers-style, engine emits short-lived projectile boxes
+  through the existing item/projectile path) or nothing. Do not build a velocity-field
+  abstraction for it.
+- **Items describe their own input remap as data** — spec split out to
+  plans/intent-glyph-widgets.md (applies to every item, not just the ship).
+
+### Destructible hull with structural gravity (captured 2026-07-04)
+
+An ink segment dying should MATTER structurally: chip a hull segment to death and the
+piece doesn't just vanish — everything the dead segment was holding up (along the
+gravity vector) starts taking gravity impulse, and the crew has a repair window before
+it tears off and falls as its own body.
+
+- Chipping already exists (`strike_ink` hp + segment chipping); the delta is
+  CONNECTIVITY: a stroke is a polyline, so a dead interior segment splits it into two
+  arcs. Support rule: a component is supported if it reaches an anchor (baked stage, or
+  the hull's surviving ring below it w.r.t. gravity); an unsupported component becomes a
+  traveling piece (existing flying-ink path: live hazard via `ink_hits_fighters`,
+  billiard bounces) after a grace window.
+- Repair = draw over the gap (ink weld). Pen strokes touching the wound within the
+  window re-join the component instead of spawning new terrain — the Lovers frantic-
+  repair loop, using the pen the players already hold.
+- This is the first real customer of the "destructible environments need efficient
+  graph algos" thread: per-stroke adjacency is cheap (polylines), the work is the
+  support relation and doing it only on chip events, never per frame.
+
+### Ink battering ram: moving stroke with a leading knockback box (captured 2026-07-04)
+
+Big double-sided walls that carry a momentum-scaled knockback box on their leading face
+(ink with a hitbox = stage hazards) so a flown/launched wall rams people — and the
+stroke still RECEIVES hits (no clank: an attack meeting the ram's box doesn't cancel
+either side; the attack chips the stroke via `strike_ink`, the ram's box launches the
+attacker if it connects).
+
+- Flying ink already hurts on contact (`ink_hits_fighters`); the deltas: (1) the hitbox
+  rides the LEADING face only (direction of travel), (2) knockback scales with the
+  stroke's momentum (mass · vel, both already on `InkPath`), (3) explicitly exempt from
+  the clank/trade rule — strokes are bodies, not attacks.
+- Pairs with the one-way gate: a double-sided wall can be pass-blue on the back side so
+  your own team slips through behind it while it plows forward.

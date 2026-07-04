@@ -45,8 +45,9 @@ pub enum SpecialKind {
     Rise,  // upward recovery burst (up-B); ends in Helpless if still airborne
     Fall,  // downward drive (down-B)
     // Falcon up-B command grab (queue-2026-07-03 item 4): a STATIONARY hug that captures instead of
-    // hitting, then explodes with a fixed-angle launch. Runs inside `SpecialU` but emits no combat
-    // hitbox; `run_special` routes it out of the normal launch pipeline on entry, and `resolve_grab`
+    // hitting, then explodes with a fixed-angle launch. Wind-up hang, then a rising travel with the
+    // hug box live through the climb. Runs inside `SpecialU` but emits no combat hitbox; `run_special`
+    // routes it out of the normal launch pipeline on entry, and `resolve_grab`
     // owns the catch/latch/explosion. Appended at the enum's END: bincode is positional (never reorder).
     DiveGrab,
 }
@@ -147,8 +148,10 @@ impl SpecialMove {
         move_y: 700.0,
         no_gravity: false,
     };
-    // Falcon up-B: the stationary command grab. NO travel (unlike a real Falcon Dive) -- `move_x/y`
-    // are 0 and it hangs (`no_gravity`). `hit` is deliberately BOXLESS (`nbox` 0): the move emits
+    // Falcon up-B: the command grab. A wind-up hang (startup, braked in space like the punch),
+    // then the rise fires at `b.start` with the hug live through the climb -- so both-grounded
+    // connects on the early frames and the box travels up with him. `hit` is deliberately
+    // BOXLESS (`nbox` 0): the move emits
     // no combat hitbox, so `resolve_combat` / `attack_for(SpecialU).live_boxes()` see nothing and it
     // can only CATCH, never hit. `resolve_grab` reads `hit.boxes[0]` directly as the connect box +
     // explosion payload: `start/len` are the hug window on the shared `f.frame` clock, `r` the hug
@@ -157,13 +160,13 @@ impl SpecialMove {
     pub(crate) const FALCON_DIVE: Self = Self {
         kind: SpecialKind::DiveGrab,
         hit: AttackData::new(
-            10, // startup: wind-up before the hug window opens (resolve_grab reads box.start)
-            30, // recovery: whiff endlag tail after the hug window closes
+            10, // startup: the wind-up HANG -- braked in space like the punch's plant, no travel yet
+            20, // recovery: whiff endlag tail after the hug window closes
             [
                 Hitbox {
                     id: 0,
-                    start: 10, // hug window opens (matches startup)
-                    len: 16, // hug active window: resolve_grab catches while f.frame is in [10, 26)
+                    start: 10, // hug window opens the same frame the rise launches
+                    len: 26, // hug active through the rise: resolve_grab catches while f.frame is in [10, 36)
                     off: Vector2::new(0.0, -ECB_HALF_H), // body-centered: a hug, not a forward reach
                     r: 92.0,      // hug radius: the connect circle around the fighter
                     damage: 18.0, // the dive explosion's %
@@ -178,9 +181,9 @@ impl SpecialMove {
             ],
             0, // nbox 0: NO combat hitbox. The box above is data for resolve_grab, hidden from combat.
         ),
-        move_x: 0.0, // no lunge, no travel: the whole point of the stationary command grab
-        move_y: 0.0,
-        no_gravity: true, // hangs in place through the window (gravity would drop it)
+        move_x: 320.0,   // stick-aimed drift once the rise launches (a touch under RISE's 380)
+        move_y: -1300.0, // the rise burst at b.start; gravity arcs it back down over the window
+        no_gravity: false, // gravity runs from launch (the hang phase zeroes vel explicitly instead)
     };
 }
 
@@ -218,7 +221,8 @@ pub(crate) fn try_special(n: &mut Fighter) -> bool {
 /// run by whether we're airborne (`ground_plat < 0`). Up-B ends in Helpless if it finishes in the air.
 pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune) {
     let m = t.specials[slot];
-    // Falcon up-B command grab (queue-2026-07-03 item 4): STATIONARY, no travel, hangs in place.
+    // Falcon up-B command grab (queue-2026-07-03 item 4, travel added 2026-07-04): a punch-style
+    // wind-up hang, then the rise launches the same frame the hug window opens.
     // It runs inside `SpecialU` (no new CharState / sprite clip): the move emits NO combat hitbox
     // (FALCON_DIVE.hit is boxless -- `nbox` 0 -- so `resolve_combat` never fires), and its hug
     // box + fixed-angle explosion are cross-fighter, owned by `resolve_grab`. Here we just unstick
@@ -229,7 +233,22 @@ pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune
     if m.kind == SpecialKind::DiveGrab {
         let b = m.hit.boxes[0];
         n.ground_plat = -1;
-        n.vel = Vector2::ZERO;
+        if n.frame < b.start {
+            // wind-up hang: braked in space, the punch-style plant before the dive
+            n.vel = Vector2::ZERO;
+        } else {
+            if n.frame == b.start {
+                // lift-off the same frame the hug window opens: the connect circle rides
+                // the rise (resolve_grab recomputes it from g.pos each frame), so a body-ground
+                // grabber hugs a grounded foe on the first active frames before climbing away
+                n.vel = Vector2::new(i.dir * m.move_x, m.move_y);
+                n.fast_falling = false;
+            }
+            n.vel.y += t.gravity * DT;
+            if n.vel.y > t.max_fall {
+                n.vel.y = t.max_fall;
+            }
+        }
         if n.frame >= b.start + b.len + m.hit.recovery - 1 {
             n.state = CharState::Helpless;
         }

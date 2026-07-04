@@ -22,13 +22,13 @@ impl ThrowData {
         damage: 8.0,
         kb_base: 520.0,
         kb_scale: 4.2,
-        kb_angle: 42.0,
+        kb_angle: 48.0,
     };
     pub(crate) const BACK: Self = Self {
         damage: 10.0,
         kb_base: 620.0,
         kb_scale: 4.6,
-        kb_angle: 44.0,
+        kb_angle: 50.0,
     };
     pub(crate) const UP: Self = Self {
         damage: 7.0,
@@ -142,7 +142,8 @@ pub(crate) fn resolve_grab(
     v_in: &InputFrame,
     t: &Tune,
 ) -> Option<Vector2> {
-    // 0) Falcon up-B command grab CATCH: a stationary hug box AROUND the body (not a forward reach)
+    // 0) Falcon up-B command grab CATCH: a hug box AROUND the body (not a forward reach) that rides
+    // the rise (recomputed from `g.pos` each frame)
     // captures a catchable foe, airborne or grounded, while `SpecialU` runs a `DiveGrab` loadout.
     // This is the general air-grab unlock realized for Falcon: the connect works with both fighters
     // airborne, and the pair then hangs in place (both velocities frozen) for the latch. On catch we
