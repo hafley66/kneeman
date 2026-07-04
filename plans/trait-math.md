@@ -117,6 +117,27 @@ both channels sever an edge, and everything after severance is ordinary body phy
   and inter-body pins are one edge set; fracture, support, tear-off, and DieWith
   cascades are connectivity queries run on EVENTS (chip, over-threshold impulse, host
   death), never per frame.
+- **Disjoints are already free; readiness is per-frame hurt shapes (directed
+  2026-07-04, Byleth/Ike targets).** A hitbox is an offset circle with its own frame
+  window (moves/mod.rs, Brawl-shaped) and the fighter's hurt volume is a separate
+  ball, so every sword IS a disjoint by construction -- a hit region with no hurt
+  region under it. What "ready for disjoints" actually requires is the already-planned
+  half: hurt_shapes() emitting N shapes keyed to the move frame (extended-limb
+  hurtboxes when a move WANTS to be hittable), never a new concept.
+- **Tether/hookshot = a two-ended stroke: grabbox head + optional arm (directed
+  2026-07-04, FOR ANYONE).** Decomposition: the HEAD is a traveling Acquire box (a
+  projectile carrying a grab box instead of a hitbox -- the grab RPS rides along, so
+  a hookshot head beats shield at range like any command grab). The ARM is a
+  1-segment stroke pinned at both ends (owner hand -> head), which is exactly the
+  anchored-drawing machinery (InkPath.anchor) with the head as the far anchor; it
+  GROWS by construction because the segment is defined by its endpoints. The arm's
+  tangibility is rows: strikeable arm (others can hit the tether) or fully opted out
+  (Byleth up-B wire sword: no tangibility, pure render fx + grabbox head). On catch:
+  a Holds/Pin edge forms and the reel is a constraint -- surface anchor pulls the
+  owner (Zelda hookshot, tether recovery), body anchor pulls the victim (Byleth
+  up-B, grab-at-range). Byleth arrows are nothing new: SpawnItem projectile with
+  pin-on-contact. One decomposition, four moves: hookshot, tether recovery, wire
+  grab, zipline.
 - **Fracture: two damage channels, one split path.** hp = discrete chip accumulator;
   stress = per-joint impulse from collide() vs StrokeProps.break_impulse (instant break
   on big knockback). Both feed the connectivity split / tear-off event (destructible
