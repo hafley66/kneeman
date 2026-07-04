@@ -582,6 +582,97 @@ middle arg in source order, so the user's body sees the same positional args it 
     `expand_component` directly, and asserts on the token-stream contents. This avoids the
     circular-dependency problem of testing a proc-macro from its own crate.
 
+## Lab 7 — reactivity (`Mutable<T>` drives rsx)
+
+egui-rsx is immediate-mode: the macro emits code that runs every frame against the ambient
+`ui`. So `Mutable<T>::get()` inside an rsx block reads the latest value with zero wiring — the
+"reactivity" is just egui's existing per-frame re-execution. The ONE thing egui doesn't do
+automatically is wake up when idle: if no input is pending, egui sleeps. To make external
+mutations visible, the application (not the macro) wires `Mutable::signal` to
+`ctx.request_repaint()`. The lab test sidesteps this by driving frames manually via the kittest
+harness; the production wiring is documented below.
+
+This mirrors the game's existing architecture: `rust-sim/shell/src/kneeman.rs` holds the sim
+state in `Mutable<SimState>` (BehaviorSubject-style). The eventual godot-rsx bridge renders
+`egui_rsx!` blocks against that cell — rsx reads `.get()`, the shell's existing signal
+subscription repaints on sim step. No new reactivity layer to build.
+
+### Demo
+
+```rust
+pub fn view_reactive(ui: &mut egui::Ui, counter: &Mutable<i32>) {
+    let count = counter.get();
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "window",
+            div { class: "title-bar", label { class: "title-text", "Reactive counter" } }
+            div { class: "window-body",
+                label { "count: {count}" }
+                button { onclick: move || counter.set(count + 1), "increment" }
+            }
+        }
+    }
+}
+```
+
+The render test (screenshots 13/14/15) exercises three reactivity paths:
+
+| frame | trigger | assertion |
+|---|---|---|
+| 13 | initial `Mutable::new(0)` | label `count: 0` in the egui tree |
+| 14 | `counter.set(7)` between frames (external mutation) | label `count: 7` appears, `count: 0` gone, pixels differ |
+| 15 | `increment` button click (in-rsx handler) | label `count: 8`, pixels differ from 14 |
+
+The frame-14 path is the production case: an outside-of-egui mutation (a network message, a
+fixed-step sim tick, a timer) is visible to the rsx block on the next frame. The frame-15 path
+is the user-driven case: the button onclick closure mutates the same Mutable, and the rsx block
+re-reads it on the next egui pass.
+
+### Production wiring (signal → request_repaint)
+
+The test drives frames manually because kittest's `harness.run()` is on demand. In a real app
+(egui's eframe/eflow wrapper), egui sleeps when idle — external `Mutable::set` wouldn't trigger
+a repaint by itself. The shell wires a one-time subscription alongside the Mutable:
+
+```rust
+let ctx = egui::Context::clone();
+let stop = counter.signal().for_each(move |_| {
+    ctx.request_repaint();
+    async {}
+});
+// hold `stop` for the lifetime of the Mutable / window
+```
+
+This is outside the macro's scope: rsx is a render technology, not a runtime. The shell owns
+the Mutable + the signal subscription + the repaint trigger. The macro just makes sure the rsx
+block reads `.get()` and renders the current value when the next frame runs.
+
+### Gotchas hit in Lab 7
+
+58. **`Mutable<T>::get()` requires `T: Copy`.** For `i32`, `f32`, `bool`, structs of Copy fields
+    — works directly. For non-Copy payloads (`String`, `Vec`, the game's `SimState`), use
+    `.get_cloned()` (returns a `T` via `Clone`) or `.signal_ref()` (yields `&T` references). The
+    AGENTS.md note for `kneeman.rs` calls this out: identity holds a `String`, so it uses
+    `.get_cloned()`. The lab's `Mutable<i32>` sidesteps the issue.
+
+59. **The onclick closure captures `count` by value, not the Mutable by reference.** Writing
+    `onclick: move || counter.set(counter.get() + 1)` reads the FRESH value of `counter` at
+    click-time. Writing `onclick: move || counter.set(count + 1)` (with `count` snapshotted at
+    frame start) reads the STALE value. Both are correct in different contexts; the lab uses the
+    snapshot form so the click handler is independent of when the closure runs vs when the frame
+    captured state. (For high-frequency state this matters; for a counter it's immaterial.)
+
+60. **No `try_get_by_label` — kittest's non-panicking API is `query_by_label`.** Returns
+    `Option<Node>` instead of panicking. The macro doesn't care; this is a test-side gotcha.
+    Useful for asserting a label is GONE after a state change (Lab 7 frame 14: old `count: 0`
+    must not linger after the counter moved).
+
+61. **`futures-signals` pulls in `serde` + `gensym` + a couple pin-project deps.** Adds ~6 deps
+    to the demo's lockfile. Acceptable for the lab; the game's `rust-sim/shell/Cargo.toml`
+    already has the same pin so there's no version drift. The dep is on the DEMO only, not the
+    macro crate — the macro itself stays free of runtime dependencies (its job is compile-time
+    expansion only).
+
 ## Running
 
 ```
@@ -618,6 +709,9 @@ changed.
 | `screenshots/10-xp-glyph.png` | Lab 5 slice 2: `background-image: svg-load("checkmark.svg", 4)` rasterized at macro time, baked bytes uploaded once via `ctx.load_texture`, painted as a textured mesh. The 7x7 source checkmark hits a 28x28 cell |
 | `screenshots/11-xp-pseudo.png` | Lab 5 slice 3: `.checkbox::before` paints the etched 13x13 box (white fill + 4-layer inset bevel); `.checkbox::after` paints the 14x14 checkmark via svg-load. Block-flow stacking (box, label, check); CSS absolute positioning out of scope |
 | `screenshots/12-components.png` | Lab 6: `XpWindow { ... XpGroupBox { ... XpButton { ... } } }` composed via component invocation. Each `<PascalCase />` lowers to a plain function call (`xp_window(ui, XpWindowProps { .. }, \|ui\| { ... })`); same visual shape as 06-xp-window but factored into reusable components |
+| `screenshots/13-reactive-zero.png` | Lab 7: `Mutable<i32>` as state. Initial render reads `counter.get()` → 0. Immediate-mode reactivity: no signal wiring inside the view, no use_state, no diffing |
+| `screenshots/14-reactive-seven.png` | Lab 7: external mutation. `counter.set(7)` called BETWEEN frames (outside the rsx block); the next frame's rsx reads the new value. Pixels differ from 13 |
+| `screenshots/15-reactive-clicked.png` | Lab 7: in-rsx handler. The `increment` button's onclick closure mutates the same Mutable; next frame shows `count: 8`. Proves the closure path and the read path share the cell |
 
 `04`/`05` come from `styled_view_bakes_css`, which also runs the pixel-color assert: it counts
 pixels exactly equal to `#ece9d8` (the `.panel` background-color) and requires > 1000, proving the

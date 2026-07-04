@@ -224,3 +224,42 @@ pub fn view_components(ui: &mut egui::Ui) {
         }
     }
 }
+
+// ===========================================================================
+// Lab 7: reactivity.
+//
+// egui-rsx is immediate-mode: the macro emits code that runs every frame against the ambient
+// `ui`. So `Mutable<T>::get()` inside an rsx block reads the latest value with zero wiring --
+// the "reactivity" is just egui's existing per-frame re-execution. The ONE thing egui doesn't do
+// automatically is wake up when idle: if no input is pending, egui sleeps. To make external
+// mutations visible, the application (not the macro) wires `Mutable::signal` to
+// `ctx.request_repaint()`. The lab test sidesteps this by driving frames manually via the
+// kittest harness; the production wiring is documented in the README.
+//
+// Why this matters for the game: `rust-sim/shell/src/kneeman.rs` already holds the sim state in
+// `Mutable<SimState>` (BehaviorSubject). The eventual godot-rsx bridge renders `egui_rsx!` blocks
+// against that cell -- rsx reads `.get()`, the shell's existing signal subscription repaints on
+// sim step. No new reactivity layer to build.
+// ===========================================================================
+
+/// Reactive counter scene (Lab 7). The view reads `counter.get()` every frame; the button
+/// increments via `counter.set(counter.get() + 1)`. Pure immediate-mode reactivity -- no signal
+/// subscription inside the view, no `use_state`, no diffing. External mutation of the Mutable
+/// (e.g. from another thread, or the sim's fixed-step loop) is visible the next time the shell
+/// drives a frame; in a real app the shell pairs this with a `signal -> request_repaint` wire so
+/// egui actually runs that next frame instead of sleeping.
+pub fn view_reactive(ui: &mut egui::Ui, counter: &futures_signals::signal::Mutable<i32>) {
+    let count = counter.get();
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "window",
+            div { class: "title-bar",
+                label { class: "title-text", "Reactive counter" }
+            }
+            div { class: "window-body",
+                label { "count: {count}" }
+                button { onclick: move || counter.set(count + 1), "increment" }
+            }
+        }
+    }
+}

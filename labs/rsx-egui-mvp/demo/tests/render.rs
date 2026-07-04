@@ -6,9 +6,10 @@
 
 use egui_kittest::{kittest::Queryable as _, Harness};
 use egui_rsx_demo::{
-    update, view, view_components, view_flex, view_styled, view_xp, view_xp_glyph, view_xp_pseudo,
-    AppState, Msg,
+    update, view, view_components, view_flex, view_reactive, view_styled, view_xp, view_xp_glyph,
+    view_xp_pseudo, AppState, Msg,
 };
+use futures_signals::signal::Mutable;
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -520,4 +521,78 @@ fn component_scene() {
     let _legend_rect = harness.get_by_label("Buttons").rect();
     // Touching each label is enough; .rect() panics if the label is missing. The legend "Buttons"
     // only exists because XpGroupBox rendered it -- proves the component ran.
+}
+
+// --- Lab 7: reactivity (Mutable<i32> drives rsx; .set() between frames is visible) ---
+
+#[test]
+fn reactive_scene() {
+    // The Mutable is the only state. The view reads it via `.get()` every frame; we mutate it
+    // via `.set(...)` between frames. No signal subscription, no request_repaint wiring needed
+    // inside the test because kittest's harness.run() drives frames on demand. The README's
+    // "production wiring" note covers how a real app bridges `Mutable::signal` to egui's
+    // request_repaint to wake the loop when idle.
+    let counter = Mutable::new(0i32);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(320.0, 200.0))
+        .wgpu()
+        .build_ui(|ui| view_reactive(ui, &counter));
+
+    let dir = screenshots_dir();
+
+    // 13: initial render -- counter reads 0.
+    harness.run();
+    let img_zero = harness.render().expect("render initial reactive");
+    img_zero
+        .save(dir.join("13-reactive-zero.png"))
+        .expect("save 13-reactive-zero");
+
+    // The label "count: 0" must be in the egui tree -- proves the Mutable's current value flowed
+    // through to the rendered text. (We can't pixel-count "0" because the glyph is small and AA-
+    // shifted; the widget query is the right granularity, same lesson as the legend in test 12.)
+    let _zero_label_rect = harness.get_by_label("count: 0").rect();
+
+    // 14: external mutation -- mutate the Mutable OUTSIDE the rsx block (this is the "thread-safe
+    // external state update" path), then run another frame. The view re-reads `.get()` and now
+    // sees 7. No rerender plumbing on the macro side: immediate-mode just runs the closure again.
+    counter.set(7);
+    harness.run();
+    let img_seven = harness.render().expect("render after set");
+    img_seven
+        .save(dir.join("14-reactive-seven.png"))
+        .expect("save 14-reactive-seven");
+
+    // The new label appears and the old one is gone (egui labels are replaced, not appended).
+    let _seven_label_rect = harness.get_by_label("count: 7").rect();
+    assert!(
+        harness.query_by_label("count: 0").is_none(),
+        "old `count: 0` label must be gone after the counter moved to 7"
+    );
+
+    // Pixel-level proof: the two frames must differ -- rules out the failure where the rsx block
+    // captured `count` at first-frame time (move-bug) and ignored later mutations.
+    assert_ne!(
+        img_zero.as_raw(),
+        img_seven.as_raw(),
+        "the counter must visibly change between frames (0 -> 7)"
+    );
+
+    // 15: the increment button must ALSO mutate the Mutable when clicked. This exercises the
+    // closure path: `onclick: move || counter.set(count + 1)` -- the closure captured `counter`
+    // by reference (the &Mutable<i32>) and `count` by value (the snapshot at frame start). Click
+    // -> handler fires -> counter goes from 7 to 8 -> next frame shows 8.
+    harness.get_by_label("increment").click();
+    harness.run();
+    let _eight_label_rect = harness.get_by_label("count: 8").rect();
+    let img_eight = harness.render().expect("render after click");
+    img_eight
+        .save(dir.join("15-reactive-clicked.png"))
+        .expect("save 15-reactive-clicked");
+
+    assert_ne!(
+        img_seven.as_raw(),
+        img_eight.as_raw(),
+        "clicking the button must increment the counter (7 -> 8)"
+    );
 }
