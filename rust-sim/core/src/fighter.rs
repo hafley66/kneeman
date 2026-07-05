@@ -120,6 +120,18 @@ pub struct Fighter {
     /// meaningful while `wall_touch > 0`; stale otherwise. Appended at the struct's END
     /// (positional bincode).
     pub wall_ink: i8,
+    /// Ink slot of the LEDGE this fighter hangs on (`-1` = a hardcoded stage lip, the fixed
+    /// old behavior; `>= 0` = a drawn/baked stroke's lip). While `LedgeHold`/`LedgeClimb` on an
+    /// ink lip, the hang re-pins to `paths[ledge_ink]`'s `ledge_node` world point each frame, so a
+    /// translating/rotating stroke carries it (the moving-body trap: no absolute-space freeze). The
+    /// lip vanishing (path dead / node decayed / segment no longer `Ledge`) drops the hang to Air.
+    /// Only meaningful in a ledge state; stale otherwise. Appended at the struct's END (positional
+    /// bincode: never reorder/insert mid-struct).
+    pub ledge_ink: i8,
+    /// Node index within `paths[ledge_ink]` that IS the grabbed lip tip -- the moving-body re-pin
+    /// key (`ledge_ink` doc). Meaningful only while `ledge_ink >= 0`. Appended at the struct's END
+    /// (positional bincode).
+    pub ledge_node: u8,
 }
 
 impl Fighter {
@@ -178,6 +190,8 @@ impl Fighter {
             dive_latch: false,
             station: -1,
             wall_ink: -1,
+            ledge_ink: -1,
+            ledge_node: 0,
         }
     }
 

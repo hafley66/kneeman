@@ -2,9 +2,10 @@
 //! Trajectory DI, air drift, air dodge, ledge snap, plus the unit/threshold constants and the
 //! scalar math helpers. Pure value-in/value-out; re-exported at the crate root.
 
+use crate::body::Lip;
 use crate::{
-    CharState, Fighter, InputFrame, Lane, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, FPS,
-    GROUND_Y, LEDGE_HANG_DY, PLATFORMS, PX_PER_UNIT,
+    CharState, Fighter, InkPath, InputFrame, Lane, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, FPS,
+    GROUND_Y, LEDGE_HANG_DY, MAX_DRAWN, PLATFORMS, PX_PER_UNIT,
 };
 
 /// One frame of a GROUNDED special's platform pin (the planted punch): slide x by the move's
@@ -28,7 +29,6 @@ pub(crate) const DASH_THRESH: f32 = 0.5; // |stick| past this from neutral = das
 pub(crate) const WALK_THRESH: f32 = 0.25; // |stick| past this but under DASH = walk (needs analog stick)
 pub(crate) const STOP_EPS: f32 = 1.0; // |vel.x| under this in a braking state snaps to 0
 pub(crate) const WALL_TILT_FRAMES: i64 = 12; // how long after a wall bounce the shell tilts the sprite (cosmetic)
-pub(crate) const LEDGE_FALL_EPS: f32 = 150.0; // must be falling at least this fast to snap a ledge
 pub(crate) const DUMMY_FRICTION: f32 = 1200.0; // px/s^2 the dummy's knockback slide bleeds
 pub(crate) const HITLAG_PER_DMG: f32 = 0.8; // impact-freeze frames per point of damage
                                             // units/frame      -> px/s    (a velocity)
@@ -91,38 +91,103 @@ pub(crate) fn do_airdodge(n: &mut Fighter, aim: Vector2, t: &Tune) {
     n.state = CharState::AirDodge;
 }
 
-pub(crate) fn grab_ledge(n: &mut Fighter, t: &Tune, edge_x: f32, face: f32) {
-    n.pos = Vector2::new(edge_x, GROUND_Y + LEDGE_HANG_DY);
+/// Where the catching hand reaches THIS frame: a constant up-forward offset from the feet
+/// (`pos`). `toward` is the reach direction (+1 right / -1 left -- the lip's inward face). A
+/// sampled hand bone replaces the constant offset later: THIS signature is the seam that
+/// survives, only the SOURCE of the offset changes, never the catch that reads it.
+pub(crate) fn hand_anchor(n: &Fighter, toward: f32, t: &Tune) -> Vector2 {
+    Vector2::new(n.pos.x + toward * t.hand_reach_x, n.pos.y - t.hand_rise)
+}
+
+/// Snap onto a lip: hang at a fixed drop below the tip, face inward, refresh air resources, and
+/// remember WHICH lip (ink slot + node) so the hang can re-pin to a moving stroke each frame. A
+/// stage lip (`owner < 0`) records `ledge_ink = -1`, restoring the fixed old behavior.
+pub(crate) fn grab_ledge(n: &mut Fighter, t: &Tune, lip: &Lip) {
+    n.pos = lip.point + Vector2::new(0.0, LEDGE_HANG_DY);
     n.vel = Vector2::ZERO;
-    n.facing = face;
+    n.facing = lip.face;
     n.fast_falling = false;
+    n.ledge_ink = lip.owner;
+    n.ledge_node = lip.node;
     crate::body::touch_refresh(n, t); // a ledge is a surface touch like any other
     n.state = CharState::LedgeHold;
 }
 
-/// Ledge-snap eligibility + catch, shared by the plain-Air fall and the hitstun slide
-/// (directed 2026-07-04: hitstun does NOT gate a ledge catch -- launched past the lip
-/// still grabs it). Falling fast enough, in the lip's y-window, off the side within
-/// reach, not holding away, past the regrab lock -> snap. Returns whether it caught;
-/// the CALLER owns what catching means for its state (the hitstun slide consumes
-/// stun/tumble -- the override layer's "mechanic disposes" rule).
-pub(crate) fn try_ledge_snap(n: &mut Fighter, t: &Tune, stick_x: f32) -> bool {
-    if n.vel.y <= LEDGE_FALL_EPS || n.regrab_lock != 0 {
+/// Ledge-snap eligibility + catch, shared by the plain-Air fall and the hitstun slide (directed
+/// 2026-07-04: hitstun does NOT gate a ledge catch -- launched past the lip still grabs it). The
+/// catch is a command grab the INK (or the stage) owns: the hand anchor tested against the lip
+/// projection's grab radius, over EVERY lip (ink + the two stage lips, stage first so they keep
+/// priority). Gates: falling fast enough, past the regrab lock, on the OUTBOARD side of the lip,
+/// not holding away. Returns whether it caught; the CALLER owns what catching means for its state
+/// (the hitstun slide consumes stun/tumble -- the override layer's "mechanic disposes" rule).
+pub(crate) fn try_ledge_snap(
+    n: &mut Fighter,
+    t: &Tune,
+    paths: &[InkPath; MAX_DRAWN],
+    stick_x: f32,
+) -> bool {
+    if n.vel.y <= t.ledge_fall_eps || n.regrab_lock != 0 {
         return false;
     }
-    if n.pos.y < GROUND_Y - 20.0 || n.pos.y > GROUND_Y + 90.0 {
-        return false;
-    }
-    let reach = crate::stage::LEDGE_REACH_X;
-    if n.pos.x >= FLOOR_RIGHT && n.pos.x <= FLOOR_RIGHT + reach && stick_x <= 0.5 {
-        grab_ledge(n, t, FLOOR_RIGHT, -1.0);
-        return true;
-    }
-    if n.pos.x <= FLOOR_LEFT && n.pos.x >= FLOOR_LEFT - reach && stick_x >= -0.5 {
-        grab_ledge(n, t, FLOOR_LEFT, 1.0);
-        return true;
+    for lip in crate::body::LipSoup::collect(paths).lips() {
+        // holding AWAY from the stage past the outward deadzone: bailing out, don't snap.
+        if stick_x * lip.face < -0.5 {
+            continue;
+        }
+        // feet must be OUTBOARD of the lip (the non-floor side); never grab from on-stage/inside.
+        if (n.pos.x - lip.point.x) * lip.face > 0.0 {
+            continue;
+        }
+        if (hand_anchor(n, lip.face, t) - lip.point).length() <= t.ledge_grab_r {
+            grab_ledge(n, t, lip);
+            return true;
+        }
     }
     false
+}
+
+/// One frame of an ink hang's ride (integrate's ledge branch): re-pin the fighter to the grabbed
+/// lip's CURRENT world point so a translating/rotating stroke carries the hang (the moving-body
+/// trap -- never an absolute-space freeze). The lip vanishing (path dead / node decayed / segment
+/// no longer `Ledge`) drops the hang to Air with coyote grace + a short regrab lock. A stage lip
+/// (`ledge_ink < 0`) holds the fixed grab position (nothing to re-pin).
+pub(crate) fn ledge_ride(n: &mut Fighter, paths: &[InkPath; MAX_DRAWN], t: &Tune) {
+    if n.ledge_ink < 0 {
+        return;
+    }
+    match crate::body::lip_world(paths, n.ledge_ink, n.ledge_node) {
+        Some(point) => n.pos = point + Vector2::new(0.0, LEDGE_HANG_DY),
+        None => {
+            n.state = CharState::Air;
+            n.ledge_ink = -1;
+            n.coyote = t.coyote_frames as u8;
+            n.regrab_lock = 12;
+        }
+    }
+}
+
+/// Climb up onto the grabbed ledge: an ink lip plants the feet on the lip node stepping inward
+/// (`facing`) along its Floor segment, now grounded on that stroke; a stage lip (or an ink lip that
+/// vanished mid-climb) takes the original hardcoded step onto the main floor. Clears the ledge ref.
+pub(crate) fn ledge_climb(n: &mut Fighter, paths: &[InkPath; MAX_DRAWN]) {
+    if let Some(point) = crate::body::lip_world(paths, n.ledge_ink, n.ledge_node) {
+        n.pos = Vector2::new(point.x + n.facing * 30.0, point.y);
+        n.vel = Vector2::ZERO;
+        n.ground_plat = 0; // the grounded-on-ink convention (set_ground's ink case)
+        n.ground_ink = n.ledge_ink;
+        n.ledge_ink = -1;
+        return;
+    }
+    n.pos.x = if n.facing > 0.0 {
+        FLOOR_LEFT + 30.0
+    } else {
+        FLOOR_RIGHT - 30.0
+    };
+    n.pos.y = GROUND_Y;
+    n.vel = Vector2::ZERO;
+    n.ground_plat = 0;
+    n.ground_ink = -1;
+    n.ledge_ink = -1;
 }
 
 /// Horizontal air drift (Ultimate-style, full bidirectional control): hold a direction to

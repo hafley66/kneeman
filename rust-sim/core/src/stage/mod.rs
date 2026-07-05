@@ -145,7 +145,6 @@ pub(crate) const STAGE_BOTTOM: f32 = STAGE0.stage_bottom;
 pub(crate) const FLOOR_LEFT: f32 = STAGE0.floor_left;
 pub(crate) const FLOOR_RIGHT: f32 = STAGE0.floor_right;
 
-pub(crate) const LEDGE_REACH_X: f32 = 70.0; // how far past an edge the snap zone extends
 pub(crate) const LEDGE_HANG_DY: f32 = 44.0; // hang this far below the lip while holding
 
 pub const BLAST_Y: f32 = STAGE0.blast_y;

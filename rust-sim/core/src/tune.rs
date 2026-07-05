@@ -337,6 +337,12 @@ pub struct MatchTune {
     pub ship_thrust_accel: f32,
     // wall cling (queue-2026-07-03 item 1; consumes Fighter::cling_used, resets on landing/kick)
     pub cling_frames: i64, // budget of frames a held wall cling can hang before it releases
+    // ledge command grab (plans/ledge-domain.md, "ledges are ink command grabs"): the hand-anchor
+    // catch against the lip projection. Panel-tunable so ledge feel iterates live.
+    pub ledge_grab_r: f32,  // hand-anchor grab radius (px): catch when |hand - lip| <= this
+    pub ledge_fall_eps: f32, // must be falling at least this fast (px/s) to snap a ledge
+    pub hand_reach_x: f32,   // catching hand's forward reach from the feet (px)
+    pub hand_rise: f32,      // catching hand's rise above the feet (px)
 }
 
 impl Default for MatchTune {
@@ -395,6 +401,13 @@ impl Default for MatchTune {
             // speed (v = a*t at this DT*DT conversion), tune freely.
             ship_thrust_accel: 400.0,
             cling_frames: 90, // 1.5s @ 60Hz
+            // defaults preserve the old stage-lip feel: reach 35 + rise 35 center the hand in the
+            // former 70px-wide / -20..+90 y snap window, radius 66 covers its corners, eps 150
+            // unchanged (the old `LEDGE_FALL_EPS`).
+            ledge_grab_r: 66.0,
+            ledge_fall_eps: 150.0,
+            hand_reach_x: 35.0,
+            hand_rise: 35.0,
         }
     }
 }
@@ -572,6 +585,11 @@ pub struct Tune {
     pub ship_thrust_accel: f32, // the hull's own thrust reaction accel along helm.aim (px/s^2)
     // wall cling (queue-2026-07-03 item 1; consumes Fighter::cling_used, resets on landing/kick)
     pub cling_frames: i64, // budget of frames a held wall cling can hang before it releases
+    // ledge command grab (plans/ledge-domain.md): hand-anchor catch knobs, panel-tunable.
+    pub ledge_grab_r: f32,   // hand-anchor grab radius (px)
+    pub ledge_fall_eps: f32, // min fall speed to snap a ledge (px/s)
+    pub hand_reach_x: f32,   // catching hand's forward reach from the feet (px)
+    pub hand_rise: f32,      // catching hand's rise above the feet (px)
     /// The character rows this config can resolve, indexed by `Fighter::char_id`. Row 0 is the
     /// character the flat fields above are the resolved view of (what the panel edits live).
     pub roster: Roster,
@@ -727,6 +745,10 @@ impl Tune {
             booster_stun: m.booster_stun,
             ship_thrust_accel: m.ship_thrust_accel,
             cling_frames: m.cling_frames,
+            ledge_grab_r: m.ledge_grab_r,
+            ledge_fall_eps: m.ledge_fall_eps,
+            hand_reach_x: m.hand_reach_x,
+            hand_rise: m.hand_rise,
             roster: [*spec; ROSTER_N],
         }
     }
@@ -782,6 +804,10 @@ impl Tune {
             booster_stun: self.booster_stun,
             ship_thrust_accel: self.ship_thrust_accel,
             cling_frames: self.cling_frames,
+            ledge_grab_r: self.ledge_grab_r,
+            ledge_fall_eps: self.ledge_fall_eps,
+            hand_reach_x: self.hand_reach_x,
+            hand_rise: self.hand_rise,
         }
     }
 

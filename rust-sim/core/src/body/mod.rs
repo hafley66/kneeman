@@ -24,6 +24,11 @@ use contact::{gate_admits, segment_gate_normal, SideGate};
 mod solid_ink;
 pub use solid_ink::{apply_lateral_backstops, apply_solid_ink_crossing, sweep_solid_ink_crossing};
 
+/// Lip projection: the grabbable ledge points derived per frame (ledges are ink command grabs).
+/// Its own file -- the ledge catch is a distinct surface read, not a Surf sweep.
+pub mod lips;
+pub(crate) use lips::{lip_world, Lip, LipSoup};
+
 /// Lateral gate sweep tests (dome-shoulder tunneling bug), split into their own file to keep
 /// this one under the R5 file-line budget (.dl/lint-file-budget.dl).
 #[cfg(test)]

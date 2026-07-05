@@ -100,7 +100,11 @@ impl KneeMan {
         col: Color,
         width: f32,
     ) {
-        let two_tone = p.props.solid
+        // A LEDGE-classed segment gets the two-half styling too, its TOP (outward) half YELLOW --
+        // the grabbable tell -- composing with the purple-inside rule: a solid ledge = yellow top +
+        // purple inner. A non-solid (only-ledge) segment shows yellow over its own base color.
+        let ledge = p.class[seg] == sim::SegClass::Ledge;
+        let two_tone = (p.props.solid || ledge)
             && p.props.gate_side == sim::GateSide::Off
             && !p.drawing
             && p.class[seg] != sim::SegClass::None;
@@ -115,9 +119,20 @@ impl KneeMan {
         let outward = if raw.dot(mid - p.pos) < 0.0 { -raw } else { raw };
         let off = gv(outward) * (width * 0.25); // gv is identity coords, so world normal == draw normal
         let half = width * 0.5;
-        let purple = Color::from_rgba(0.62, 0.35, 0.9, col.a); // inside hue at the stroke's own alpha
-        self.base_mut().draw_line_ex(a + off, b + off, col).width(half).done();
-        self.base_mut().draw_line_ex(a - off, b - off, purple).width(half).done();
+        // outward half: yellow for a ledge tell, else the class color. inner half: purple for a
+        // solid stroke's inside, else the base color (a non-solid ledge's bottom stays plain).
+        let top = if ledge {
+            Color::from_rgba(0.95, 0.85, 0.30, col.a)
+        } else {
+            col
+        };
+        let inner = if p.props.solid {
+            Color::from_rgba(0.62, 0.35, 0.9, col.a) // inside hue at the stroke's own alpha
+        } else {
+            col
+        };
+        self.base_mut().draw_line_ex(a + off, b + off, top).width(half).done();
+        self.base_mut().draw_line_ex(a - off, b - off, inner).width(half).done();
     }
 
     /// Bottom damage panel: name + % per fighter, P1 anchored bottom-left, P2 bottom-right. The %

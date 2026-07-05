@@ -13,7 +13,7 @@ use crate::{
     is_special, move_toward, nearest_pickup, out_of_zone, respawn, run_special, sign,
     try_ledge_snap, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame,
     Item, Lane, ThrowDir, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H,
-    ECB_HALF_W, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, KNOCKDOWN_LOCK, MAX_DRAWN, MAX_ITEMS,
+    ECB_HALF_W, GROUND_Y, KNOCKDOWN_LOCK, MAX_DRAWN, MAX_ITEMS,
     MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
 
@@ -383,7 +383,7 @@ pub(crate) fn reduce_next_state(
     }
 
     let wall_ride = crate::body::cling_wall_vel(&n, paths);
-    let force_reset = transition(&mut n, i, t, r.sgn, r.mag, atk, grab_now, wall_ride);
+    let force_reset = transition(&mut n, i, t, r.sgn, r.mag, atk, grab_now, wall_ride, paths);
 
     // ── integrate + collide ─────────────────────────────────────────────────
     integrate_collide(&mut n, f.pos, paths, i, t, r.sgn);
@@ -466,7 +466,7 @@ fn hitstun_slide(
         None => {
             // hitstun does not gate a ledge catch: launched past the lip still snaps, and
             // the catch IS the recovery -- this mechanic consumes the stun (override layer).
-            if try_ledge_snap(&mut n, t, sgn) {
+            if try_ledge_snap(&mut n, t, paths, sgn) {
                 n.hitstun = 0;
                 n.tumble = false;
                 n.wall_hit = 0;
@@ -599,6 +599,7 @@ fn transition(
     atk: bool,
     grab_now: bool,
     wall_ride: Vector2, // armed wall's px/frame translation (body::cling_wall_vel); the cling carry
+    paths: &[InkPath; MAX_DRAWN], // read only for the ink-ledge climb (feet onto the grabbed lip)
 ) -> bool {
     let mut force_reset = false;
     // match on a Copy of the state so arm guards (e.g. try_special) can mutate `n`.
@@ -992,11 +993,11 @@ fn transition(
             } else if atk {
                 // ledge getup attack: up onto the lip swinging inward, intangible startup.
                 n.arm_hits();
-                climb_onto_stage(n);
+                climb_onto_stage(n, paths);
                 n.state = CharState::LedgeAttack;
             } else if i.shield_held {
                 // ledge roll: up and inward at tech-roll speed, intangible the whole way.
-                climb_onto_stage(n);
+                climb_onto_stage(n, paths);
                 n.vel.x = n.facing * t.techroll_speed;
                 n.state = CharState::LedgeRoll;
             } else if sgn == n.facing && mag >= WALK_THRESH {
@@ -1011,7 +1012,7 @@ fn transition(
         }
         CharState::LedgeClimb => {
             if n.frame >= t.climb_frames {
-                climb_onto_stage(n);
+                climb_onto_stage(n, paths);
                 n.state = CharState::Stand;
             }
         }
@@ -1232,7 +1233,7 @@ fn integrate_collide(
 
         // ledge snap: only while actually falling, off the side, in the lip's y-window (main stage)
         if n.state == CharState::Air {
-            try_ledge_snap(n, t, sgn);
+            try_ledge_snap(n, t, paths, sgn);
         }
 
         // landing: crossed a floor surf from above while descending — platforms and drawn
@@ -1303,7 +1304,9 @@ fn integrate_collide(
             crate::physics::special_plat_pin(n, t);
         }
     } else if is_ledge(n.state) {
-        // hanging / climbing: position is fixed (set on grab and at climb end)
+        // hanging / climbing: an ink lip re-pins to its (possibly moving) stroke each frame; a
+        // stage lip stays fixed (set on grab, and at climb end).
+        crate::physics::ledge_ride(n, paths, t);
     } else if n.ground_ink >= 0 {
         // grounded on drawn ink: pin feet to the surface under us, walk off the ends, drop through
         // soft ink with held down (mirrors the soft-platform branch below). If the ink decayed out
@@ -1466,18 +1469,11 @@ fn charge_smash(n: &mut Fighter, i: &InputFrame, t: &Tune) -> bool {
     }
 }
 
-/// Plant the fighter on the main stage just inside the lip it was hanging from. Shared by
-/// every ledge getup: neutral climb, getup attack, roll.
-fn climb_onto_stage(n: &mut Fighter) {
-    n.pos.x = if n.facing > 0.0 {
-        FLOOR_LEFT + 30.0
-    } else {
-        FLOOR_RIGHT - 30.0
-    };
-    n.pos.y = GROUND_Y;
-    n.vel = Vector2::ZERO;
-    n.ground_plat = 0;
-    n.ground_ink = -1;
+/// Feet up onto the grabbed ledge (ink lip -> onto that stroke; stage lip -> onto the main floor).
+/// The body lives in `physics::ledge_climb` (za_warudo is at its R5 line cap); this is the
+/// FSM-local name the getup / attack / roll / climb arms call.
+fn climb_onto_stage(n: &mut Fighter, paths: &[InkPath; MAX_DRAWN]) {
+    crate::physics::ledge_climb(n, paths);
 }
 
 /// Which foe (if any) is under this fighter's feet for a footstool: horizontally within the

@@ -29,14 +29,22 @@ terrain.
 
 | Knob | Value | Lives in | Should live in |
 |---|---|---|---|
-| ledge points | 2 stage lips | stage consts | derived from the Surf soup (see below) |
-| `LEDGE_REACH_X` | 70 px | stage/mod.rs const | Tune row (panel-tunable) |
+| ledge points | 2 stage lips + player ink lips | `body::lips::LipSoup` (derived per frame) | + baked fixtures once per-fixture opt-in lands |
+| `ledge_grab_r` | 66 px | Tune row (panel-tunable) | stays |
+| `hand_reach_x` | 35 px | Tune row (panel-tunable) | stays (source becomes a sampled bone) |
+| `hand_rise` | 35 px | Tune row (panel-tunable) | stays (source becomes a sampled bone) |
+| `ledge_fall_eps` | 150 px/s | Tune row (panel-tunable) | stays |
 | `LEDGE_HANG_DY` | 44 px | stage/mod.rs const | derived from hand anchor |
-| `LEDGE_FALL_EPS` | 150 px/s | physics.rs const | Tune row |
-| snap y-window | -20..+90 | physics.rs literals | replaced by hand-anchor radius |
 | `ledge_intang` | 30 f | Tune (panel-tunable) | stays |
 | `ledgejump_v`, `climb_frames`, `ledge_attack` | -- | Tune | stays |
 | regrab lock | frames | Fighter.regrab_lock + Tune | stays |
+
+The old `LEDGE_REACH_X` const + the `-20..+90` snap y-window are GONE: the catch is now
+`|hand_anchor(fighter, lip.face) - lip_point| <= ledge_grab_r`, where `hand_anchor` is a
+constant up-forward offset (`hand_reach_x`, `hand_rise`) from the feet. The stage-lip defaults
+(reach 35 + rise 35 center the hand in the former window; radius 66 covers its corners) keep
+the old feel. Hang position + the moving-lip re-pin both key off `Fighter.ledge_ink` /
+`ledge_node` (appended at the struct's END, positional bincode; spawn inits -1/0).
 
 ## Planned direction (directed 2026-07-05: "ledges are ink command grabs")
 
@@ -68,6 +76,28 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-05: FIRST implementation of "ledges are ink command grabs". Lip points now DERIVE per
+  frame (`body::lips::LipSoup`, zero stored bytes -- same doctrine as the Surf soup): every
+  Ledge-classed Floor tip of a player-drawn stroke, PLUS the two hardcoded stage lips (emitted as
+  `owner -1` so one consumer serves both). The lip node of a Ledge segment is its OUTBOARD tip --
+  an endpoint no walkable segment continues past (an open end, or the drop-off corner where the
+  floor meets a wall); classify's corner puts the sharp turn at node `seg+1`, its open ends at the
+  free node. Catch is a command grab: `try_ledge_snap` tests `hand_anchor(fighter, lip.face)`
+  against `ledge_grab_r` over the lip projection (constant up-forward offset today; the signature
+  is the seam a sampled bone slots into later). Hangs RIDE: `Fighter.ledge_ink`/`ledge_node`
+  (appended, positional bincode) let `physics::ledge_ride` re-pin to the lip's CURRENT `world_pt`
+  each frame, so a moving/zero-g stroke carries the hang (the moving-body trap); a severed/expired
+  lip (path dead, node decayed, class no longer Ledge) drops to Air with coyote grace. Drop /
+  ledgejump / climb / attack / roll all generalize to ink for free (climb + attack + roll route
+  through `physics::ledge_climb`, which plants feet on the lip node grounded on the stroke).
+  Rendering: a Ledge segment draws two-half with a YELLOW top (outward) half, composing with the
+  purple-inside rule (solid ledge = yellow top + purple inner). Knobs `ledge_grab_r` /
+  `ledge_fall_eps` / `hand_reach_x` / `hand_rise` promoted to Tune rows (`LEDGE_REACH_X` +
+  `LEDGE_FALL_EPS` consts retired). SCOPE DEFERRED: BAKED fixtures (`owner < 0`: the hull, mover,
+  pillar) do NOT emit lips yet -- the hull is a CONTAINER whose hatch open-ends would intercept
+  crew falling through (regressed every ship-crew test), so lips are fenced to `owner >= 0` +
+  stage until a per-fixture opt-in exists. Also out of scope: ledge occupancy/steal,
+  stage-as-ink migration. Tests: `ledge_ink_tests` (5). Directed.
 - 2026-07-05: ledges become an INK property -- "ledges are ink command grabs": ledgeable
   as a stroke row, yellow top half-stroke as its tell, lip points derived from geometry,
   catch via hand anchor, hangs ride moving strokes. Directed.
