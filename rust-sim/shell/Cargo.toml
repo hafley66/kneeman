@@ -20,6 +20,10 @@ godot = "0.4"
 # the vendored patch in ../vendor/gdext-egui (see root Cargo.toml [patch.crates-io]).
 egui = "0.33"
 gdext-egui = "0.4"
+# rsx-egui macro + #[component] (Labs 1-7 in ../../labs/rsx-egui-mvp/). proc-macro only: heavy
+# deps (resvg/usvg/tiny-skia/simplecss) compile for the HOST triple, never link into the cdylib
+# (native or wasm). The macro emits standard egui 0.33 calls -- works under gdext-egui.
+egui-rsx-macro = { path = "../../labs/rsx-egui-mvp/macro" }
 # GIF background decode (plans/gif-background-library.md, task G1). Pure Rust (weezl LZW +
 # color_quant, no threads/rayon), builds for wasm32-unknown-emscripten same as native.
 gif = "0.14.2"
