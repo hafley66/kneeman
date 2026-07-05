@@ -118,6 +118,51 @@ fn landing_on_a_traveling_stroke_inherits_its_velocity() {
     assert!(landed, "never landed on the traveling stroke");
 }
 
+// ── wall-cling ride carry: the cling freeze is RELATIVE to a moving wall ────────────────────────
+
+#[test]
+fn clinging_to_a_moving_wall_rides_its_translation() {
+    // 2026-07-05 playtest: clinging to the flying hull froze the fighter in ABSOLUTE space while
+    // the hull kept moving, so the wall slid out from under the cling and the fighter dropped.
+    // Rig: a traveling vertical wall stroke, zero-g like the hull (only its drop-in vel moves
+    // it), descending at a steady 1.2 px/frame; the fighter clings to its left face.
+    let tune = Tune::from_char(&CharData::KNEEMAN);
+    let mut sim_state = SimState::spawn();
+    let slot = 0;
+    // Clear airspace: x=600 sits between the soft platforms (280-540 / 660-920, y 575), above
+    // everything, and outside the parked hull's bounding circle (center -190, radius 306).
+    let points = [Vector2::new(600.0, 60.0), Vector2::new(600.0, 280.0)];
+    let mut wall = rehydrate_stroke(&points, 0, 0, &tune);
+    wall.props.gravity_scale = 0.0;
+    wall.vel = Vector2::new(0.0, 1.2);
+    sim_state.paths[slot] = wall;
+    let wall_x = sim_state.paths[slot].world_pt(0).x;
+    let fighter = &mut sim_state.fighters[0];
+    fighter.state = CharState::Air;
+    fighter.ground_plat = -1;
+    fighter.pos = Vector2::new(wall_x - ECB_HALF_W - 4.0, 170.0); // mid-span, left face
+    fighter.vel = Vector2::new(400.0, 0.0); // moving into the wall
+    let into = InputFrame { dir: 1.0, ..IDLE }; // held toward the wall the whole test: cling
+    let mut c = step(&sim_state, &[&into, &IDLE], &tune);
+    assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    assert_eq!(
+        c.fighters[0].wall_ink, slot as i8,
+        "the armed contact records the wall's ink slot"
+    );
+    let y0 = c.fighters[0].pos.y;
+    let frames = 30; // well under the cling budget and the wall's span
+    for k in 1..=frames {
+        c = step(&c, &[&into, &IDLE], &tune);
+        assert!(c.fighters[0].wall_touch > 0, "still clung at frame {k}");
+    }
+    let carried = c.fighters[0].pos.y - y0;
+    let wall_moved = frames as f32 * 1.2;
+    assert!(
+        (carried - wall_moved).abs() < 2.0,
+        "the cling rides the descending wall: fighter carried {carried} vs wall {wall_moved}"
+    );
+}
+
 // ── unpark the ship (plans/body-unify.md step 6): the ACTUAL hull, not a synthetic bar ──────────
 
 #[test]

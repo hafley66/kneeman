@@ -382,7 +382,8 @@ pub(crate) fn reduce_next_state(
         }
     }
 
-    let force_reset = transition(&mut n, i, t, r.sgn, r.mag, atk, grab_now);
+    let wall_ride = crate::body::cling_wall_vel(&n, paths);
+    let force_reset = transition(&mut n, i, t, r.sgn, r.mag, atk, grab_now, wall_ride);
 
     // ── integrate + collide ─────────────────────────────────────────────────
     integrate_collide(&mut n, f.pos, paths, i, t, r.sgn);
@@ -597,6 +598,7 @@ fn transition(
     mag: f32,
     atk: bool,
     grab_now: bool,
+    wall_ride: Vector2, // armed wall's px/frame translation (body::cling_wall_vel); the cling carry
 ) -> bool {
     let mut force_reset = false;
     // match on a Copy of the state so arm guards (e.g. try_special) can mutate `n`.
@@ -898,6 +900,7 @@ fn transition(
                     crate::body::wall_jump_apply(n, mag, t);
                 } else if clinging {
                     n.cling_used += 1; // spent by `apply_air_gravity` below
+                    n.pos += wall_ride; // moving-hull cling follows the wall (body::cling_wall_vel)
                 } else if want_djump && n.coyote > 0 {
                     // coyote jump: walked off the lip a few frames ago, so this is still the
                     // GROUNDED jump (full/short by which lane), instant (no jumpsquat), and it
@@ -1409,6 +1412,8 @@ fn integrate_collide(
                 // arm the walljump window; hugging the wall keeps re-arming it each frame.
                 n.wall_touch = WALLJUMP_WINDOW;
                 n.wall_nx = w.nx;
+                n.wall_ink =
+                    if let crate::body::SurfOwner::Ink(s) = w.owner { s as i8 } else { -1 };
             }
             if n.vel.x * w.nx < 0.0 {
                 // moving into the wall: reflect (outward normal (nx,0)); e=0 dead-stops that axis

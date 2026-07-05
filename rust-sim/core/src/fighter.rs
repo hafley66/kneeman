@@ -113,6 +113,13 @@ pub struct Fighter {
     /// occupy interact (`Act::Occupy`), cleared on jump / launch / KO (respawn's fresh spawn zeroes
     /// it). Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
     pub station: i8,
+    /// Ink slot of the wall behind the armed `wall_touch` contact (-1 = a platform/stage wall).
+    /// The wall-cling ride carry reads it: clinging to a MOVING hull must drag the clinger along
+    /// (`path_surface_vel`, the same seam as the grounded ride), or the hull flies out from under
+    /// the absolute-space freeze and the cling silently drops (2026-07-05 playtest). Only
+    /// meaningful while `wall_touch > 0`; stale otherwise. Appended at the struct's END
+    /// (positional bincode).
+    pub wall_ink: i8,
 }
 
 impl Fighter {
@@ -170,6 +177,7 @@ impl Fighter {
             cling_used: 0,
             dive_latch: false,
             station: -1,
+            wall_ink: -1,
         }
     }
 

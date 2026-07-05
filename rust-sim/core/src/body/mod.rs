@@ -99,6 +99,23 @@ pub(crate) fn path_surface_vel(path: &InkPath) -> Vector2 {
     path.vel
 }
 
+/// The armed wall's surface velocity (px/frame) for the wall-cling ride carry; ZERO for
+/// platform/stage walls or a dead slot. Same seam as the grounded ride: the cling freeze is
+/// RELATIVE to the wall -- clinging to the flying hull follows its translation (both axes),
+/// or the hull moves out from under an absolute-space freeze and the cling silently drops
+/// (2026-07-05 playtest). A still wall's vel is ZERO, so stage/pillar clings are untouched.
+pub(crate) fn cling_wall_vel(n: &Fighter, paths: &[InkPath; crate::stage::MAX_DRAWN]) -> Vector2 {
+    if n.wall_ink < 0 {
+        return Vector2::ZERO;
+    }
+    let p = &paths[n.wall_ink as usize];
+    if p.active() {
+        path_surface_vel(p)
+    } else {
+        Vector2::ZERO
+    }
+}
+
 impl Randall for Platform {
     fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf)) {
         let (a, b) = (Vector2::new(self.left, self.y), Vector2::new(self.right, self.y));
