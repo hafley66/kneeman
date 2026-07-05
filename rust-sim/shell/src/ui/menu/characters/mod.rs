@@ -11,7 +11,7 @@ use egui_rsx_macro::egui_rsx;
 pub struct Charss;
 
 impl Screen for Charss {
-    fn view<T: Theme>(&self, ui: &mut egui::Ui, _theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
+    fn view<T: Theme>(&self, ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
         let names = roster_names();
         let n = names.len().max(1) as i64;
         egui_rsx! {
@@ -22,7 +22,8 @@ impl Screen for Charss {
                 { ui.add_space(6.0); }
                 {
                     // Grid + multiple click handlers: closure-capture reborrow limit + Grid's
-                    // geometric focus nav (arrow keys) -- raw-expr escape both.
+                    // geometric focus nav (arrow keys) -- raw-expr escape both. theme.button
+                    // keeps the XP per-widget styling.
                     egui::Grid::new("charss_slots")
                         .num_columns(5)
                         .spacing([8.0, 6.0])
@@ -31,14 +32,14 @@ impl Screen for Charss {
                                 let cur = cx.charsel[slot].rem_euclid(n);
                                 let name = names.get(cur as usize).map(String::as_str).unwrap_or("?");
                                 ui.label(format!("P{}", slot + 1));
-                                if ui.button("◀").clicked() {
+                                if theme.button(ui, "◀").clicked() {
                                     out.push(Intent::SetChar { slot, idx: (cur - 1).rem_euclid(n) });
                                 }
                                 ui.label(egui::RichText::new(name).strong());
-                                if ui.button("▶").clicked() {
+                                if theme.button(ui, "▶").clicked() {
                                     out.push(Intent::SetChar { slot, idx: (cur + 1).rem_euclid(n) });
                                 }
-                                if ui.button("Edit").clicked() {
+                                if theme.button(ui, "Edit").clicked() {
                                     out.push(Intent::Nav(Route::CharEdit { slot: slot as u8 }));
                                 }
                                 ui.end_row();
@@ -53,7 +54,7 @@ impl Screen for Charss {
 pub struct CharEdit;
 
 impl Screen for CharEdit {
-    fn view<T: Theme>(&self, ui: &mut egui::Ui, _theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
+    fn view<T: Theme>(&self, ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
         let slot = match cx.route {
             Route::CharEdit { slot } => slot as usize,
             _ => 0,
@@ -99,7 +100,7 @@ impl Screen for CharEdit {
                             }
                         });
                         ui.add_space(6.0);
-                        if ui.button("Clear").clicked() {
+                        if theme.button(ui, "Clear").clicked() {
                             let d = Identity::default();
                             out.push(Intent::SetName(d.name));
                             out.push(Intent::SetColor([d.color.r, d.color.g, d.color.b]));
@@ -117,18 +118,18 @@ impl Screen for CharEdit {
                         let name = names.get(cur as usize).map(String::as_str).unwrap_or("?");
                         ui.horizontal(|ui| {
                             ui.label("Fighter");
-                            if ui.button("◀").clicked() {
+                            if theme.button(ui, "◀").clicked() {
                                 out.push(Intent::SetChar { slot, idx: (cur - 1).rem_euclid(n) });
                             }
                             ui.label(egui::RichText::new(name).strong());
-                            if ui.button("▶").clicked() {
+                            if theme.button(ui, "▶").clicked() {
                                 out.push(Intent::SetChar { slot, idx: (cur + 1).rem_euclid(n) });
                             }
                         });
                         ui.add_space(8.0);
                     }
 
-                    if ui.button("Back").clicked() {
+                    if theme.button(ui, "Back").clicked() {
                         out.push(Intent::Back);
                     }
                 }

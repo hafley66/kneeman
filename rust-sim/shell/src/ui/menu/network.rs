@@ -29,7 +29,7 @@ fn phase_chip_color(offline: bool) -> Color32 {
 }
 
 impl Screen for Network {
-    fn view<T: Theme>(&self, ui: &mut egui::Ui, _theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
+    fn view<T: Theme>(&self, ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
         let net = cx.net;
         let offline = net.phase == "offline";
 
@@ -91,16 +91,16 @@ impl Screen for Network {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if offline {
-                            if ui.button("Find match").clicked() {
+                            if theme.button(ui, "Find match").clicked() {
                                 out.push(Intent::FindMatch);
                             }
-                            if ui.button("Open lobby").clicked() {
+                            if theme.button(ui, "Open lobby").clicked() {
                                 out.push(Intent::OpenLobby);
                             }
-                            if ui.button("Copy invite link").clicked() {
+                            if theme.button(ui, "Copy invite link").clicked() {
                                 out.push(Intent::CopyInviteLink);
                             }
-                        } else if ui.button("Leave match").clicked() {
+                        } else if theme.button(ui, "Leave match").clicked() {
                             out.push(Intent::LeaveMatch);
                         }
                     });
@@ -112,7 +112,7 @@ impl Screen for Network {
                         } else {
                             "🔔 Ping me when a lobby opens"
                         };
-                        if ui.button(label).clicked() {
+                        if theme.button(ui, label).clicked() {
                             out.push(Intent::PushSubscribe);
                         }
                         if !cx.push_status.is_empty() {

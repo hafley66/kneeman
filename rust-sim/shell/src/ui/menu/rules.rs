@@ -9,7 +9,7 @@ use egui_rsx_macro::egui_rsx;
 pub struct Rules;
 
 impl Screen for Rules {
-    fn view<T: Theme>(&self, ui: &mut egui::Ui, _theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
+    fn view<T: Theme>(&self, ui: &mut egui::Ui, theme: &T, cx: &MenuCtx, out: &mut Vec<Intent>) {
         let mode = cx.tune.zone_mode;
         egui_rsx! {
             stylesheet: "xp.css",
@@ -32,7 +32,11 @@ impl Screen for Rules {
                     });
                 }
                 { ui.add_space(8.0); }
-                button { onclick: move || out.push(Intent::OpenDialog(Dialog::ConfirmReset)), "Reset feel…" }
+                {
+                    if theme.button(ui, "Reset feel…").clicked() {
+                        out.push(Intent::OpenDialog(Dialog::ConfirmReset));
+                    }
+                }
             }
         }
     }

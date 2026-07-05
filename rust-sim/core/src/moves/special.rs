@@ -62,6 +62,13 @@ pub struct SpecialMove {
     // velocity (Ness/Lucas-style floaty up-B). Off => normal gravity + air drift, so the move arcs
     // and the fighter falls. No move "air-stalls" implicitly anymore; it's opt-in per loadout slot.
     pub no_gravity: bool,
+    // Falcon Punch "hang time": while airborne and frame < (startup + active), |vel.y| is clamped
+    // to this value. Bidirectional damper -- a fighter rising slows their rise, a fighter falling
+    // slows their fall. 0 = off (normal gravity). Active frames + the wind-up together: the slow
+    // window starts at the move's first frame and ends when active closes; recovery returns to
+    // full gravity so the fighter actually drops out of the move. The launch burst at `hit.startup`
+    // still fires (it sets vel.y to `move_y`), but the clamp catches it on subsequent frames.
+    pub hang_vel: f32,
 }
 
 impl SpecialMove {
@@ -87,6 +94,11 @@ impl SpecialMove {
         move_x: 380.0,
         move_y: -60.0,
         no_gravity: false,
+        // Hang time through windup+active: rising or falling, the body slows so the punch winds up
+        // visibly in the air (Melee Falcon Punch vertical damp). 60 px/s is a slow hover -- rising
+        // fighters stall, falling fighters hang. Clamp lifts the moment active closes (frame 18),
+        // so recovery returns to full gravity and he actually drops out of the whiff.
+        hang_vel: 60.0,
     };
     pub(crate) const LUNGE: Self = Self {
         kind: SpecialKind::Lunge,
@@ -107,6 +119,7 @@ impl SpecialMove {
         move_x: 900.0,
         move_y: -120.0,
         no_gravity: false,
+        hang_vel: 0.0,
     };
     pub(crate) const RISE: Self = Self {
         kind: SpecialKind::Rise,
@@ -127,6 +140,7 @@ impl SpecialMove {
         move_x: 380.0,
         move_y: -1500.0,
         no_gravity: false,
+        hang_vel: 0.0,
     };
     pub(crate) const DROP: Self = Self {
         kind: SpecialKind::Fall,
@@ -147,6 +161,7 @@ impl SpecialMove {
         move_x: 220.0,
         move_y: 700.0,
         no_gravity: false,
+        hang_vel: 0.0,
     };
     // Falcon up-B: the command grab. A wind-up hang (startup, braked in space like the punch),
     // then the rise fires at `b.start` with the hug live through the climb -- so both-grounded
@@ -184,6 +199,7 @@ impl SpecialMove {
         move_x: 320.0,   // stick-aimed drift once the rise launches (a touch under RISE's 380)
         move_y: -1300.0, // the rise burst at b.start; gravity arcs it back down over the window
         no_gravity: false, // gravity runs from launch (the hang phase zeroes vel explicitly instead)
+        hang_vel: 0.0,
     };
 }
 
@@ -305,6 +321,26 @@ pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune
             n.vel.y += t.gravity * DT;
             if n.vel.y > t.max_fall {
                 n.vel.y = t.max_fall;
+            }
+        }
+        // Falcon Punch "hang time" (m.hang_vel > 0): clamp |vel.y| during windup+active so the
+        // fighter slows in BOTH directions -- rising stalls, falling hangs. Window is frame 0
+        // .. startup+active_len so the lead-up AND the active frames dampen; recovery returns to
+        // full gravity so the fighter actually drops out of the whiff. The launch burst at
+        // `hit.startup` still sets vel.y (PUNCH: -60); the clamp catches it the next frame.
+        // Skip for DiveGrab (it has its own physics branch above and returns early).
+        if m.hang_vel > 0.0 && m.kind != SpecialKind::DiveGrab {
+            // First active hitbox end frame: m.hit.boxes[0].start + len. For one-box moves this
+            // is the active window; multi-box moves (none currently use hang_vel) would close at
+            // the last box's end. Use the first box as the canonical active window.
+            let active_end = m.hit.boxes[0].start + m.hit.boxes[0].len;
+            if n.frame < active_end {
+                let cap = m.hang_vel;
+                if n.vel.y > cap {
+                    n.vel.y = cap;
+                } else if n.vel.y < -cap {
+                    n.vel.y = -cap;
+                }
             }
         }
     } else {
