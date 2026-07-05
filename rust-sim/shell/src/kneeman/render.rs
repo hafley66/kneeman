@@ -83,6 +83,43 @@ impl KneeMan {
         }
     }
 
+    /// One ink segment, drawn with a two-tone body for SOLID strokes: the class color OUTSIDE and
+    /// PURPLE INSIDE, so a solid container reads as "you are on the purple side". Two half-width
+    /// polylines offset +/- a quarter width along the segment's oriented normal
+    /// (`segment_gate_normal`, the same drawing-order seam the gate ticks ride, flipped to point
+    /// away from the stroke center so the inside of a closed hull is the purple half). GATE strokes
+    /// are skipped -- their green pass-ticks already mark the passable side, and a two-tone body
+    /// would fight that read -- as are live (mid-draw) and None-class segments; those fall back to a
+    /// single plain line, so the caller swaps exactly one `draw_line_ex` for one call here.
+    pub(super) fn draw_ink_segment(
+        &mut self,
+        p: &sim::InkPath,
+        seg: usize,
+        a: Vector2,
+        b: Vector2,
+        col: Color,
+        width: f32,
+    ) {
+        let two_tone = p.props.solid
+            && p.props.gate_side == sim::GateSide::Off
+            && !p.drawing
+            && p.class[seg] != sim::SegClass::None;
+        if !two_tone {
+            self.base_mut().draw_line_ex(a, b, col).width(width).done();
+            return;
+        }
+        let (wa, wb) = (p.world_pt(seg), p.world_pt(seg + 1));
+        let raw = sim::body::contact::segment_gate_normal(wa, wb);
+        // point the normal OUTWARD (away from the stroke center `p.pos`); `-outward` is the inside.
+        let mid = (wa + wb) * 0.5;
+        let outward = if raw.dot(mid - p.pos) < 0.0 { -raw } else { raw };
+        let off = gv(outward) * (width * 0.25); // gv is identity coords, so world normal == draw normal
+        let half = width * 0.5;
+        let purple = Color::from_rgba(0.62, 0.35, 0.9, col.a); // inside hue at the stroke's own alpha
+        self.base_mut().draw_line_ex(a + off, b + off, col).width(half).done();
+        self.base_mut().draw_line_ex(a - off, b - off, purple).width(half).done();
+    }
+
     /// Bottom damage panel: name + % per fighter, P1 anchored bottom-left, P2 bottom-right. The %
     /// tints from white toward red as damage climbs (the "about to die" read).
     /// Track the camera to keep both fighters framed: center on their midpoint, zoom out so the

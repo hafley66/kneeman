@@ -19,6 +19,11 @@ use crate::{geo, Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH
 pub mod contact;
 use contact::{gate_admits, segment_gate_normal, SideGate};
 
+/// Whole-displacement swept crossing for solid ink (the fast-diagonal dome tunneling fix), split
+/// into its own file to keep this one under the R5 file-line budget (.dl/lint-file-budget.dl).
+mod solid_ink;
+pub use solid_ink::{apply_lateral_backstops, apply_solid_ink_crossing, sweep_solid_ink_crossing};
+
 /// Lateral gate sweep tests (dome-shoulder tunneling bug), split into their own file to keep
 /// this one under the R5 file-line budget (.dl/lint-file-budget.dl).
 #[cfg(test)]

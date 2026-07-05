@@ -267,3 +267,52 @@ fn flying_hull_bounces_off_the_blast_walls() {
     assert!(bounced, "the wall reflected the hull's velocity");
 }
 
+// ── 2026-07-05 playtest: fast-diagonal dome tunneling ────────────────────────────────────────────
+//
+// Report: INSIDE the parked hull, moving at full air speed on a steep down-right diagonal (max
+// horizontal drift + committed fastfall, jump held), the fighter passes straight through the rim
+// arc. Root cause is per-axis sweeps missing on a fast diagonal: `sweep_walls` samples the wall
+// span only at THIS frame's ECB center height, and a fast descent crosses the equator band's whole
+// y-span in the same frame it crosses in x; the sloped bowl-floor rim has no lateral block at all
+// (`sweep_floors` only catches a downward LANDING, `sweep_gated_floor_lateral` only its FLOOR-kind
+// rows and only under body-width per-frame steps). The whole-displacement swept test
+// `body::sweep_solid_ink_crossing` catches the crossing both per-axis sweeps miss.
+
+fn assert_diagonal_contained(sgn: f32) {
+    let t = tune();
+    let mut s = SimState::spawn();
+    // Start at dead center, heading for the lower rim on a clean ~45-degree diagonal at full
+    // committed fastfall speed on both axes (~42 px/frame, past the ECB half-width of 38).
+    s.fighters[0].pos = SHIP_HOME;
+    s.fighters[0].vel = Vector2::new(sgn * t.fastfall, t.fastfall);
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].fast_falling = true;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    let hold = InputFrame { dir: sgn, jump_held: true, ..IDLE };
+    let start = (s.fighters[0].pos - SHIP_HOME).length();
+    assert!(start < SHIP_R - 20.0, "sanity: must start inside, dist={start}");
+    for frame in 0..40 {
+        s = step(&s, &[&hold, &IDLE], &t);
+        let dist = (s.fighters[0].pos - SHIP_HOME).length();
+        assert!(
+            dist < SHIP_R + 20.0,
+            "the solid rim must contain a fastfall diagonal (sgn={sgn} frame={frame} dist={dist} pos={:?})",
+            s.fighters[0].pos
+        );
+    }
+}
+
+#[test]
+fn fastfall_diagonal_inside_hull_stays_contained() {
+    assert_diagonal_contained(1.0); // down-right
+}
+
+#[test]
+fn fastfall_diagonal_inside_hull_stays_contained_mirrored() {
+    assert_diagonal_contained(-1.0); // down-left
+}
+

@@ -4,7 +4,7 @@
 //! every fighter is re-derived, then the world moves again. ZA WARUDO.
 
 use crate::body::{
-    apply_gated_floor_lateral, assert_grounded_continuity, on_real_floor, path_surface_vel,
+    apply_lateral_backstops, assert_grounded_continuity, on_real_floor, path_surface_vel,
     set_ground, sweep_floors, sweep_walls, touch_refresh, Soup,
 };
 use crate::geo;
@@ -507,8 +507,8 @@ fn hitstun_slide(
         }
     }
 
-    // dome-shoulder fix (body::apply_gated_floor_lateral's doc)
-    apply_gated_floor_lateral(prev, &mut n, t, ECB_HALF_W, soup.surfs());
+    // dome lateral + fast-diagonal fix (body::apply_lateral_backstops' doc)
+    apply_lateral_backstops(prev, &mut n, t, ECB_HALF_W, soup.surfs());
     if n.wall_hit > 0 {
         n.wall_hit -= 1;
     }
@@ -1423,8 +1423,8 @@ fn integrate_collide(
             touch_refresh(n, t);
         }
 
-        // dome-shoulder fix (body::apply_gated_floor_lateral's doc)
-        apply_gated_floor_lateral(prev_pos, n, t, ECB_HALF_W, soup.surfs());
+        // dome lateral + fast-diagonal fix (body::apply_lateral_backstops' doc)
+        apply_lateral_backstops(prev_pos, n, t, ECB_HALF_W, soup.surfs());
     }
 
     // the auto-short-hop tag lives only for its one aerial; clear it the moment we touch down.

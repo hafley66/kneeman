@@ -1243,7 +1243,7 @@ impl KneeMan {
                         sim::SegClass::None => (Color::from_rgba(0.5, 0.8, 1.0, 0.22), 3.0),
                     }
                 };
-                self.base_mut().draw_line_ex(a, b, col).width(width).done();
+                self.draw_ink_segment(p, seg, a, b, col, width); // solid = class outside / purple inside
                 self.draw_gate_ticks(p, seg, origin, jit); // one-way pass-side markers
             }
 
