@@ -605,10 +605,178 @@ fn emit_element(el: &Element, ctx: &StyleCtx) -> TokenStream2 {
         }
         "button" => emit_button(el, styled),
         "label" => emit_label(el, styled),
+        "checkbox" => emit_checkbox(el),
+        "textinput" => emit_textinput(el),
+        "slider" => emit_slider(el),
         other => {
-            let msg =
-                format!("egui_rsx!: unsupported element `{other}`; supports div/button/label");
+            let msg = format!(
+                "egui_rsx!: unsupported element `{other}`; supports div/button/label/checkbox/textinput/slider"
+            );
             quote_spanned! { el.name.span() => compile_error!(#msg); }
+        }
+    }
+}
+
+// Lab 8: signal-bound form widgets. Each takes a value attribute (READ) + an `onchange` closure
+// (WRITE). The macro emits:
+//   1. a temp `let mut __v = <value expr>;`
+//   2. `let __r = ui.<widget>(&mut __v, ...);` (the widget mutates __v in place)
+//   3. `if __r.changed() { (<onchange closure>)(__v); }` (closure takes the new value, fires once)
+//
+// The closure has signature `Fn(T)` -- NOT `Fn()`. So `onchange: move |v| signal.set(v)` works.
+// This is the signal-binding pattern: read from a Mutable via `.get()` in the value attribute,
+// write via `.set(v)` in the onchange closure. Mutable<T> is Clone so each widget captures its
+// own setter -- sidesteps the `&mut Vec<Intent>` reborrow limit that onclick-on-buttons hits.
+//
+// CSS does not style these widgets; they use egui's default visuals scoped per-widget (the lab
+// demo's egui_kittest harness uses wgpu + egui defaults, no XP theme). Threading CSS through
+// checkbox/slider visuals would need a `ui.visuals_mut()` scope like emit_button does -- left
+// for a later pass since form widgets in the demo don't need to look XP.
+
+// Helper: extract a closure-valued attribute (onchange, oninput, etc.). Same shape as `onclick`
+// extraction but parameterized by name. Returns the closure tokens (PartialClosure.to_token_stream)
+// so the macro can emit `(<closure>)(<value>)`.
+fn event_closure(el: &Element, name: &str) -> Option<TokenStream2> {
+    el.raw_attributes.iter().find_map(|attr| {
+        match (&attr.name, &attr.value) {
+            (AttributeName::BuiltIn(id), AttributeValue::EventTokens(closure))
+                if *id == name =>
+            {
+                Some(closure.to_token_stream())
+            }
+            _ => None,
+        }
+    })
+}
+
+// Helper: extract an arbitrary expr-valued attribute (`checked: {expr}`, `value: {expr}`,
+// `min: 0`, etc.). Returns the expr tokens. For AttrLiteral (bare number/string) the literal
+// tokens are returned; for AttrExpr (the `{expr}` form) the inner PartialExpr's tokens. Used
+// for the value side of form widgets.
+fn expr_attr(el: &Element, name: &str) -> Option<TokenStream2> {
+    el.raw_attributes.iter().find_map(|attr| {
+        match (&attr.name, &attr.value) {
+            (AttributeName::BuiltIn(id), value) if *id == name => {
+                Some(attr_value_tokens(value))
+            }
+            _ => None,
+        }
+    })
+}
+
+// <checkbox checked: {bool_expr} onchange: move |v| setter(v) "Label text" />
+// Optional `label` text node as the third arg. Falls back to `ui.checkbox(&mut v, label)`.
+fn emit_checkbox(el: &Element) -> TokenStream2 {
+    let checked = match expr_attr(el, "checked") {
+        Some(t) => t,
+        None => {
+            return quote_spanned! { el.name.span() =>
+                compile_error!("egui_rsx!: checkbox requires `checked: {expr}` attribute");
+            };
+        }
+    };
+    let onchange = match event_closure(el, "onchange") {
+        Some(t) => t,
+        None => {
+            return quote_spanned! { el.name.span() =>
+                compile_error!("egui_rsx!: checkbox requires `onchange: \\|v\\| ...` closure");
+            };
+        }
+    };
+    let label = first_text(el).map(|t| text_tokens(t)).unwrap_or_else(|| quote! { "" });
+    quote! {
+        {
+            let mut __v: bool = (#checked);
+            let __r = ui.checkbox(&mut __v, #label);
+            if __r.changed() {
+                (#onchange)(__v);
+            }
+        }
+    }
+}
+
+// <textinput value: {string_expr} onchange: move |s| setter(s) />
+// Optional `placeholder`, `password` (bool), `multiline` (bool). Single-line by default.
+// The value is read into a String, mutated by TextEdit, and the new String is the onchange arg.
+fn emit_textinput(el: &Element) -> TokenStream2 {
+    let value = match expr_attr(el, "value") {
+        Some(t) => t,
+        None => {
+            return quote_spanned! { el.name.span() =>
+                compile_error!("egui_rsx!: textinput requires `value: {expr}` attribute");
+            };
+        }
+    };
+    let onchange = match event_closure(el, "onchange") {
+        Some(t) => t,
+        None => {
+            return quote_spanned! { el.name.span() =>
+                compile_error!("egui_rsx!: textinput requires `onchange: \\|s\\| ...` closure");
+            };
+        }
+    };
+    let placeholder = expr_attr(el, "placeholder").unwrap_or_else(|| quote! { "" });
+    let password = expr_attr(el, "password").unwrap_or_else(|| quote! { false });
+    let multiline = expr_attr(el, "multiline").unwrap_or_else(|| quote! { false });
+    let desired_width = expr_attr(el, "width").unwrap_or_else(|| quote! { 160.0 });
+    quote! {
+        {
+            let mut __s: String = (#value);
+            let mut __te = egui::TextEdit::singleline(&mut __s)
+                .desired_width(#desired_width)
+                .hint_text(#placeholder)
+                .password(#password);
+            if #multiline {
+                __te = egui::TextEdit::multiline(&mut __s)
+                    .desired_width(#desired_width)
+                    .hint_text(#placeholder)
+                    .password(#password);
+            }
+            let __r = ui.add(__te);
+            if __r.changed() {
+                (#onchange)(__s);
+            }
+        }
+    }
+}
+
+// <slider value: {number_expr} min: 0 max: 10 onchange: move |v| setter(v) />
+// Integer or float; the macro emits `Slider::new(&mut v, range).` If `step` is present, calls
+// `.step_by(step)`. The value's type is inferred from the expr -- i32 or f32 are both supported
+// by egui's Slider (via the Num trait).
+fn emit_slider(el: &Element) -> TokenStream2 {
+    let value = match expr_attr(el, "value") {
+        Some(t) => t,
+        None => {
+            return quote_spanned! { el.name.span() =>
+                compile_error!("egui_rsx!: slider requires `value: {expr}` attribute");
+            };
+        }
+    };
+    let onchange = match event_closure(el, "onchange") {
+        Some(t) => t,
+        None => {
+            return quote_spanned! { el.name.span() =>
+                compile_error!("egui_rsx!: slider requires `onchange: \\|v\\| ...` closure");
+            };
+        }
+    };
+    let min = expr_attr(el, "min").unwrap_or_else(|| quote! { 0.0 });
+    let max = expr_attr(el, "max").unwrap_or_else(|| quote! { 1.0 });
+    let step = expr_attr(el, "step");
+    let text = first_text(el).map(|t| text_tokens(t)).unwrap_or_else(|| quote! { "" });
+    let step_call = step.map(|s| quote! { .step_by(#s) }).unwrap_or_else(|| quote! {});
+    quote! {
+        {
+            let mut __v = (#value);
+            let __r = ui.add(
+                egui::Slider::new(&mut __v, #min..=#max)
+                    #step_call
+                    .text(#text)
+            );
+            if __r.changed() {
+                (#onchange)(__v);
+            }
         }
     }
 }

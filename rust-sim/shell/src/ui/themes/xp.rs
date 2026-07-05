@@ -116,9 +116,13 @@ fn frame_window(
         (screen.width() - VIEWPORT_MARGIN * 2.0).max(240.0),
         (screen.height() - VIEWPORT_MARGIN * 2.0).max(160.0),
     );
+    // Modals render narrower than their parent window so the visual hierarchy reads (the dialog
+    // is a child of whatever window opened it). 80px total inset (40 each side) keeps the modal
+    // visibly contained without going so narrow that the confirm buttons wrap. Window entries
+    // (xp_win) get no inset.
+    let inset_x = if area_id == "xp_dialog" { 80.0 } else { 0.0 };
     let max_outer = egui::vec2(
-        (screen.width() * VIEWPORT_WIDTH_FRACTION)
-            .min(MAX_WINDOW_WIDTH)
+        ((screen.width() * VIEWPORT_WIDTH_FRACTION).min(MAX_WINDOW_WIDTH) - inset_x)
             .min(viewport_minus_margin.x),
         (screen.height() * VIEWPORT_HEIGHT_FRACTION)
             .min(MAX_WINDOW_HEIGHT)
@@ -263,6 +267,10 @@ fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
         } else {
             Color32::TRANSPARENT
         };
+        // Per-state text color: TITLE_BOT (Luna blue) at rest, INK on hover so blue text never
+        // sits on the RAIL_HOVER light-blue wash (the contrast bug). Selected stays INK. The
+        // RichText below intentionally does NOT pin `.color(...)`: a pinned color overrides the
+        // per-state fg_stroke, so the hovered text would stay TITLE_BOT and stay unreadable.
         let fg = if selected { INK } else { TITLE_BOT };
         v.widgets.inactive.weak_bg_fill = face;
         v.widgets.inactive.bg_fill = face;
@@ -274,7 +282,7 @@ fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
         v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, INK);
         v.widgets.hovered.bg_stroke = Stroke::NONE;
         v.widgets.hovered.corner_radius = r;
-        let txt = egui::RichText::new(label).color(fg).strong();
+        let txt = egui::RichText::new(label).strong();
         ui.add_sized([ui.available_width(), 22.0], egui::Button::new(txt))
     })
     .inner

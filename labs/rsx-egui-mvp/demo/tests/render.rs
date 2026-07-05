@@ -6,8 +6,8 @@
 
 use egui_kittest::{kittest::Queryable as _, Harness};
 use egui_rsx_demo::{
-    update, view, view_components, view_flex, view_reactive, view_styled, view_xp, view_xp_glyph,
-    view_xp_pseudo, AppState, Msg,
+    update, view, view_components, view_flex, view_forms, view_reactive, view_styled, view_xp,
+    view_xp_glyph, view_xp_pseudo, AppState, Msg,
 };
 use futures_signals::signal::Mutable;
 use std::cell::RefCell;
@@ -594,5 +594,84 @@ fn reactive_scene() {
         img_seven.as_raw(),
         img_eight.as_raw(),
         "clicking the button must increment the counter (7 -> 8)"
+    );
+}
+
+// --- Lab 8: signal-bound form widgets (checkbox + textinput + slider via Mutable<T>) ---
+
+#[test]
+fn forms_scene() {
+    // Each widget gets its own Mutable<T>. The macro reads via .get()/.get_cloned() and writes via
+    // .set(v) inside the onchange closure. Because Mutable<T> is Clone, every closure captures its
+    // own setter -- sidesteps the &mut Vec<Intent> reborrow limit that onclick-on-buttons hits.
+    let flag = Mutable::new(false);
+    let name = Mutable::new(String::from("alice"));
+    let grav = Mutable::new(1500.0);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(360.0, 240.0))
+        .wgpu()
+        .build_ui(|ui| view_forms(ui, &flag, &name, &grav));
+
+    let dir = screenshots_dir();
+
+    // 16: initial render. All three widgets visible; the summary label reflects current state.
+    harness.run();
+    let img_init = harness.render().expect("render forms initial");
+    img_init.save(dir.join("16-forms-initial.png")).expect("save 16");
+
+    // The checkbox is queryable by its label in the egui widget tree. (The slider's .text("gravity")
+    // is part of the slider widget's label, not a separate node -- kittest's get_by_label doesn't
+    // index it. The checkbox works because egui::checkbox registers a separate labeled widget.)
+    let _cb = harness.get_by_label("Enable gravity tune").rect();
+
+    // 17: toggle the checkbox by clicking it. The widget's `changed()` fires -> the onchange
+    // closure runs -> flag.set(true) -> next frame the checkbox shows checked AND the summary
+    // reflects it. This is the signal round-trip: widget -> closure -> Mutable -> re-render.
+    harness.get_by_label("Enable gravity tune").click();
+    harness.run();
+    let img_after_check = harness.render().expect("render after checkbox");
+    img_after_check
+        .save(dir.join("17-forms-checkbox.png"))
+        .expect("save 17");
+    assert!(
+        flag.get(),
+        "checkbox onchange closure must have set flag to true"
+    );
+    assert_ne!(
+        img_init.as_raw(),
+        img_after_check.as_raw(),
+        "toggling checkbox must visibly change the scene"
+    );
+
+    // 18: drag the slider. The slider's `changed()` fires each frame of the drag; the onchange
+    // closure runs each time, updating grav. Hard to simulate a real drag in kittest; instead
+    // set grav externally (the same path a Mutable<SimState>.tune.gravity edit would take from
+    // the reducer) and verify the slider + summary reflect the new value next frame.
+    grav.set(2800.0);
+    harness.run();
+    let img_after_grav = harness.render().expect("render after grav change");
+    img_after_grav
+        .save(dir.join("18-forms-slider.png"))
+        .expect("save 18");
+    assert_ne!(
+        img_after_check.as_raw(),
+        img_after_grav.as_raw(),
+        "changing grav Mutable between frames must visibly update the slider + summary"
+    );
+
+    // 19: type into the textinput. Kittest doesn't ship a keyboard-typing helper as cleanly as
+    // clicking, so mutate name externally (same path as reducer-driven name changes via the
+    // Store subscriber bridge from the architecture plan).
+    name.set(String::from("bob"));
+    harness.run();
+    let img_after_name = harness.render().expect("render after name change");
+    img_after_name
+        .save(dir.join("19-forms-textinput.png"))
+        .expect("save 19");
+    assert_ne!(
+        img_after_grav.as_raw(),
+        img_after_name.as_raw(),
+        "changing name Mutable between frames must visibly update the textinput + summary"
     );
 }

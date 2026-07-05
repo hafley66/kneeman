@@ -263,3 +263,52 @@ pub fn view_reactive(ui: &mut egui::Ui, counter: &futures_signals::signal::Mutab
         }
     }
 }
+
+/// Signal-bound form widgets scene (Lab 8). Three form widgets, each bound to its own Mutable
+/// cell -- the read happens via `.get()` inside the value attribute; the write happens in the
+/// `onchange: |v| setter(v)` closure. Each Mutable is `Clone`, so every closure captures its own
+/// setter -- no `&mut Vec<Intent>` reborrow limit. This is the form-widget pattern the menu port
+/// needs to replace `Intent::SetName` / `Intent::SetColor` with direct cell binding.
+pub fn view_forms(
+    ui: &mut egui::Ui,
+    flag: &futures_signals::signal::Mutable<bool>,
+    name: &futures_signals::signal::Mutable<String>,
+    grav: &futures_signals::signal::Mutable<f32>,
+) {
+    let flag_v = flag.get();
+    let name_v = name.get_cloned();
+    let grav_v = grav.get();
+    let flag_for_closure = flag.clone();
+    let name_for_closure = name.clone();
+    let grav_for_closure = grav.clone();
+    let summary = format!("flag = {flag_v}, name = {name_v}, grav = {grav_v:.0}");
+    egui_rsx! {
+        stylesheet: "xp.css",
+        div { class: "window",
+            div { class: "title-bar",
+                label { class: "title-text", "Form widgets" }
+            }
+            div { class: "window-body",
+                checkbox { checked: {flag_v}, onchange: move |v| flag_for_closure.set(v), "Enable gravity tune" }
+                { ui.add_space(6.0); }
+                textinput {
+                    value: {name_v},
+                    onchange: move |s| name_for_closure.set(s),
+                    placeholder: "name",
+                    width: 160.0,
+                }
+                { ui.add_space(6.0); }
+                slider {
+                    value: {grav_v},
+                    min: 100.0,
+                    max: 3000.0,
+                    step: 10.0,
+                    onchange: move |v| grav_for_closure.set(v),
+                    "gravity"
+                }
+                { ui.add_space(8.0); }
+                label { "{summary}" }
+            }
+        }
+    }
+}
