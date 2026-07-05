@@ -23,6 +23,10 @@ pub struct Lip {
     /// The inward facing a catcher takes on the grab: the direction the floor extends from the tip
     /// (+1 = floor to the right, so grabbed from the left; -1 = floor to the left).
     pub face: f32,
+    /// A CONTAINER lip (the hull's hatch flanks): its grabbable face points into the hatch throat,
+    /// the same lane crew fall through to enter, so a plain fall must NOT catch it. Only the
+    /// launched/recovery catch (`try_ledge_snap`'s `allow_container`) grabs one -- see that fn.
+    pub container: bool,
 }
 
 impl Lip {
@@ -31,6 +35,7 @@ impl Lip {
         owner: -1,
         node: 0,
         face: 1.0,
+        container: false,
     };
 }
 
@@ -57,22 +62,29 @@ impl LipSoup {
             owner: -1,
             node: 0,
             face: -1.0,
+            container: false,
         });
         soup.push(Lip {
             point: Vector2::new(FLOOR_LEFT, GROUND_Y),
             owner: -1,
             node: 0,
             face: 1.0,
+            container: false,
         });
-        // Only PLAYER-DRAWN strokes (`owner >= 0`) contribute ink lips this cut: a baked fixture
-        // (`owner < 0`) is either the hull -- a CONTAINER whose hatch open-ends must NOT grab (they
-        // would intercept crew falling through) -- or the mover/pillar, none of which are meant to
-        // be grabbable yet. Per-fixture opt-in is deferred (plans/ledge-domain.md changelog).
+        // Player-drawn strokes (`owner >= 0`) contribute ink lips, PLUS the container hull: the
+        // only SOLID baked fixture (the pillar/mover are soft and never grabbable). The hull's
+        // hatch-flank lips are tagged `container` so the plain crew-drop falls straight through the
+        // hatch and only a launched/recovery catch grabs them (`try_ledge_snap`'s `allow_container`).
+        // Its `Lip.owner` is the live SHIP_SLOT, so a hang rides the flying hull like any ink lip.
         for (slot, path) in paths.iter().enumerate() {
-            if !path.active() || path.drawing || path.owner < 0 {
+            if !path.active() || path.drawing {
                 continue;
             }
-            emit_path_lips(path, slot as i8, &mut |lip| soup.push(lip));
+            if path.owner < 0 && !path.props.solid {
+                continue; // baked soft fixtures (pillar/mover): not grabbable
+            }
+            let container = path.owner < 0;
+            emit_path_lips(path, slot as i8, container, &mut |lip| soup.push(lip));
         }
         soup
     }
@@ -95,7 +107,7 @@ impl LipSoup {
 /// it (an open end, or a neighbor that turns off the floor -- the classic drop-off corner). Both
 /// endpoints can qualify (a floating bar has two grabbable ends). Inward `face` points from the tip
 /// toward the OTHER endpoint of the segment (where the floor continues).
-fn emit_path_lips(path: &InkPath, slot: i8, out: &mut impl FnMut(Lip)) {
+fn emit_path_lips(path: &InkPath, slot: i8, container: bool, out: &mut impl FnMut(Lip)) {
     let node_count = path.len as usize;
     let walkable = |class: SegClass| matches!(class, SegClass::Floor | SegClass::Ledge);
     for seg in 0..node_count.saturating_sub(1) {
@@ -115,6 +127,7 @@ fn emit_path_lips(path: &InkPath, slot: i8, out: &mut impl FnMut(Lip)) {
                 owner: slot,
                 node: seg as u8,
                 face: face_toward(end_pt.x - start_pt.x),
+                container,
             });
         }
         if end_tip {
@@ -123,6 +136,7 @@ fn emit_path_lips(path: &InkPath, slot: i8, out: &mut impl FnMut(Lip)) {
                 owner: slot,
                 node: (seg + 1) as u8,
                 face: face_toward(start_pt.x - end_pt.x),
+                container,
             });
         }
     }

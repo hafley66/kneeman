@@ -371,6 +371,8 @@ mod ledge_ink_tests;
 #[cfg(test)]
 mod mover_tests;
 #[cfg(test)]
+mod hull_gate_tests;
+#[cfg(test)]
 mod ship_contain_tests;
 #[cfg(test)]
 mod ship_tests;

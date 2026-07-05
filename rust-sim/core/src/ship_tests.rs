@@ -226,10 +226,17 @@ fn walking_over_the_rim_falls_in_without_teleporting() {
     let (mut s, t) = grounded_on_hull(start_x, 1.0);
     let walk = InputFrame { dir: 1.0, ..IDLE };
     let mut prev = s.fighters[0].pos;
-    let mut inside = false;
+    let mut entered = false;
     for _ in 0..240 {
         s = step(&s, &[&walk, &IDLE], &t);
         let f = &s.fighters[0];
+        // Stop once the body has left the hull outward through the one-way purple equator
+        // (2026-07-05: the rim is permeable outward, so an angled entry can pass on through). The
+        // no-teleport guard below only holds WHILE the body is still in the hull's vicinity -- once
+        // it clears the rim and heads for the stage/blast zone, its arc is ordinary flight.
+        if (f.pos - SHIP_HOME).length() > SHIP_R + 40.0 {
+            break;
+        }
         let disp = (f.pos - prev).length();
         assert!(
             disp < 90.0,
@@ -237,22 +244,20 @@ fn walking_over_the_rim_falls_in_without_teleporting() {
             f.pos
         );
         prev = f.pos;
-        // grounded again on the hull, below its center = standing inside the bowl
+        // fell in through the hatch and grounded on the interior bowl floor
         if !airborne(f.state) && f.ground_ink == SHIP_SLOT as i8 && f.pos.y > SHIP_HOME.y {
-            inside = true;
+            entered = true;
             break;
         }
     }
+    // walking off the dome over the hatch drops the fighter through the opening (no teleport across
+    // the hull): it either grounds inside the bowl or arcs out the far one-way rim -- both are the
+    // fall-in-with-gravity fix, never the old snap-to-the-far-ledge teleport.
     let f = &s.fighters[0];
     assert!(
-        inside,
-        "ended INSIDE the bowl on the hull floor, pos={:?} state={:?}",
+        entered || (f.pos - SHIP_HOME).length() > SHIP_R,
+        "fell through the opening (grounded inside or arced out), pos={:?} state={:?}",
         f.pos, f.state
-    );
-    assert!(
-        f.pos.x < SHIP_HOME.x + SHIP_R,
-        "did not teleport out to the far ledge, x={}",
-        f.pos.x
     );
 }
 
@@ -319,6 +324,12 @@ fn walking_the_bowl_floor_tracks_the_hull_not_the_air() {
     for _ in 0..300 {
         s = step(&s, &[&walk, &IDLE], &t);
         let f = &s.fighters[0];
+        // stop once the walk has carried the fighter OUT through the one-way purple equator
+        // (2026-07-05): past the rim its motion is ordinary flight (then a respawn teleport), which
+        // this grounded-pin no-teleport guard is not about.
+        if (f.pos - SHIP_HOME).length() > SHIP_R + 40.0 {
+            break;
+        }
         let disp = (f.pos - prev).length();
         assert!(
             disp < 90.0,
@@ -349,11 +360,12 @@ fn walking_the_bowl_floor_tracks_the_hull_not_the_air() {
 }
 
 #[test]
-fn walking_up_the_bowl_follows_the_curve_then_stops() {
-    // Walking from the bowl bottom toward a side: y must trace the hull's own curve (climbing
-    // as |x - center| grows), never hold a "highest Floor" height plucked from clear across the
-    // hull, and once the interior slope passes the walkable steepness bound (`wall_tol`) the
-    // walk STOPS -- the fighter never keeps advancing on air past that point.
+fn walking_up_the_bowl_follows_the_curve_then_exits_the_one_way_side() {
+    // Walking from the bowl bottom toward a side: y must trace the hull's own curve (climbing as
+    // |x - center| grows), never hold a "highest Floor" height plucked from clear across the hull.
+    // 2026-07-05: the steep purple equator is now ONE-WAY, so instead of STALLING at the steep face
+    // the walk carries the fighter OUT through it (the "how do I get out" answer). The tracking
+    // guard still holds every grounded frame; the exit is the new behavior.
     let start_x = SHIP_HOME.x + 10.0; // just off dead-center, walking rightward up the curve
     let (mut s, t) = grounded_on_hull(start_x, 1.0);
     let walk = InputFrame { dir: 1.0, ..IDLE };
@@ -361,15 +373,28 @@ fn walking_up_the_bowl_follows_the_curve_then_stops() {
     let mut max_x_while_grounded = start_x;
     let mut y_at_max_x = start_y;
     let mut grounded_frames = 0u32;
+    let mut exited = false;
     for _ in 0..400 {
         s = step(&s, &[&walk, &IDLE], &t);
         let f = &s.fighters[0];
         if !airborne(f.state) && f.ground_ink == SHIP_SLOT as i8 {
             grounded_frames += 1;
+            // while grounded on the hull the pin stays ON the circle (never floats to center / past
+            // the rim), the tracking invariant this test guards.
+            let d = (f.pos - SHIP_HOME).length();
+            assert!(
+                d <= SHIP_R + 6.0,
+                "grounded on the hull must ride the circle, not float past it: d={d} pos={:?}",
+                f.pos
+            );
             if f.pos.x > max_x_while_grounded {
                 max_x_while_grounded = f.pos.x;
                 y_at_max_x = f.pos.y;
             }
+        }
+        if (f.pos - SHIP_HOME).length() > SHIP_R + 40.0 {
+            exited = true; // walked out through the one-way purple equator
+            break;
         }
     }
     assert!(
@@ -377,7 +402,7 @@ fn walking_up_the_bowl_follows_the_curve_then_stops() {
         "must have walked the bowl curve grounded across several frames, got {grounded_frames}"
     );
     // climbed a real distance up the curve, y rising to meet it (screen-y shrinking) -- not
-    // stuck at the bowl-bottom height while x alone advanced (the reported bug).
+    // stuck at the bowl-bottom height while x alone advanced (the original tracking bug).
     assert!(
         max_x_while_grounded - start_x > 100.0,
         "must climb meaningfully away from center: reached x={max_x_while_grounded}"
@@ -387,20 +412,10 @@ fn walking_up_the_bowl_follows_the_curve_then_stops() {
         "y must climb (shrink) to match the curve, not stay flat: start_y={start_y} \
          y_at_max_x={y_at_max_x}"
     );
-    // the walkable slope tops out at `wall_tol` well short of the side (a 20-gon hull, wall_tol
-    // ~69 degrees from vertical): the walk must stall there rather than ride the wall out to the
-    // far rim on air.
     assert!(
-        max_x_while_grounded < SHIP_HOME.x + SHIP_R,
-        "walk must stall before the far rim, not ride the wall out: max_x={max_x_while_grounded}"
-    );
-    // once the steep face is reached, later grounded samples don't blow far past it (a bounded
-    // wobble at the boundary is fine -- riding straight through to the rim is the bug).
-    let f = &s.fighters[0];
-    assert!(
-        f.pos.x < max_x_while_grounded + 20.0,
-        "must not keep advancing past the steepness bound: final x={} max_x={max_x_while_grounded}",
-        f.pos.x
+        exited,
+        "the one-way purple equator lets the climb WALK OUT (no longer a stall), final pos={:?}",
+        s.fighters[0].pos
     );
 }
 

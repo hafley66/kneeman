@@ -156,16 +156,28 @@ impl Randall for InkPath {
         // rider inherits it at landing regardless of WHY the surface moves. A still stroke's
         // vel is ZERO, so this is a no-op for settled ink, byte-identical to before.
         let vel = path_surface_vel(self) * FPS;
-        // One gate for the whole stroke, Floor and Wall sharing it -- EXCEPT a baked
-        // fixture's (`owner < 0`, the same key prune/blast exemptions use; the hull is massy
-        // zero-g since step 6, so density no longer marks "baked") Wall rows, which stay
-        // `Solid` regardless (same precedent as `Soup::collect`'s hardcoded main-stage walls).
-        // The reported bug + egress both live on the Floor arc (the shoulder); the equator was
-        // never broken (`hitstun_launch_into_dome_equator_wall_blocks`) and several OTHER hull
-        // tests depend on it staying a hard wall both ways. A player-drawn one-way wall
-        // (owner >= 0) is unaffected -- this carve-out only fires for baked terrain.
+        // One gate for the whole stroke, Floor and Wall sharing it -- EXCEPT a baked fixture's
+        // (`owner < 0`, the same key prune/blast exemptions use) Wall rows. Baked walls used to be
+        // forced `Solid` both ways; the hull's purple equator is now ONE-WAY out (2026-07-05
+        // playtest: "can't pass through purple from inside"). The container-hull is the only SOLID
+        // baked stroke (the pillar/mover are soft), so `props.solid` selects it without an owner
+        // slot check: its walls become `OneWay { forward: false }`. `gate_normal` points INWARD on
+        // the closed hull loop, so `forward: false` (oriented = -gate_normal = OUTWARD) passes a
+        // body travelling out and blocks one arriving from outside -- exactly the equator control
+        // (`outside_launch_still_blocked_by_the_equator`). The Floor rows keep `gate` (the hull's
+        // is `Solid`), so the blue bowl floor + sloped shoulders still contain both ways; only the
+        // near-vertical purple band leaks outward. A plain baked wall (the pillar) stays `Solid`;
+        // player-drawn one-way walls (owner >= 0) still share the floor gate.
         let gate = contact::material_of(&self.props).gate;
-        let wall_gate = if self.owner < 0 { SideGate::Solid } else { gate };
+        let wall_gate = if self.owner < 0 {
+            if self.props.solid {
+                SideGate::OneWay { forward: false }
+            } else {
+                SideGate::Solid
+            }
+        } else {
+            gate
+        };
         for s in 0..(self.len as usize).saturating_sub(1) {
             let (wa, wb) = self.world_seg(s);
             // Fixed BEFORE the per-kind reorder below: the stroke's own drawing-order tangent

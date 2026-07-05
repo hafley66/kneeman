@@ -124,13 +124,12 @@ fn hitstun_launch_into_dome_shoulder_blocks() {
 }
 
 #[test]
-fn hitstun_launch_from_inside_the_shoulder_is_contained() {
-    // The container promise (2026-07-04 playtest: "no way to stay inside of it from the
-    // clipping"): a fighter INSIDE the hull, launched OUTWARD through the same shoulder band
-    // (segment 2), must be BLOCKED by the solid rim -- the hatch is the only way out. Start
-    // well inside the boundary (at y=350 the hull sits at x=62.6 world; x=0 is comfortably
-    // inside, dist_from_center ~255 < SHIP_R=306) and launch outward (+x, away from center)
-    // at the same speed as the outside-arriving repro's launch.
+fn inside_launch_blocked_by_the_blue_shoulder_then_exits_the_one_way_equator() {
+    // 2026-07-05 playtest: the purple equator is now ONE-WAY (passable from inside). An inside
+    // launch OUTWARD at shoulder height (segment 2, BLUE Floor, y~350) is still blocked by the
+    // solid BLUE shoulder while it stays high -- the blue rim contains both ways -- then slides
+    // down and OUT through the purple equator band (the "how do I get out" answer). Start well
+    // inside (at y=350 the hull sits at x=62.6 world; x=0 is inside, dist ~255 < SHIP_R=306).
     let t = tune();
     let mut s = SimState::spawn();
     s.fighters[0].pos = Vector2::new(0.0, SHIP_HOME.y - 170.0);
@@ -145,15 +144,27 @@ fn hitstun_launch_from_inside_the_shoulder_is_contained() {
     s.fighters[1].ground_plat = 0;
     let start_dist = (s.fighters[0].pos - SHIP_HOME).length();
     assert!(start_dist < SHIP_R - 20.0, "sanity: must actually start inside, dist={start_dist}");
-    for _ in 0..60 {
+    // world y of the equator top (segs 3/4 span y 425..615): above it the rim is BLUE Floor.
+    const EQUATOR_TOP_Y: f32 = 425.0;
+    let mut escaped = false;
+    for _ in 0..90 {
         s = step(&s, &[&IDLE, &IDLE], &t);
-        let dist = (s.fighters[0].pos - SHIP_HOME).length();
-        assert!(
-            dist < SHIP_R + 20.0,
-            "the solid rim must contain an inside launch (frame dist={dist}, pos={:?})",
-            s.fighters[0].pos
-        );
+        let f = &s.fighters[0];
+        let dist = (f.pos - SHIP_HOME).length();
+        if f.pos.y < EQUATOR_TOP_Y {
+            assert!(
+                dist < SHIP_R + 20.0,
+                "the BLUE shoulder still contains a launch while it stays high (y={}, dist={dist})",
+                f.pos.y
+            );
+        }
+        if dist > SHIP_R + 20.0 {
+            escaped = true;
+            break;
+        }
     }
+    assert!(escaped, "the one-way purple equator lets the inside launch OUT, final pos={:?}",
+        s.fighters[0].pos);
 }
 
 #[test]
@@ -281,10 +292,14 @@ fn flying_hull_bounces_off_the_blast_walls() {
 fn assert_diagonal_contained(sgn: f32) {
     let t = tune();
     let mut s = SimState::spawn();
-    // Start at dead center, heading for the lower rim on a clean ~45-degree diagonal at full
-    // committed fastfall speed on both axes (~42 px/frame, past the ECB half-width of 38).
+    // Start at dead center, heading for the lower BLUE bowl floor on a steep fastfall diagonal
+    // (horizontal damped to 0.35 so the crossing lands on the Floor-classified bowl bottom, not
+    // the one-way purple equator -- a 45-degree diagonal now legitimately EXITS the equator, tested
+    // in inside_launch_blocked_by_the_blue_shoulder_then_exits_the_one_way_equator + hull_gate_tests).
+    // Still fast on both axes (past the ECB half-width of 38), so the swept solid-ink crossing
+    // backstop (the 2954822 fast-diagonal fix) is exercised on the SOLID blue rim.
     s.fighters[0].pos = SHIP_HOME;
-    s.fighters[0].vel = Vector2::new(sgn * t.fastfall, t.fastfall);
+    s.fighters[0].vel = Vector2::new(sgn * t.fastfall * 0.35, t.fastfall);
     s.fighters[0].state = CharState::Air;
     s.fighters[0].fast_falling = true;
     s.fighters[0].ground_ink = -1;
@@ -292,7 +307,9 @@ fn assert_diagonal_contained(sgn: f32) {
     s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
     s.fighters[1].state = CharState::Stand;
     s.fighters[1].ground_plat = 0;
-    let hold = InputFrame { dir: sgn, jump_held: true, ..IDLE };
+    // no lateral drift input: a sustained `dir: sgn` push would carry the body to the one-way
+    // equator and out (the intended exit); this test keeps it aimed at the blue bowl bottom.
+    let hold = InputFrame { jump_held: true, ..IDLE };
     let start = (s.fighters[0].pos - SHIP_HOME).length();
     assert!(start < SHIP_R - 20.0, "sanity: must start inside, dist={start}");
     for frame in 0..40 {

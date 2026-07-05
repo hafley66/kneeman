@@ -76,6 +76,25 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-05: ship-hull playtest round -- YELLOW hatch lips grabbable + PURPLE equator one-way.
+  (1) The deferred per-fixture lip opt-in landed: `LipSoup::collect` now emits lips for the
+  container hull (the only SOLID baked stroke -- pillar/mover are soft, so `owner < 0 && props.solid`
+  selects it with no slot check) and tags them `Lip.container`. The hull's two hatch-flank Ledge
+  tips (open ends, world ~(-95,229)/(-285,229)) were rendering yellow but ungrabbable. They can't
+  be spatially/input-separated from crew DROPPING IN (their grab face points into the hatch throat,
+  the entry lane -- naive enable regressed all 16 crew tests), so the catch is gated on the RECOVERY
+  path: `try_ledge_snap` takes `allow_container`, true only from `hitstun_slide` (a launched body
+  grabs the rim -- "the catch IS the recovery"), false from the plain-Air `integrate_collide`
+  (crew fall straight through). The hang rides the flying hull for free (`Lip.owner` = live
+  SHIP_SLOT). (2) The hull's purple equator (segs 3/4/13/14, Wall-classified) became ONE-WAY OUT:
+  `body/mod.rs` `wall_gate` for a solid baked stroke is now `OneWay { forward: false }` (gate_normal
+  points inward on the closed loop, so forward:false = pass outward, block inward). An inside launch
+  / walk escapes through purple ("how do I get out"); an outside body is still blocked (the equator
+  control holds). CONSEQUENCE (directed, flag for review): the hull is now permeable outward, so an
+  angled entry arc can pass on through the far equator -- the sealed-container tests
+  (`hitstun_launch_from_inside...`, the fastfall-diagonal pair, the walking-bowl/rim trio) were
+  updated to the new invariant (BLUE floor/shoulders still contain both ways; only the narrow purple
+  band leaks outward). Tests: `hull_gate_tests` (4). Directed.
 - 2026-07-05: FIRST implementation of "ledges are ink command grabs". Lip points now DERIVE per
   frame (`body::lips::LipSoup`, zero stored bytes -- same doctrine as the Surf soup): every
   Ledge-classed Floor tip of a player-drawn stroke, PLUS the two hardcoded stage lips (emitted as

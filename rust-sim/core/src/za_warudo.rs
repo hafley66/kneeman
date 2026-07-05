@@ -466,7 +466,9 @@ fn hitstun_slide(
         None => {
             // hitstun does not gate a ledge catch: launched past the lip still snaps, and
             // the catch IS the recovery -- this mechanic consumes the stun (override layer).
-            if try_ledge_snap(&mut n, t, paths, sgn) {
+            // `allow_container = true`: a launched body grabs the hull's yellow hatch rim here
+            // (the recovery), where the plain-fall path below must not (crew drop-in).
+            if try_ledge_snap(&mut n, t, paths, sgn, true) {
                 n.hitstun = 0;
                 n.tumble = false;
                 n.wall_hit = 0;
@@ -1231,9 +1233,11 @@ fn integrate_collide(
     if airborne(n.state) {
         n.pos += n.vel * DT;
 
-        // ledge snap: only while actually falling, off the side, in the lip's y-window (main stage)
+        // ledge snap: only while actually falling, off the side, in the lip's y-window (main stage).
+        // `allow_container = false`: a plain fall must NOT grab the hull's hatch lips -- crew drop
+        // straight through the opening; only the launched/recovery catch (hitstun_slide) grabs them.
         if n.state == CharState::Air {
-            try_ledge_snap(n, t, paths, sgn);
+            try_ledge_snap(n, t, paths, sgn, false);
         }
 
         // landing: crossed a floor surf from above while descending — platforms and drawn

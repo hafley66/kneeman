@@ -125,11 +125,19 @@ pub(crate) fn try_ledge_snap(
     t: &Tune,
     paths: &[InkPath; MAX_DRAWN],
     stick_x: f32,
+    allow_container: bool,
 ) -> bool {
     if n.vel.y <= t.ledge_fall_eps || n.regrab_lock != 0 {
         return false;
     }
     for lip in crate::body::LipSoup::collect(paths).lips() {
+        // container lip (the hull's hatch flanks): grabbable ONLY from the launched/recovery catch.
+        // Its grab face points into the hatch throat, so a plain fall would intercept crew dropping
+        // in (regressed every ship-crew test). `allow_container` is true only in `hitstun_slide`
+        // ("the catch IS the recovery"), false in the plain-Air `integrate_collide` path.
+        if lip.container && !allow_container {
+            continue;
+        }
         // holding AWAY from the stage past the outward deadzone: bailing out, don't snap.
         if stick_x * lip.face < -0.5 {
             continue;
