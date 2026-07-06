@@ -194,6 +194,52 @@ macro_rules! slice_tuple_impls {
 
 slice_tuple_impls!(2..=8);
 
+/// Per-slot context provider for `Each`: given a slot, yield the inner slice's event and context.
+/// `slot_cx` returns `Inner::Context<'_>` borrowing from `&self`, so the provider owns/holds the
+/// frame-start snapshots and hands out per-slot views without a separate lifetime parameter (this
+/// is what lets `Each` thread the GAT `Context` the 2-param sketch could not). `idle` fills the
+/// fixed output array's dormant slots (`slot >= live`), which no downstream phase reads.
+pub trait EachCx<Inner: Slice, const N: usize>: Copy {
+    fn live(&self) -> usize;
+    fn idle(&self) -> Inner::Output;
+    fn event(&self, slot: usize) -> Inner::Event;
+    fn slot_cx(&self, slot: usize) -> Inner::Context<'_>;
+}
+
+/// Indexed zoom over a fixed entity array: run `Inner` once per live slot against a per-slot event
+/// and context (from the `Provider`), collecting `Inner::Output` into a fixed array. Snapshot vs
+/// live is decided by what the provider carries: a Copy snapshot array = simultaneous (Fsm);
+/// re-derived per slot = port priority. `Event = ()` -- per-slot events come through the provider,
+/// so `Each` stays Then-compatible.
+pub struct Each<Inner, Provider, const N: usize>(PhantomData<(Inner, Provider)>);
+
+impl<Inner, Provider, const N: usize> Slice for Each<Inner, Provider, N>
+where
+    Inner: Slice,
+    Inner::Output: Copy,
+    Provider: EachCx<Inner, N>,
+{
+    type Context<'a> = Provider;
+    type State = [Inner::State; N];
+    type Event = ();
+    type Output = [Inner::Output; N];
+    type Effect = Inner::Effect;
+    #[inline(always)]
+    fn reduce(
+        st: &mut Self::State,
+        _ev: Self::Event,
+        cx: Self::Context<'_>,
+        fx: &mut impl FnMut(Self::Effect),
+    ) -> Self::Output {
+        let live = cx.live();
+        let mut out = [cx.idle(); N];
+        for slot in 0..live {
+            out[slot] = Inner::reduce(&mut st[slot], cx.event(slot), cx.slot_cx(slot), fx);
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +339,40 @@ mod tests {
                 ev * *cx.bias
             }
         }
+    }
+
+    // Each: run Inner over live slots, idle-fill the rest, collect into a fixed array.
+    #[derive(Copy, Clone)]
+    struct SumProvider<'a> {
+        addends: &'a [i32; 3],
+        live: usize,
+    }
+    impl<'a> EachCx<AddOne, 3> for SumProvider<'a> {
+        fn live(&self) -> usize {
+            self.live
+        }
+        fn idle(&self) -> i32 {
+            0
+        }
+        fn event(&self, slot: usize) -> i32 {
+            self.addends[slot]
+        }
+        fn slot_cx(&self, _slot: usize) {}
+    }
+
+    #[test]
+    fn each_runs_live_slots_idles_the_rest_and_is_zero_sized() {
+        assert_eq!(core::mem::size_of::<Each<AddOne, SumProvider, 3>>(), 0);
+        let addends = [1, 2, 3];
+        let mut st = [10, 20, 30];
+        let cx = SumProvider {
+            addends: &addends,
+            live: 2,
+        };
+        let out =
+            <Each<AddOne, SumProvider, 3>>::reduce(&mut st, (), cx, &mut |e: Never| match e {});
+        assert_eq!(st, [11, 22, 30]); // slot 2 (dormant) untouched
+        assert_eq!(out, [12, 23, 0]); // slot 2 gets idle()
     }
 
     #[test]

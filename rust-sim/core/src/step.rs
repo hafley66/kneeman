@@ -16,15 +16,16 @@
 //! | Combat | live, ordered pairs (port prio)  | `pair_mut` mutation mid-pass is the mechanic |
 //! | Items  | reads + writes on shared arrays  | descriptor channel arrives in Phase C      |
 
+use crate::fighters::{FighterCx, FighterSlice};
+use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
+use crate::slice::{Each, EachCx, Slice};
+use crate::{items, slice, stage, station};
 use crate::{
     apply_act, attack_for, booster_blast, charge_mult, hitbox_center, hurtbox, ink_blast_zone,
     ink_hits_fighters, pair_mut, push_fx, resolve_clank, resolve_combat, resolve_grab,
-    steer_from_riders, Act, FxKind, InputFrame, SimState, Tune, Vector2, ZoneMode, ZoneRect,
-    MAX_PLAYERS,
+    steer_from_riders, Act, FxKind, InkPath, InputFrame, Item, SimState, Tune, Vector2, ZoneMode,
+    ZoneRect, MAX_DRAWN, MAX_ITEMS, MAX_PLAYERS,
 };
-use crate::fighters::{FighterCx, FighterSlice};
-use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
-use crate::{items, slice, stage, station};
 
 /// Shared per-tick context for every step phase: the frame's inputs and the match tune.
 /// Per-fighter tune rows and the ink/hurtbox snapshots are rebuilt as phase locals.
@@ -36,6 +37,43 @@ pub struct StepCx<'a> {
 
 /// One frame's emitted actions, produced by `Fsm` and consumed by `Actuate` (the Output channel).
 pub type Acts = [Act; MAX_PLAYERS];
+
+/// `Fsm`'s frame-start snapshots, packaged as an `EachCx` provider so the per-slot loop lives in
+/// `Each::reduce`. Every field is a snapshot taken before any fighter is advanced, so slot order
+/// cannot leak into a result (the "simultaneous" semantics recorded in the module table).
+#[derive(Copy, Clone)]
+struct FsmEachCx<'a> {
+    inputs: &'a [&'a InputFrame],
+    tunes: &'a [Tune; MAX_PLAYERS],
+    items: &'a [Item; MAX_ITEMS],
+    paths: &'a [InkPath; MAX_DRAWN],
+    bodies: &'a [Option<(Vector2, f32)>; MAX_PLAYERS],
+    zone: Option<ZoneRect>,
+    live: usize,
+}
+
+impl<'a> EachCx<FighterSlice, MAX_PLAYERS> for FsmEachCx<'a> {
+    fn live(&self) -> usize {
+        self.live
+    }
+    fn idle(&self) -> Act {
+        Act::None // dormant slots (>= live); no downstream phase reads them
+    }
+    fn event(&self, slot: usize) -> InputFrame {
+        *self.inputs[slot]
+    }
+    fn slot_cx(&self, slot: usize) -> FighterCx<'_> {
+        let mut foes = *self.bodies;
+        foes[slot] = None; // you can't footstool yourself
+        FighterCx {
+            items: self.items,
+            paths: self.paths,
+            foes,
+            tune: &self.tunes[slot],
+            zone: self.zone,
+        }
+    }
+}
 
 slice! {
     /// Tick: advance the frame counter, drive the mover, maybe spawn an item, steer the ship.
@@ -78,6 +116,7 @@ slice! {
             // Phase 1: the input is never mutated. All FSMs run BEFORE any actuation so no fighter's
             // advance sees another's already-applied effect (preserves the old two-then-two ordering).
             let paths = n.paths; // ink is fixed for the frame (it mutates last, in update_paths); snapshot to collide
+            let items = n.items; // read-only snapshot so the FSM decides pickup-vs-jab without borrowing
                                  // frame-start hurtbox snapshot (footstool targets); guarded bodies are already excluded
                                  // so the FSM never converts a jump into a footstool on an intangible foe.
             // The frame's effective FIGHTER blast rect, resolved once from this ink snapshot so every
@@ -96,21 +135,24 @@ slice! {
                     bodies[p] = Some(hurtbox(f));
                 }
             }
-            let mut acts = [Act::None; MAX_PLAYERS];
-            for p in 0..np {
-                let items = n.items; // read-only snapshot so the FSM decides pickup-vs-jab without borrowing
-                let mut foes = bodies;
-                foes[p] = None; // you can't footstool yourself
-                let fcx = FighterCx {
-                    items: &items,
-                    paths: &paths,
-                    foes,
-                    tune: &tunes[p],
-                    zone,
-                };
-                acts[p] = FighterSlice::reduce(&mut n.fighters[p], *inputs[p], fcx, fx);
-            }
-            acts
+            // The per-fighter loop now lives in `Each::reduce`: run `FighterSlice` once per live slot
+            // against the snapshot provider, collect the `Acts`. Simultaneous semantics -- every slot
+            // sees the same frame-start `bodies`/`items`/`paths`, self slot `None`d per slot.
+            let each_cx = FsmEachCx {
+                inputs,
+                tunes: &tunes,
+                items: &items,
+                paths: &paths,
+                bodies: &bodies,
+                zone,
+                live: np,
+            };
+            <Each<FighterSlice, FsmEachCx<'_>, MAX_PLAYERS> as Slice>::reduce(
+                &mut n.fighters,
+                (),
+                each_cx,
+                fx,
+            )
         }
     }
 }
