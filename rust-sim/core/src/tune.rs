@@ -365,10 +365,11 @@ impl Default for MatchTune {
     }
 }
 
-/// Roster length: the built-in character rows a match config carries (frog/zombie pair today).
-/// `char_id` indexes it, clamped. Kept small so the roster stays cheap in the handshake payload;
-/// grows when tier-1 file loading lands (plans/mod-api.md).
-pub const ROSTER_N: usize = 2;
+/// Roster length: the built-in character rows a match config carries (Knee Man, Falcon, Lucas
+/// today -- plans/swordsman-lucas.md row 7 bumped this 2 -> 3). `char_id` indexes it, clamped.
+/// Kept small so the roster stays cheap in the handshake payload; grows when tier-1 file loading
+/// lands (plans/mod-api.md).
+pub const ROSTER_N: usize = 3;
 
 /// The per-character mod rows a `Tune` carries. Both peers verify identical rosters over the
 /// handshake hash (plans/mod-api.md): a mod that changes a `CharSpec` changes this.
