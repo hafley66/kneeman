@@ -1,0 +1,274 @@
+//! The step pipeline as a `Then` chain of ZST phases (plans/core-rx-refactor.md section 2).
+//! `step()`'s old inline comment blocks (lib.rs:186-332) become seven `Slice` impls composed
+//! by the tuple macro: order is now a type, and a misordered pipeline fails to compile
+//! (the adjacent `Output = Event` constraint). Every phase is a ZST; `Step` is a ZST.
+//!
+//! Pure refactor: bodies moved verbatim from the lib.rs line ranges named on each phase.
+//! The only transcription change is `s.fighters[p].char_id` -> `n.fighters[p].char_id` when
+//! rebuilding the per-fighter `tunes` snapshot inside a phase: `char_id` is written only at
+//! spawn and preserved across respawn (fighter.rs:332), so it is frame-stable and the two
+//! reads are bit-identical. Recomputed per phase because the snapshot is a local, not shared.
+//!
+//! Per-phase iteration semantics (recorded for Phase B):
+//! | phase  | semantics                        | why                                        |
+//! |--------|----------------------------------|--------------------------------------------|
+//! | Fsm    | snapshot (simultaneous)          | `bodies` copy, foes self-`None`            |
+//! | Combat | live, ordered pairs (port prio)  | `pair_mut` mutation mid-pass is the mechanic |
+//! | Items  | reads + writes on shared arrays  | descriptor channel arrives in Phase C      |
+
+use crate::{
+    apply_act, attack_for, booster_blast, charge_mult, hitbox_center, hurtbox, ink_blast_zone,
+    ink_hits_fighters, pair_mut, push_fx, resolve_clank, resolve_combat, resolve_grab,
+    steer_from_riders, Act, FxKind, InputFrame, SimState, Tune, Vector2, ZoneMode, ZoneRect,
+    MAX_PLAYERS,
+};
+use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
+use crate::za_warudo::reduce_next_state;
+use crate::{items, slice, stage, station};
+
+/// Shared per-tick context for every step phase: the frame's inputs and the match tune.
+/// Per-fighter tune rows and the ink/hurtbox snapshots are rebuilt as phase locals.
+#[derive(Copy, Clone)]
+pub struct StepCx<'a> {
+    pub inputs: &'a [&'a InputFrame],
+    pub tune: &'a Tune,
+}
+
+/// One frame's emitted actions, produced by `Fsm` and consumed by `Actuate` (the Output channel).
+pub type Acts = [Act; MAX_PLAYERS];
+
+slice! {
+    /// Tick: advance the frame counter, drive the mover, maybe spawn an item, steer the ship.
+    /// lib.rs:188-204 (the `tunes`/snapshot lines move into `Fsm`).
+    pub Tick for SimState {
+        context: StepCx<'a>, event: (), output: (),
+        reduce(n, _ev, cx, _fx) {
+            let inputs = cx.inputs;
+            let t = cx.tune;
+            n.tick = n.tick.wrapping_add(1);
+            // The mover's body is a PURE function of the new tick, re-derived before anything reads
+            // terrain this frame (the ink snapshot below, every Soup::collect). Never integrated, so
+            // rollback re-simulation can't drift it.
+            stage::fixtures::drive_mover(n);
+            maybe_spawn_item(n, t);
+            let np = (n.active as usize).min(inputs.len());
+            // helm: who's piloting the parked ship this frame (c-stick aims, attack thrusts -- only the
+            // fighter SEATED at the station, `Fighter.station >= 0`; plans/lovers-ship.md "v3
+            // simplification"). Runs before the FSM phase so the exhaust below sees this frame's steering.
+            steer_from_riders(n, np, inputs);
+        }
+    }
+}
+
+slice! {
+    /// Fsm: each fighter's FSM scans its raw input and emits a pure "next action" (Act).
+    /// All FSMs run before any actuation (frame-start snapshots). lib.rs:197,209,216-242.
+    pub Fsm for SimState {
+        context: StepCx<'a>, event: (), output: Acts,
+        reduce(n, _ev, cx, _fx) {
+            let inputs = cx.inputs;
+            let t = cx.tune;
+            // Per-fighter view of the config: physics + moveset resolve through each fighter's `char_id`
+            // (its `CharSpec` roster row); the match knobs are shared. `char_id` is sim state and can only
+            // change on respawn (which preserves it), so a frame-start snapshot stays valid all frame. With
+            // every fighter on the same row this array is `t` repeated -- the old single-`Tune` behavior.
+            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
+            let np = (n.active as usize).min(inputs.len());
+
+            // Phase 1: the input is never mutated. All FSMs run BEFORE any actuation so no fighter's
+            // advance sees another's already-applied effect (preserves the old two-then-two ordering).
+            let paths = n.paths; // ink is fixed for the frame (it mutates last, in update_paths); snapshot to collide
+                                 // frame-start hurtbox snapshot (footstool targets); guarded bodies are already excluded
+                                 // so the FSM never converts a jump into a footstool on an intangible foe.
+            // The frame's effective FIGHTER blast rect, resolved once from this ink snapshot so every
+            // fighter's KO check this tick sees the same rect. `None` is `ZoneMode::Off` (fighters never
+            // KO at the edges). Items are UNAFFECTED by `zone_mode` -- they always despawn off the static
+            // `out_of_bounds` frame (item.rs's despawn sites), never this rect.
+            let zone: Option<ZoneRect> = match t.zone_mode {
+                ZoneMode::Off => None,
+                ZoneMode::Static => Some(ZoneRect::STATIC),
+                ZoneMode::InkExtends => Some(ZoneRect::extended(ink_blast_zone(&paths))),
+            };
+            let mut bodies = [None; MAX_PLAYERS];
+            for p in 0..np {
+                let f = &n.fighters[p];
+                if f.invuln == 0 && !f.intangible {
+                    bodies[p] = Some(hurtbox(f));
+                }
+            }
+            let mut acts = [Act::None; MAX_PLAYERS];
+            for p in 0..np {
+                let items = n.items; // read-only snapshot so the FSM decides pickup-vs-jab without borrowing
+                let mut foes = bodies;
+                foes[p] = None; // you can't footstool yourself
+                acts[p] = reduce_next_state(
+                    &mut n.fighters[p],
+                    &items,
+                    &paths,
+                    &foes,
+                    inputs[p],
+                    &tunes[p],
+                    zone,
+                );
+            }
+            acts
+        }
+    }
+}
+
+slice! {
+    /// Actuate: actuate in handle order (spawns bolts / drops / picks up on the shared item array).
+    /// Only `Fsm` produces `Acts`, so composing `Actuate` before `Fsm` is ill-typed. lib.rs:244-246.
+    pub Actuate for SimState {
+        context: StepCx<'a>, event: Acts, output: (),
+        reduce(n, acts, cx, _fx) {
+            let inputs = cx.inputs;
+            let t = cx.tune;
+            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
+            let np = (n.active as usize).min(inputs.len());
+            // Phase 2: actuate in handle order.
+            for p in 0..np {
+                apply_act(n, p, acts[p], &tunes[p]);
+            }
+        }
+    }
+}
+
+slice! {
+    /// StrikeInk: melee hitboxes sweep the drawn strokes on their first active frame, then clank.
+    /// lib.rs:247-283.
+    pub StrikeInk for SimState {
+        context: StepCx<'a>, event: (), output: (),
+        reduce(n, _ev, cx, _fx) {
+            let inputs = cx.inputs;
+            let t = cx.tune;
+            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
+            let np = (n.active as usize).min(inputs.len());
+            // Melee strikes ink: each hitbox sweeps the drawn strokes ON ITS FIRST ACTIVE FRAME only —
+            // ink has no per-victim re-hit grid, so the start frame is the one-hit-per-box-per-swing gate.
+            // Runs before the fighter pass so this tick's fresh hitlag can't freeze `frame` at `start`
+            // and re-trigger; a fighter mid-hitlag from an earlier hit is skipped outright.
+            for p in 0..np {
+                let f = n.fighters[p];
+                if f.hitlag > 0 {
+                    continue;
+                }
+                let Some(atk) = attack_for(&tunes[p], f.state) else {
+                    continue;
+                };
+                for hb in atk.live_boxes() {
+                    if f.frame != hb.start {
+                        continue;
+                    }
+                    let (hc, hr) = hitbox_center(&f, hb);
+                    stage::strike_ink(
+                        &mut n.paths,
+                        hc,
+                        hr,
+                        hb,
+                        hb.damage * charge_mult(&f, &tunes[p]),
+                        f.facing,
+                        &tunes[p],
+                    );
+                }
+            }
+            // Clank: two live non-transcendent hitboxes meeting cancels moves before any hit resolves.
+            // Within `clank_diff` % both rebound; past it only the weaker move does (the stronger one's
+            // box stays live for the combat pass below). Aerials/projectiles author `transcendent`
+            // boxes, so only grounded melee trades — the Melee priority rule.
+            for a in 0..np {
+                for b in (a + 1)..np {
+                    resolve_clank(n, a, b, &tunes[a], &tunes[b]);
+                }
+            }
+        }
+    }
+}
+
+slice! {
+    /// Combat: pairwise combat + grabs over every ordered (attacker, victim) pair, then item
+    /// strikes and the booster blast. Live ordered-pair mutation (port priority). lib.rs:284-316.
+    pub Combat for SimState {
+        context: StepCx<'a>, event: (), output: (),
+        reduce(n, _ev, cx, _fx) {
+            let inputs = cx.inputs;
+            let t = cx.tune;
+            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
+            let np = (n.active as usize).min(inputs.len());
+            // Phase 3: pairwise combat + grabs over every ordered (attacker, victim) pair. The victim's
+            // stick this frame feeds trajectory DI, so each call passes the defender's aim. `pair_mut`
+            // borrows the two distinct fighters at once (generalizes the old hand split).
+            for a in 0..np {
+                for b in 0..np {
+                    if a == b {
+                        continue;
+                    }
+                    let aim_b = Vector2::new(inputs[b].dir, inputs[b].aim_y);
+                    let (fa, fb) = pair_mut(&mut n.fighters, a, b);
+                    resolve_combat(fa, b, fb, aim_b, &tunes[a], &tunes[b]); // a attacks b (victim b DIs)
+                }
+            }
+            // Items are strikeable bodies (Strikeable, plans/trait-math.md): after fighter-vs-fighter
+            // combat, live hitboxes chip item hp + knock items back; a 0-hp item despawns.
+            items::hurt::item_strikes(n, np, &tunes);
+            for a in 0..np {
+                for b in 0..np {
+                    if a == b {
+                        continue;
+                    }
+                    // a grabs b: the grab kit + pummel + throw are the grabber's character. A Falcon up-B
+                    // command grab returns the explosion position on its boom frame; paint the fireball there.
+                    let boom = {
+                        let (fa, fb) = pair_mut(&mut n.fighters, a, b);
+                        resolve_grab(fa, fb, a as i8, b as i8, inputs[a], inputs[b], &tunes[a])
+                    };
+                    if let Some(pos) = boom {
+                        push_fx(n, FxKind::Fire, pos); // dedicated cheesy fireball draw
+                    }
+                }
+            }
+            booster_blast(n, t); // the ship's engine exhaust is a knockback volume
+        }
+    }
+}
+
+slice! {
+    /// Items: move bolts, follow held guns, resolve bolt hits. lib.rs:318.
+    pub Items for SimState {
+        context: StepCx<'a>, event: (), output: (),
+        reduce(n, _ev, cx, _fx) {
+            let t = cx.tune;
+            update_items(n, t);
+        }
+    }
+}
+
+slice! {
+    /// Ink: integrate traveling ink, billiard impulses, repin mounts, ink hazards, prune, lay/extend.
+    /// lib.rs:319-330.
+    pub Ink for SimState {
+        context: StepCx<'a>, event: (), output: (),
+        reduce(n, _ev, cx, _fx) {
+            let inputs = cx.inputs;
+            let t = cx.tune;
+            let np = (n.active as usize).min(inputs.len());
+            let snap = n.paths; // frame-start ink snapshot: traveling paths stack onto STILL ink as-of-now
+            for i in 0..stage::MAX_DRAWN {
+                let mut p = n.paths[i];
+                stage::integrate_ink(&mut p, &snap, i, t); // traveling ink arcs + settles/stacks (locks)
+                n.paths[i] = p;
+            }
+            stage::resolve_ink_billiard(n, t); // traveling↔ink impulse: momentum, spin, the un-lock chain
+            station::repin_mounted(n); // hull pos/rot final: mounted consoles follow the flying ship
+            ink_hits_items(n, t); // flying ink pops bombs, ricochets bolts, shoves ground items
+            ink_hits_fighters(n, np, t); // a flying piece is a live hazard — its maker included
+            stage::prune_outside(n); // still ink that settled outside the blast zone dies
+            stage::update_paths(n, inputs, t); // lay/extend/finalize drawn ink, decay old nodes
+        }
+    }
+}
+
+/// The whole step, order-as-type. Composing these in any other order fails to compile
+/// (the adjacent `Output = Event` constraint the tuple macro preserves).
+pub type Step = (Tick, Fsm, Actuate, StrikeInk, Combat, Items, Ink);
+const _: () = assert!(core::mem::size_of::<Step>() == 0);
