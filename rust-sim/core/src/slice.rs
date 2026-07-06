@@ -82,6 +82,47 @@ where
     }
 }
 
+/// Structural focus: a static lens from `Outer` onto one of its fields. Struct-field paths are
+/// ZST lenses (`Self: Copy` with no payload); rust-signals-kit.md S4's collection paths relax
+/// this to a Copy lens carrying an index, so the bound stays `Copy`, not `size_of == 0`.
+pub trait Lens<Outer, Inner>: Copy {
+    fn get(outer: &Outer) -> &Inner;
+    fn get_mut(outer: &mut Outer) -> &mut Inner;
+}
+
+/// Run `Inner` against a sub-state of a larger `Outer`, focused by a static `Lens`: a reducer
+/// written against `Inner::State` composes into a pipeline over `Outer` without the reducer ever
+/// knowing where its state lives. `Zoom` itself carries no data -- the lens is the only thing
+/// that does -- so it stays a ZST regardless of how deep `Outer` is. Convergence point named in
+/// plans/core-rx-refactor.md section 6: the generated `tune_paths::lens::*` ZSTs (kit S4's
+/// dl-codegen track) and this combinator are two consumers of the same `Lens` shape.
+///
+/// `Outer` is a third type parameter (not the plan sketch's two) -- `Lens<Outer, Inner::State>`
+/// alone leaves `Outer` unconstrained by the impl (E0207: nothing else in `Zoom<LensZ, Inner>`
+/// mentions it), the same reason `Each` already carries three (`Inner, Provider, const N`).
+pub struct Zoom<LensZ, Inner, Outer>(PhantomData<(LensZ, Inner, Outer)>);
+
+impl<LensZ, Inner, Outer> Slice for Zoom<LensZ, Inner, Outer>
+where
+    Inner: Slice,
+    LensZ: Lens<Outer, Inner::State>,
+{
+    type Context<'a> = Inner::Context<'a>;
+    type State = Outer;
+    type Event = Inner::Event;
+    type Output = Inner::Output;
+    type Effect = Inner::Effect;
+    #[inline(always)]
+    fn reduce(
+        st: &mut Self::State,
+        ev: Self::Event,
+        cx: Self::Context<'_>,
+        fx: &mut impl FnMut(Self::Effect),
+    ) -> Self::Output {
+        Inner::reduce(LensZ::get_mut(st), ev, cx, fx)
+    }
+}
+
 /// createSlice-equivalent: declare a ZST phase plus its `impl Slice` and the size assert
 /// in one block. `effect` omitted defaults to `Never` (a pure slice). Mirrors the trait's
 /// GAT `Context<'a>`, so a context type carries its own lifetime, e.g. `context: StepCx<'a>`.
@@ -385,5 +426,35 @@ mod tests {
         let out = <(AddBias, MulBias)>::reduce(&mut st, 5, cx, &mut |e: Never| match e {});
         assert_eq!(st, 34); // (10 + (2+5)) * 2
         assert_eq!(out, 34); // 17 * 2
+    }
+
+    // Zoom: a reducer written against a leaf field (AddOne, State = i32) composes into a
+    // pipeline over a struct that HOLDS that field, via a static Lens. The sibling field
+    // (`b`) must stay untouched -- proof the lens actually confines the write.
+    #[derive(Copy, Clone, Debug, PartialEq)]
+    struct Pair {
+        a: i32,
+        b: i32,
+    }
+
+    #[derive(Copy, Clone)]
+    struct FieldA;
+    impl Lens<Pair, i32> for FieldA {
+        fn get(outer: &Pair) -> &i32 {
+            &outer.a
+        }
+        fn get_mut(outer: &mut Pair) -> &mut i32 {
+            &mut outer.a
+        }
+    }
+
+    #[test]
+    fn zoom_reduces_over_the_focused_field_and_is_zero_sized() {
+        assert_eq!(core::mem::size_of::<Zoom<FieldA, AddOne, Pair>>(), 0);
+        assert_eq!(FieldA::get(&Pair { a: 10, b: 99 }), &10);
+        let mut st = Pair { a: 10, b: 99 };
+        let out = <Zoom<FieldA, AddOne, Pair>>::reduce(&mut st, 5, (), &mut |e: Never| match e {});
+        assert_eq!(st, Pair { a: 15, b: 99 }); // AddOne's state is st+ev; `b` untouched
+        assert_eq!(out, 16); // AddOne's output is (st+ev)+1
     }
 }

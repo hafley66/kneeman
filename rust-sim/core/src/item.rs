@@ -9,9 +9,10 @@ use crate::items::act::{ItemAct, ItemActs, StrikeFollow};
 use crate::items::{behavior, floor};
 use crate::zone::item_zone_exempt;
 use crate::{
-    airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
-    CharState, Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind, Tune, Vector2, DT,
-    FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETRIS_CELL, TETROMINO_SHAPES,
+    airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, roll_rng, strike_ink,
+    tetromino_path, CharState, Fighter, FxKind, Hitbox, SimState, StrokeId, ThrowDir, ToolKind,
+    Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_ITEMS, MAX_PLAYERS, TETRIS_CELL,
+    TETROMINO_SHAPES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -324,15 +325,6 @@ pub(crate) const PICKUP_VERT_TOL: f32 = 200.0;
 /// still damage sails past an open hand -- only a near-center arrival is snatchable.
 pub(crate) const CATCH_R_SCALE: f32 = 0.6;
 
-/// Deterministic LCG step (same constants as the SyncTest's generator). Advances `state` and
-/// returns the high bits. Pure + integer, so both peers stay in lockstep.
-pub(crate) fn next_rng(state: &mut u64) -> u64 {
-    *state = state
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    *state >> 33
-}
-
 /// Every `item_spawn_interval` ticks, drop a weighted-random item into a free slot. Position is
 /// chosen from the LCG so it is identical on both peers.
 pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
@@ -370,7 +362,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
     if total <= 0.0 {
         return;
     }
-    let roll = (next_rng(&mut n.rng) % 100_000) as f32 / 100_000.0 * total;
+    let roll = (roll_rng(n) % 100_000) as f32 / 100_000.0 * total;
     let mut acc = 0.0;
     let mut kind = table[0].0;
     for &(k, w) in &table {
@@ -383,7 +375,7 @@ pub(crate) fn maybe_spawn_item(n: &mut SimState, t: &Tune) {
     let gas = fresh_gas(kind, t);
 
     let span = (FLOOR_RIGHT - FLOOR_LEFT - 120.0).max(0.0);
-    let frac = (next_rng(&mut n.rng) % 1000) as f32 / 1000.0;
+    let frac = (roll_rng(n) % 1000) as f32 / 1000.0;
     let x = FLOOR_LEFT + 60.0 + frac * span;
     n.items[slot] = Item {
         kind,
@@ -553,7 +545,7 @@ pub(crate) fn fire_gun(
             // the classic up-and-forward. Birth spin toward travel = the tumbling ball. Shape
             // rolls off the sim's LCG so both peers lob the same piece. Spawn a bit above the
             // muzzle so a tall piece's bottom edge starts clear of the floor it must cross.
-            let shape = (next_rng(&mut n.rng) % TETROMINO_SHAPES as u64) as u8;
+            let shape = (roll_rng(n) % TETROMINO_SHAPES as u64) as u8;
             let vel = (dir * 0.8 + Vector2::new(0.0, -1.0)) * cfg.speed * DT;
             let at = muzzle + Vector2::new(0.0, -40.0);
             let mut p = tetromino_path(shape, at, vel, props, idx as i8, n.tick);

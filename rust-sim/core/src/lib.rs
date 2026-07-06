@@ -31,6 +31,8 @@ pub mod physics; // kinematics: DI, drift, dodge, ledge snap, math helpers
 pub(crate) use physics::*; // all crate-internal helpers; nothing here is part of the public API
 pub mod item; // items + projectiles: pickups, bolts/bombs, spawning, projectile resolution
 pub use item::*;
+mod rng; // the sim's one LCG step + its Zoom wiring onto SimState.rng (core-rx-refactor.md row 10)
+pub(crate) use rng::roll_rng;
 pub mod ac; // the Armored Core overlay: badge-gated boost frame + decoupled arm weapons
 mod items; // per-kind item behavior (plans/mod-api.md Tier 0): sealed trait, one file per kind
 pub use items::cards::{ItemCard, MENU_ITEMS};

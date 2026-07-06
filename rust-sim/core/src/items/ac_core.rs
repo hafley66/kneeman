@@ -3,9 +3,9 @@
 //! that overlaps it (falling or resting) gets body-replaced, rolling the arm weapon off
 //! the sim LCG. Ghosts (i-framed/intangible) don't get drafted.
 
-use crate::item::{item_landing, next_rng, ITEM_R};
+use crate::item::{item_landing, ITEM_R};
 use crate::items::behavior::{Attach, ItemBehavior, ItemCx, ItemFx, ItemSpec};
-use crate::{geo, hurtbox, out_of_bounds, Badge, Item, Land, Vector2, DT};
+use crate::{geo, hurtbox, out_of_bounds, roll_rng, Badge, Item, Land, Vector2, DT};
 
 pub(crate) struct AcCoreKind;
 
@@ -50,7 +50,7 @@ impl ItemBehavior for AcCoreKind {
             }
             let (bc, br) = hurtbox(f);
             if geo::circles_touch(p, ITEM_R + 6.0, bc, br) {
-                let roll = (next_rng(&mut cx.n.rng) % crate::ac::ARM_WEAPONS as u64) as u8;
+                let roll = (roll_rng(cx.n) % crate::ac::ARM_WEAPONS as u64) as u8;
                 return (
                     Item::EMPTY,
                     ItemFx::Attach {

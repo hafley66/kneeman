@@ -559,6 +559,48 @@ edges only.
 
 ## 15. Row status changelog (newest first)
 
+- **2026-07-06, row 10 commit 2 (Zoom + its first real consumer).** `Zoom<LensZ, Inner,
+  Outer>` lands in `slice.rs`, mirroring the `Each`/`Then` doc + test shape. Section 6's
+  sketch (`Zoom<LensZ, Inner>`, two type params) does not compile as written -- `Outer`
+  only appears in the `where LensZ: Lens<Outer, ..>` bound, not in the struct itself, so
+  rustc rejects it as unconstrained (E0207); `Zoom` needed a third type parameter
+  (`PhantomData<(LensZ, Inner, Outer)>`), same reason `Each` already carries three
+  (`Inner, Provider, const N`). The `Lens<Outer, Inner>` trait lands exactly as sketched
+  (associated functions, no `self` -- lens types are ZSTs). Unit test
+  `zoom_reduces_over_the_focused_field_and_is_zero_sized` reuses the existing `AddOne`
+  fixture against a two-field `Pair` struct, proving the sibling field stays untouched
+  (the lens actually confines the write) and the size assert holds.
+  First real consumer: NOT the sketched TunePath-routed write -- `TunePath::set` already
+  takes `&mut Tune` directly (it has no need to Zoom INTO Tune), and Zoom's `LensZ` is a
+  compile-time-static single field, which doesn't fit dispatching across a runtime
+  `TunePath` enum's 117 arms; using Zoom there would just mean 117 hand-written arms
+  picking a lens, strictly more code than the existing `TunePath::set` match. Picked the
+  "simpler existing sub-reducer" escape hatch instead: `SimState.rng`'s LCG step
+  (`item.rs`'s `next_rng(state: &mut u64)`, already the honest minimal sub-state
+  function -- pure, already isolated to `&mut u64`, already called from three real
+  sites). Reshaped as `NextRng: Slice<State = u64>`, focused onto `SimState` via a hand-
+  written `RngLens: Lens<SimState, u64>` (the `SimState` fields aren't a `dl`-elected
+  struct, so no generated lens exists for it the way `tune_paths::lens::*` exists for
+  `Tune` -- both are the same `Lens` shape regardless), composed as
+  `Zoom<RngLens, NextRng, SimState>`. All three original `next_rng(&mut n.rng)` call
+  sites (two in `item.rs`, one in `items/ac_core.rs`, found via a crate-wide grep after
+  the first build caught the second file) now go through a `roll_rng(n: &mut SimState)`
+  wrapper instead, so the composition is load-bearing, not a parallel unused path.
+  Extracted the whole Zoom/Lens/LCG bundle into a new `core/src/rng.rs` (not left in
+  `item.rs`, which the addition would have pushed to 1129 lines against its pinned R5
+  budget cap of 1120 in `.dl/lint-file-budget.dl`) -- `rng.rs` also dodges an unrelated
+  `.dl/slice-zst.dl` regex gotcha found live: `size_of::<Zoom<RngLens, NextRng,
+  SimState>>() == 0` has two consecutive closing `>` at the end (the inner `Zoom<...>`'s
+  own close, then the outer `size_of::<...>`'s), and the rail's `size_of::<[^>]*>` regex
+  stops at the FIRST `>`, so it never matches through a directly-nested generic --
+  worked around with a named alias (`type ZoomRng = Zoom<..>;` then
+  `size_of::<ZoomRng>()`, no nested brackets) rather than special-casing the rail.
+  `dl --check` exit 0, full `cargo test -p smash_core -p smash_net` green (294 core
+  tests, including the new Zoom unit test and the three `rng.rs`-routed sites exercised
+  by the existing item-spawn/AcCore-attach suites), 4p SyncTest green (rng's call sites
+  run inside `step()`). The pre-existing single-player `synctest_runs_deterministic`
+  wall-tech failure is untouched (this commit never goes near body/mod.rs or physics.rs).
+
 - **2026-07-06, row 10 commit 1 (Tune paths via dl-codegen).** Section 6/8's "Paths"
   surface lands as the `dl`-generated track, NOT `#[derive(Paths)]` -- the plan text's
   "derive" is superseded: `dl` reads source + the type graph rather than expanding a
