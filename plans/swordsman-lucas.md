@@ -11,6 +11,21 @@ Companions: `plans/mod-api.md` (tier 1 = CharSpec as the mod unit),
 `plans/turnkey-extension.md` (C1 landed, this is C2 grown to two),
 `plans/core-rx-refactor.md` (the factorings under test).
 
+> STATUS (2026-07-06, late): **READY TO EXECUTE — measurement done, sprawl cleared.** The row-3
+> measurement ran this session (Lucas sprawl, commit b8c64c8): the SpecialKind-verb model HELD, the
+> item→fighter write wall HELD. The sprawl it found was NOT in the verbs — it was (a) ItemSpec-as-
+> literal-struct [NOW FIXED: converted to a trait-with-defaults, e6de477], (b) the file-budget ratchet
+> [known friction, budget an extraction per row], (c) the FSM can't observe item liveness [NOW DECIDED:
+> it's the `meter` `reader: another-entity` axis, move-language.md — Thunder's stance exit is a
+> cross-entity meter read, not a timeout]. So the two design blockers are gone; execute the rows.
+>
+> LUCAS SPECIFICS (directed 2026-07-06): Lucas uses `GuardResponse::Armor` (super-armor), NOT `Convert`
+> (Convert is the swordsman's counter — Lucas has no counter). His "tether" grab is just a `Grab`-role
+> `Hitbox` with large reach (`off`/`r`), pure row-7 data, no new mechanic. OPEN: his down-B pairs Absorb
+> (row 6) with a gravity/fall effect not yet in the plan — pin that when authoring his down-B (likely a
+> per-move gravity override = the `mode` scalar, move-language.md). His up-B bolt also interacts with
+> stage/ink surfaces — that's the collision `mask`/`gate` (bolt vs ink), authored filter data.
+>
 > STALE REFS (2026-07-06, post rows 8-10): three assumptions here are now outdated.
 > (1) §2/§3 reference `ItemFx` for Lucas's PKT2 bolt-touch — the `ItemAct` channel has
 > LANDED (core-rx-refactor row 6), so use `ItemAct`, not `ItemFx`. (2) §4/§8 reference
