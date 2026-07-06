@@ -7,28 +7,22 @@
 //! (gravity, stacking, settle, bake into standable/strikeable terrain) is the SAME
 //! `integrate_ink` path the arc shot rides in `stage/mod.rs` -- nothing here duplicates it.
 
-use crate::items::behavior::{Attach, ItemBehavior, ItemSpec};
-use crate::{Land, TETROMINO_SHAPES};
+use crate::items::behavior::{Attach, ItemBehavior};
+use crate::TETROMINO_SHAPES;
 
 pub(crate) struct TetrisDropperKind;
 
+// Identical classifier row to TetrisGunKind: TetrisDropper is the same held tool (counts
+// toward the pickup cap, follows the hand, drops like a gun) -- only the fire-time trajectory
+// differs, in item.rs's fire_gun. `despawn_when_spent`/`catchable` stay the trait default
+// (false): a spent gun vanishes instantly in `fire_gun` (no idle unload), and a flying
+// tetromino tool reads awkward to snatch, same read as the arc gun (tetris_gun.rs).
 impl ItemBehavior for TetrisDropperKind {
-    fn spec(&self) -> ItemSpec {
-        // identical to TetrisGunKind's row: TetrisDropper is the same held tool (counts toward
-        // the pickup cap, follows the hand, drops like a gun) -- only the fire-time trajectory
-        // differs, in item.rs's fire_gun.
-        ItemSpec {
-            gravity: true,
-            land: Land::Settle,
-            aims: true,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: false,
-            attach: Attach::Hand,
-            despawn_when_spent: false, // a spent gun vanishes instantly in `fire_gun`, no idle unload
-            catchable: false, // same read as the arc gun: a flying tetromino tool is awkward to snatch
-        }
+    fn aims(&self) -> bool {
+        true
+    }
+    fn attach(&self) -> Attach {
+        Attach::Hand
     }
 }
 

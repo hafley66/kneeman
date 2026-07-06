@@ -4,25 +4,20 @@
 //! pops an explosion fx on a fighter connect.
 
 use crate::combat::Aim;
-use crate::items::behavior::{straight_burn_tick, Attach, ItemBehavior, ItemCx, ItemFx, ItemSpec};
+use crate::items::behavior::{straight_burn_tick, ItemBehavior, ItemCx, ItemFx};
 use crate::{FxKind, Item, Land};
 
 pub(crate) struct PlasmaBallKind;
 
 impl ItemBehavior for PlasmaBallKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: true,
-            attach: Attach::None,
-            despawn_when_spent: false,
-            catchable: false,
-        }
+    fn gravity(&self) -> bool {
+        false
+    }
+    fn land(&self) -> Land {
+        Land::Ignore
+    }
+    fn is_projectile(&self) -> bool {
+        true
     }
 
     fn on_tick(&self, it: Item, cx: &mut ItemCx) -> (Item, ItemFx) {

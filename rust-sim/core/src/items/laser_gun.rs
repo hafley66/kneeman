@@ -5,44 +5,37 @@
 //! `PlasmaBall`): dead-flat, weaker on auto-fire, fizzles past the stage's edge margin.
 
 use crate::combat::Aim;
-use crate::items::behavior::{straight_burn_tick, Attach, ItemBehavior, ItemCx, ItemFx, ItemSpec};
+use crate::items::behavior::{straight_burn_tick, Attach, ItemBehavior, ItemCx, ItemFx};
 use crate::{Item, Land};
 
 pub(crate) struct LaserGunKind;
 
 impl ItemBehavior for LaserGunKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: true,
-            land: Land::Settle,
-            aims: true,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: false,
-            attach: Attach::Hand,
-            despawn_when_spent: false,
-            catchable: true,
-        }
+    fn aims(&self) -> bool {
+        true
+    }
+    fn attach(&self) -> Attach {
+        Attach::Hand
+    }
+    fn catchable(&self) -> bool {
+        true
     }
 }
 
 pub(crate) struct LaserBoltKind;
 
 impl ItemBehavior for LaserBoltKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: true,
-            boom_on_hit: false,
-            is_projectile: true,
-            attach: Attach::None,
-            despawn_when_spent: false,
-            catchable: false,
-        }
+    fn gravity(&self) -> bool {
+        false
+    }
+    fn land(&self) -> Land {
+        Land::Ignore
+    }
+    fn ricochet(&self) -> bool {
+        true
+    }
+    fn is_projectile(&self) -> bool {
+        true
     }
 
     fn on_tick(&self, it: Item, cx: &mut ItemCx) -> (Item, ItemFx) {

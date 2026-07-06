@@ -1,11 +1,21 @@
 //! Sealed, crate-internal, statically dispatched item behavior (plans/mod-api.md Tier
-//! 0). This file holds the trait, the shared data row (`ItemSpec`), the tick context
-//! (`ItemCx`), the effect descriptors (`ItemFx`) that `update_items` (the ONE applier)
-//! turns into state, and the two generated dispatch matches (`spec_for`/`dispatch_tick`)
-//! that are the only shared merge points besides the `ItemKind` enum itself.
+//! 0). This file holds the trait -- its classifier methods DEFAULT, so a kind overrides
+//! only the bits it differs on (architecture-debt.md #6) -- the aggregate data row
+//! (`ItemSpec`) the trait's default `spec()` assembles from those classifiers, the tick
+//! context (`ItemCx`), the effect descriptors (`ItemFx`) that `update_items` (the ONE
+//! applier) turns into state, and the two generated dispatch matches (`spec_for`/
+//! `dispatch_tick`) that are the only shared merge points besides the `ItemKind` enum
+//! itself.
 //!
 //! Rollback constraints: every impl below is a ZST -- all state stays in the shared
 //! `Copy` `Item`; dispatch is a plain match (no dyn, no vtable in state).
+//!
+//! Trait-with-defaults, not a literal struct each kind builds: before this, a new
+//! cross-cutting classifier bit cost one struct-literal field per EXISTING kind (a
+//! measured `steered: bool` mechanically touched 13 files -- architecture-debt.md #6,
+//! O(existing kinds), forever). As default methods, a new bit is one new method with a
+//! default value; only the kinds that need something other than the default override it,
+//! so a future bit touches only ITS overriders, never the rest.
 
 use crate::body::Soup;
 use crate::combat::{Aim, Swing};
@@ -44,6 +54,11 @@ pub(crate) enum Attach {
 /// `update_items`'s generic held-tool/badge arms read it instead of matching literal
 /// kinds. (Panel-tunable numbers -- spawn weight, the hit row -- stay in `Tune`/
 /// `ItemConfig`, not duplicated here: this row is only what's truly static per kind.)
+///
+/// No kind builds this struct directly anymore -- it's the AGGREGATE `ItemBehavior`'s
+/// default `spec()` assembles from the classifier methods below. Multi-field readers
+/// (`item_logic`, `is_gun`/`is_pen`, item.rs) keep reading it as one value; a new kind
+/// only ever touches the individual classifier methods it overrides.
 pub(crate) struct ItemSpec {
     pub gravity: bool,
     pub land: Land,
@@ -103,7 +118,99 @@ pub(crate) struct ItemCx<'a> {
 /// of the sealed surface for the next kind that needs a narrower seam than "the whole
 /// tick", per mod-api.md's hook list; `#[allow(dead_code)]` until one is exercised.
 pub(crate) trait ItemBehavior {
-    fn spec(&self) -> ItemSpec;
+    /// Falls under `Tune.gravity` while airborne. Default true (9 of 14 kinds): override
+    /// `false` for a kind that flies dead-flat (the laser bolt, the plasma round) or never
+    /// falls at all (`None`/`Station`).
+    fn gravity(&self) -> bool {
+        true
+    }
+
+    /// What a floor/wall contact does to it. Default `Land::Settle` (8 of 14): a ground
+    /// pickup. Override `Land::Ignore` for a kind terrain never stops (bolts, the plasma
+    /// round, the two spec-only kinds) or `Land::Detonate` for one that blasts on any
+    /// floor (Bomb/Rocket).
+    fn land(&self) -> Land {
+        Land::Settle
+    }
+
+    /// C-stick aims this held weapon (arrow tell + directional fire); suppresses
+    /// c-attacks. Default false (9 of 14): override true for a held gun.
+    fn aims(&self) -> bool {
+        false
+    }
+
+    /// The attack button draws ink instead of firing (pen-style hold semantics). Default
+    /// false (12 of 14): InkGun/Pen override true.
+    fn draws(&self) -> bool {
+        false
+    }
+
+    /// Ink slam reflects it across the incident normal instead of shoving it. Default
+    /// false (13 of 14): only the laser bolt overrides true.
+    fn ricochet(&self) -> bool {
+        false
+    }
+
+    /// Ink slam detonates it on the spot. Default false (12 of 14): Bomb/Rocket override
+    /// true.
+    fn boom_on_hit(&self) -> bool {
+        false
+    }
+
+    /// A transient hit-effect, not a pickup: doesn't count toward the field's pickup cap
+    /// and can never be grabbed. Default false (10 of 14): Bomb/LaserBolt/PlasmaBall/
+    /// Rocket override true.
+    fn is_projectile(&self) -> bool {
+        false
+    }
+
+    /// How this kind attaches to a fighter, if at all. Default `Attach::None` (7 of 14):
+    /// override `Attach::Hand` for a held tool (the gun/pen family) or `Attach::Badge(_)`
+    /// for a touch-consumed passive mod.
+    fn attach(&self) -> Attach {
+        Attach::None
+    }
+
+    /// An idle, empty one unloads off the ground (a spent pen/ink-gun) instead of sitting
+    /// forever, unlike a spent gun which vanishes the instant it empties in `fire_gun`.
+    /// Default false (12 of 14): InkGun/Pen override true.
+    ///
+    /// Forward-compat shaping note (plans/move-language.md's fourth noun, `meter`): this
+    /// bit IS today's item-side "at-empty" policy for the `Item.gas` use-meter. The
+    /// meter's cap/drain rate themselves stay where they are (`Tune`/`fire_gun` --
+    /// panel-tunable numbers, out of scope for this trait). A future declarative
+    /// `meter { at-empty: ... }` rule would own exactly the boundary action this method
+    /// returns; a meter-unification pass can replace this method's body with a lookup
+    /// into that declared rule without moving the trait surface or touching any override.
+    fn despawn_when_spent(&self) -> bool {
+        false
+    }
+
+    /// A thrown one in flight can be snatched out of the air by a live grab
+    /// (`update_items`'s catch pass) instead of hitting. Default false (10 of 14):
+    /// BobGun/InkGun/LaserGun/Pen (the throwable hand tools) override true.
+    fn catchable(&self) -> bool {
+        false
+    }
+
+    /// The aggregate row every existing multi-field caller reads (`spec_for`,
+    /// `item_logic`, `is_gun`/`is_pen`/`is_held_tool`/`badge` in item.rs). Default
+    /// composes the classifiers above; a kind never builds this struct itself, so adding
+    /// a new classifier method never touches an existing kind's file.
+    fn spec(&self) -> ItemSpec {
+        ItemSpec {
+            gravity: self.gravity(),
+            land: self.land(),
+            aims: self.aims(),
+            draws: self.draws(),
+            ricochet: self.ricochet(),
+            boom_on_hit: self.boom_on_hit(),
+            is_projectile: self.is_projectile(),
+            attach: self.attach(),
+            despawn_when_spent: self.despawn_when_spent(),
+            catchable: self.catchable(),
+        }
+    }
 
     /// Advance one tick: mutate the item's own fields (a fresh `Item` copy in, one out)
     /// and report the effect `update_items` must apply beyond that.
@@ -139,19 +246,11 @@ pub(crate) trait ItemBehavior {
 /// than pre-filtering it. `pub(crate)`: referenced from `registry_gen`, a sibling module.
 pub(crate) struct NoneKind;
 impl ItemBehavior for NoneKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: false,
-            attach: Attach::None,
-            despawn_when_spent: false,
-            catchable: false,
-        }
+    fn gravity(&self) -> bool {
+        false
+    }
+    fn land(&self) -> Land {
+        Land::Ignore
     }
 }
 
@@ -162,19 +261,11 @@ impl ItemBehavior for NoneKind {
 /// `pub(crate)`: referenced from `registry_gen`, a sibling module.
 pub(crate) struct StationKind;
 impl ItemBehavior for StationKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: false,
-            land: Land::Ignore,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: false,
-            attach: Attach::None,
-            despawn_when_spent: false,
-            catchable: false,
-        }
+    fn gravity(&self) -> bool {
+        false
+    }
+    fn land(&self) -> Land {
+        Land::Ignore
     }
 }
 

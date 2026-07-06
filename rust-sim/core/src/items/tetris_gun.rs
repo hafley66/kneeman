@@ -3,27 +3,19 @@
 //! "fired ink" (`fire_gun`'s TetrisGun branch); no per-tick behavior lives here.
 //! `update_items`'s generic held-tool arms cover follow/settle via `spec()` alone.
 
-use crate::items::behavior::{Attach, ItemBehavior, ItemSpec};
-use crate::Land;
+use crate::items::behavior::{Attach, ItemBehavior};
 
 pub(crate) struct TetrisGunKind;
 
+// `despawn_when_spent`/`catchable` stay the trait default (false): a spent gun vanishes
+// instantly in `fire_gun` (no idle unload), and it's an uncatchable hand-tool -- a flying
+// tetromino gun reads awkward to snatch, and it doubles as the proof the per-kind gate works
+// (grab_tests). TetrisDropper (its sibling, items/tetris_drop.rs) shares the same read.
 impl ItemBehavior for TetrisGunKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: true,
-            land: Land::Settle,
-            aims: true,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: false,
-            attach: Attach::Hand,
-            despawn_when_spent: false, // a spent gun vanishes instantly in `fire_gun`, no idle unload
-            // an uncatchable hand-tool: a flying tetromino gun reads awkward to snatch, and it
-            // doubles as the proof the per-kind gate works (grab_tests). TetrisDropper (its
-            // sibling, items/tetris_drop.rs) shares the same read.
-            catchable: false,
-        }
+    fn aims(&self) -> bool {
+        true
+    }
+    fn attach(&self) -> Attach {
+        Attach::Hand
     }
 }

@@ -4,28 +4,15 @@
 //! the sim LCG. Ghosts (i-framed/intangible) don't get drafted.
 
 use crate::item::{item_landing, ITEM_R};
-use crate::items::behavior::{Attach, ItemBehavior, ItemCx, ItemFx, ItemSpec};
-use crate::{geo, hurtbox, out_of_bounds, roll_rng, Badge, Item, Land, Vector2, DT};
+use crate::items::behavior::{ItemBehavior, ItemCx, ItemFx};
+use crate::{geo, hurtbox, out_of_bounds, roll_rng, Badge, Item, Vector2, DT};
 
 pub(crate) struct AcCoreKind;
 
+// Every classifier stays the trait default (falls + settles like a badge, `Attach::None`):
+// AcCore's attach is TOUCH, not `pickup_item` reach or a badge-classifier grant, so it never
+// overrides `attach()` -- see `Attach::Badge`'s doc comment for why that stays `None` here.
 impl ItemBehavior for AcCoreKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: true,
-            land: Land::Settle,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: false,
-            is_projectile: false,
-            // touch-attach, not `pickup_item` reach -- see `Attach::Badge`'s doc comment.
-            attach: Attach::None,
-            despawn_when_spent: false,
-            catchable: false,
-        }
-    }
-
     fn on_tick(&self, mut it: Item, cx: &mut ItemCx) -> (Item, ItemFx) {
         let mut p = it.pos;
         let mut v = it.vel;

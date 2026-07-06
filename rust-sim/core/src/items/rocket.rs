@@ -4,25 +4,23 @@
 //! fuse-out, or grazing a non-owner -- shares `Bomb`'s blast (`blast_round_tick`).
 
 use crate::body::sweep_walls;
-use crate::items::behavior::{blast_round_tick, Attach, ItemBehavior, ItemCx, ItemFx, ItemSpec};
+use crate::items::behavior::{blast_round_tick, ItemBehavior, ItemCx, ItemFx};
 use crate::{Item, Land, Vector2};
 
 pub(crate) struct RocketKind;
 
 impl ItemBehavior for RocketKind {
-    fn spec(&self) -> ItemSpec {
-        ItemSpec {
-            gravity: false,
-            land: Land::Detonate,
-            aims: false,
-            draws: false,
-            ricochet: false,
-            boom_on_hit: true,
-            is_projectile: true,
-            attach: Attach::None,
-            despawn_when_spent: false,
-            catchable: false,
-        }
+    fn gravity(&self) -> bool {
+        false
+    }
+    fn land(&self) -> Land {
+        Land::Detonate
+    }
+    fn boom_on_hit(&self) -> bool {
+        true
+    }
+    fn is_projectile(&self) -> bool {
+        true
     }
 
     fn on_tick(&self, it: Item, cx: &mut ItemCx) -> (Item, ItemFx) {
