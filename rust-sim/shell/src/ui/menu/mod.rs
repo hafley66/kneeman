@@ -193,7 +193,7 @@ fn world_size_chip(ui: &mut egui::Ui, cx: &MenuCtx) {
     let kib = (sim::state_size_bytes(cx.state) + 512) / 1024; // round to nearest KiB
     let items = cx.state.items.iter().filter(|it| it.active()).count();
     let ink = cx.state.paths.iter().filter(|p| p.active()).count();
-    let soup = sim::body::Soup::collect(&cx.state.paths).surfs().len();
+    let soup = sim::body::Soup::collect(&cx.state.paths, None).surfs().len();
     let text = format!(
         "{kib} KiB · items {items}/{} · ink {ink}/{} · soup {soup}/{}",
         sim::MAX_ITEMS,

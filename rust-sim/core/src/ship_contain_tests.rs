@@ -333,3 +333,75 @@ fn fastfall_diagonal_inside_hull_stays_contained_mirrored() {
     assert_diagonal_contained(-1.0); // down-left
 }
 
+// ── row 5: hull-vs-stage-ink layering (plans/ship-containment.md §4) ─────────────────────────────
+//
+// Root: `Soup::collect` (body/mod.rs) concatenates the hull's own rim ink with every OTHER
+// drawn/baked ink path into one flat list, and `sweep_walls` returns the FIRST BLOCKING candidate
+// it finds scanning that list in index order -- no owner precedence at all. A foreign ink wall
+// (an ordinary player-drawn stroke, unrelated to the hull) that happens to sit INSIDE the hull's
+// bounding volume shadows the container's own boundary: a body genuinely contained by the hull
+// snaps to wherever that foreign stroke sits, not to the hull's true rim.
+
+#[test]
+fn contained_body_passes_a_foreign_ink_wall_and_still_meets_the_true_hull_rim() {
+    let t = tune();
+    let mut s = SimState::spawn();
+    // A foreign, non-hull SOLID wall (owner 0, an ordinary settled player stroke -- nothing to do
+    // with the hull's own SHIP_SLOT path) sitting INSIDE the hull's bounding circle, well short of
+    // the hull's own equator-height rim segment (the control launch below this one crosses that
+    // real boundary at world x ~= 108, a hair short of the naive `SHIP_HOME.x + SHIP_R` = 116 --
+    // the rim is a discretized polygon, not a perfect circle). The band is tall (+-250) because
+    // `sweep_walls` samples the ECB CENTER height (`pos.y - ECB_HALF_H`, 70px above the feet), not
+    // the feet themselves.
+    let foreign_x = SHIP_HOME.x + 230.0;
+    let foreign = rehydrate_stroke(
+        &[
+            Vector2::new(foreign_x, SHIP_HOME.y - 250.0),
+            Vector2::new(foreign_x, SHIP_HOME.y + 250.0),
+        ],
+        0,
+        0,
+        &t,
+    );
+    assert_eq!(foreign.class[0], SegClass::Wall, "sanity: the foreign stroke classifies as a Wall");
+    s.paths[0] = foreign;
+    // Fighter inside the hull, a SHORT gap from the foreign wall -- crossed in a couple of frames,
+    // long before hitstun's gravity curves the arc away from the equator line (a longer runway
+    // dumps the body toward the bowl bottom instead, a different bug). `ground_ink = -1` matches
+    // every other dome-containment test above: a body mid-launch INSIDE the hull is not "on" any
+    // surface this frame, but it is still geometrically contained.
+    s.fighters[0].pos = Vector2::new(SHIP_HOME.x + 206.0, SHIP_HOME.y);
+    s.fighters[0].vel = Vector2::new(600.0, 0.0);
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].hitstun = 60;
+    s.fighters[0].tumble = true;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    // Track the PEAK x reached, not just the final resting spot: hitstun's gravity curves the
+    // trajectory down off the equator line as the frames go on (same as every other hull test in
+    // this file), so "final dist from center" drifts for reasons unrelated to this bug. The
+    // discriminator is simpler and robust to that curvature: did it ever get meaningfully PAST the
+    // foreign wall's x, or did the wrong surf cap its reach right there.
+    let mut peak_x = f32::MIN;
+    for _ in 0..15 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        let f = &s.fighters[0];
+        peak_x = peak_x.max(f.pos.x);
+        let dist = (f.pos - SHIP_HOME).length();
+        assert!(
+            dist < SHIP_R + 20.0,
+            "the solid hull must still contain it (the true rim, once actually reached): \
+             dist={dist} pos={:?}",
+            f.pos
+        );
+    }
+    assert!(
+        peak_x > foreign_x + 10.0,
+        "a contained body must sail past a foreign ink wall inside the hull, reaching well beyond \
+         its x={foreign_x} before the hull's OWN rim ever gets a say: peak x reached={peak_x} \
+         (capped at/near the foreign wall means the wrong surf caught it, no owner precedence)",
+    );
+}

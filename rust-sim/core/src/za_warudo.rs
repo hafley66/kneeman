@@ -431,7 +431,7 @@ fn hitstun_slide(
     mag: f32,
     zone: Option<ZoneRect>,
 ) {
-    let soup = Soup::collect(paths);
+    let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
     // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
     if n.tech_buf > 0 {
         n.tech_buf -= 1;
@@ -1225,7 +1225,7 @@ fn integrate_collide(
     t: &Tune,
     sgn: f32,
 ) {
-    let soup = Soup::collect(paths); // platforms + stage walls + classified ink, ONE soup
+    let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
     let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
                              // for the continuity invariant below: "grounded" means a ground-pinning branch actually runs
                              // this call -- `ground_plat`/`ground_ink` alone can be stale (e.g. a fresh jump leaves them

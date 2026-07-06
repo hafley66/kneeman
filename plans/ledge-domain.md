@@ -90,6 +90,42 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-06: hull-vs-stage-ink layering fixed (plans/ship-containment.md row 5/commit 5/5, the
+  LAST row -- ship plan now COMPLETE). Root: `Soup::collect` (body/mod.rs) concatenated the hull's
+  own rim ink with every OTHER drawn/baked ink path into one flat array with NO owner precedence;
+  `sweep_walls`/`sweep_floors` return the FIRST matching row scanning that array in index order, so
+  a foreign ink stroke (an ordinary settled player stroke, stage decoration) sitting inside the
+  hull's bounding volume could catch a contained body before its own container's rim ever got a
+  say. Pinned repro FIRST (`ship_contain_tests::contained_body_passes_a_foreign_ink_wall_and_still_meets_the_true_hull_rim`):
+  a foreign owner-0 Wall stroke placed well inside the hull's bounding circle catches a
+  hitstun-slide body that should sail past it to the hull's own equator rim; confirmed failing
+  pre-fix via `git stash` of the fix files (peak x capped at the foreign wall, ~2px past start),
+  confirmed passing post-fix (peak x clears the foreign wall by 30+px). Direction A landed ("a
+  contained body sweeps only its container's surfs + platforms") over direction B (a collision
+  layer field): a code-map pass found containment already has a de facto id (`stage::SHIP_SLOT`,
+  the hull's fixed path slot) and no `layer`/`group` concept exists anywhere on `InkPath`/
+  `StrokeProps` -- B would have meant a brand-new field threaded through `classify`/`surfs()`/
+  `Surf` for the same fix A gets from existing owner tags. "Contained" is deliberately GEOMETRIC
+  (`body::hull_contains`: `pos` inside the hull's own `bound_circle()`), not `ground_ink ==
+  SHIP_SLOT` (row 3's `booster_blast` predicate) -- that field only reflects last frame's LANDED
+  surface and misses exactly the case this scope exists for, a body mid-launch bouncing around
+  INSIDE the bowl with `ground_ink == -1` the whole time (every existing dome-tunneling test in
+  ship_contain_tests.rs sets it that way, and the repro does too). No new Fighter field either way.
+  `Soup::collect` gained a `contain: Option<u8>` param (Ink paths other than the given slot are
+  skipped; Platforms + the main stage's own faces are never filtered, per the plan's "+
+  platforms"); a new `Soup::collect_scoped(paths, pos)` wrapper derives the scope from
+  `hull_contains` so both za_warudo.rs call sites (`hitstun_slide`, `integrate_collide`) stayed
+  one-line edits with net-zero growth in that 1670-line ratchet-capped file. `item.rs` and
+  `teleport_tests.rs` call sites pass `None` (byte-identical, unscoped) -- item containment scoping
+  is an acknowledged gap, out of scope for this row (items sweep as a shared batch, not per-body).
+  FILE-BUDGET: `body/mod.rs` was AT its 900-line default with zero headroom; bought ~230 lines by
+  extracting its inline `#[cfg(test)] mod tests { .. }` block into a sibling file, `body/tests.rs`
+  (same pattern `gate_tests.rs` already used), keeping the module NAME `tests` so `gate_tests.rs`'s
+  existing `use super::tests::{floor, wall, gated}` needed no change. Full suite: `smash_core`
+  290/290, `smash_net` 17/18 (the pre-existing `synctest_runs_deterministic` wall-tech failure,
+  confirmed byte-identical to clean main via `git stash` -- same panic message, same float value,
+  line number only shifted by this row's own additions above it -- untouched);
+  `synctest_runs_deterministic_for_4_players` green. Directed.
 - 2026-07-06: rider-follow re-pin landed (plans/ship-containment.md row 4/commit 4/5). Root cause:
   step order runs every fighter's FSM (including the ground/wall ride-carry, za_warudo.rs's
   `integrate_collide`) BEFORE `integrate_ink` + `resolve_ink_billiard` move the ridden ink path

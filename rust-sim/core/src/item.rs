@@ -741,7 +741,10 @@ pub(crate) fn item_landing(it: &Item, pos: Vector2, vel: Vector2, soup: &Soup) -
 /// owner died/respawned), bolts fly + hit + expire.
 pub(crate) fn update_items(n: &mut SimState, t: &Tune) -> ItemActs {
     let np = (n.active as usize).min(MAX_PLAYERS);
-    let soup = Soup::collect(&n.paths); // items sweep the same soup as fighters (body-bus)
+    // items sweep the same soup as fighters (body-bus); `None` -- the hull-containment ink
+    // scope (plans/ship-containment.md §4) is a per-body position filter and items are swept
+    // here as a shared batch, not one at a time, so this pass is unscoped, same as before.
+    let soup = Soup::collect(&n.paths, None);
 
     // Per-badge meter maintenance (ac_gas drain + wear::tick) moved to fighters::tick_badge_meters
     // (Phase C1): it reads/writes only the fighter, so items no longer own it. Called from the Items

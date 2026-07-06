@@ -12,7 +12,7 @@ hatch. The one-way `OneWay{forward:false}` override at `body/mod.rs:172` is reti
 Map correction: the wall/floor sweeps live in `body/mod.rs` + `body/solid_ink.rs`, NOT
 `physics.rs`. `physics.rs` holds ledge-snap / drift kinematics.
 
-## Landed (2026-07-06): rows 1-4 done in main; row 5 remains
+## Landed (2026-07-06): rows 1-5 done in main. SHIP PLAN COMPLETE.
 
 Committed to main, green, SyncTest 4p deterministic, `dl --check` clean:
 - `6306782` — row 1 (+ ledge-ship-fixes rows 1-4): directional below+outboard grab zone,
@@ -23,8 +23,10 @@ Committed to main, green, SyncTest 4p deterministic, `dl --check` clean:
   requires GRAB (an attack press near the helm was hijacking to Occupy and freezing the
   fighter), and `booster_blast` now exempts contained crew (`ground_ink==SHIP_SLOT`) +
   the seated pilot (a resting body near the hull was launched when anyone thrust).
-- (this commit) — row 4: rider-follow re-pin. See plans/ledge-domain.md's changelog for the
+- `022d8b7` — row 4: rider-follow re-pin. See plans/ledge-domain.md's changelog for the
   full writeup; summary below.
+- (this commit) — row 5: hull-vs-stage-ink layering. See plans/ledge-domain.md's changelog for
+  the full writeup; summary below. LAST row -- ship plan complete.
 
 Signature ripples the refactor merge must reconcile: `try_ledge_snap(n,t,paths,sgn)`
 (dropped `allow_container`), `Lip` lost `container`, `emit_path_lips(.., min_len:f32, ..)`,
@@ -81,7 +83,49 @@ not at any `lib.rs` line number.
   85.59943 px" wall-tech assert) -- confirmed byte-identical before/after via `git stash`, not
   moved by this row.
 
-Row 5 (hull-through-stage-ink layering) — untouched, own plan, design-first.
+### Row 5 (hull-through-stage-ink layering) — LANDED 2026-07-06
+
+Repro-first, per §4/§5's mandate: pinned
+`ship_contain_tests::contained_body_passes_a_foreign_ink_wall_and_still_meets_the_true_hull_rim`
+BEFORE picking a direction. A foreign owner-0 Wall stroke, planted well inside the hull's bounding
+circle (via `rehydrate_stroke`, the same helper `surf_vel_tests.rs` uses for a settled-stroke
+fixture), catches a hitstun-slide launched body that should sail past it to the hull's own equator
+rim -- confirmed failing pre-fix via `git stash` of the fix files (peak x capped ~2px past the
+launch start), confirmed passing post-fix (peak x clears the foreign wall by 30+px, then the
+hull's own rim still contains it).
+
+Picked **direction A** ("a contained body sweeps only its container's surfs + platforms") over
+direction B (a collision layer): the code map showed containment already has a de facto id
+(`stage::SHIP_SLOT`, the hull's one fixed path slot) and NO `layer`/`group` field exists anywhere
+on `InkPath`/`StrokeProps` -- B would mean threading a brand-new field through `classify`/
+`surfs()`/`Surf` for a fix A gets for free from the existing owner tag. "Contained" is
+**geometric** (a new `body::hull_contains(pos, paths)`: is `pos` inside the hull's own
+`bound_circle()`), deliberately NOT `ground_ink == SHIP_SLOT` (row 3's `booster_blast` predicate)
+-- that field only reflects last frame's LANDED surface and misses exactly the case this scope
+exists for: a body mid-launch bouncing around INSIDE the bowl with `ground_ink == -1` the whole
+time (every dome-tunneling test in `ship_contain_tests.rs` already sets it that way, and the row-5
+repro does too). No new Fighter field.
+
+`Soup::collect` gained a `contain: Option<u8>` param: Ink paths other than the given slot are
+skipped entirely; Platform rows and the main stage's own faces are NEVER filtered (per the plan's
+"+ platforms"). A new `Soup::collect_scoped(paths, pos)` wrapper derives the scope from
+`hull_contains` so both za_warudo.rs sweep sites (`hitstun_slide`, `integrate_collide`) stayed
+one-line edits, net-ZERO growth in that file (1670-line ratchet cap, zero headroom going in).
+`item.rs` and `teleport_tests.rs` call sites pass `None` (byte-identical, unscoped) -- item
+containment scoping is an acknowledged gap, deliberately out of scope for this row (items sweep as
+one shared batch per frame, not one body at a time).
+
+FILE-BUDGET: `body/mod.rs` was sitting AT its 900-line default budget with zero headroom. Bought
+~230 lines by extracting its inline `#[cfg(test)] mod tests { .. }` block into a sibling file,
+`body/tests.rs` -- the same decomposition `gate_tests.rs` already used for exactly this reason --
+keeping the module NAME `tests` so `gate_tests.rs`'s existing `use super::tests::{floor, wall,
+gated}` needed no change.
+
+SyncTest: `synctest_runs_deterministic_for_4_players` green. The single-player
+`synctest_runs_deterministic` fails identically to clean main (same panic message, same float
+value "y moved 85.59943 px", line number only shifted by this row's own additions above it in
+`body/mod.rs`) -- confirmed byte-identical before/after via `git stash`, not moved by this row.
+Full suite: `smash_core` 290/290.
 
 ## 0. Coupling: the exit must land with the containment
 
@@ -189,7 +233,7 @@ Pinned tests:
 - fighter standing in the bowl, hull driven vertically -> stays planted (does not drop to Air).
 - checksums identical across a recorded ship-flight corpus; SyncTest green.
 
-## 4. Hull through stage ink (ledge-ship-fixes 5b, folded)  — investigation, own commit
+## 4. Hull through stage ink (ledge-ship-fixes 5b, folded)  — LANDED 2026-07-06, own commit
 
 `Soup::collect` (`body/mod.rs:231-258`) flattens platforms + stage walls + all hull/stage
 strokes into ONE swept set with NO owner precedence (`sweep_walls` returns the FIRST
@@ -199,6 +243,10 @@ repro): a contained body sweeps only its container's surfs + platforms; OR a col
 layer on the hull vs stage strokes, Soup filters by the swept body's layer. Keep as its
 own commit after 1-3; do not fold into the solid-hull commit.
 
+Landed as direction A (own container's surfs + platforms only, scoped by a NEW geometric
+`body::hull_contains` read, not a stored field) -- full writeup in the row-5 section above and
+plans/ledge-domain.md's changelog.
+
 ## 5. Sequencing (each: pinned test green, SyncTest where noted, one commit, changelog entry)
 
 | # | commit | source | gate |
@@ -207,7 +255,7 @@ own commit after 1-3; do not fold into the solid-hull commit.
 | 2 | purple Wall rows -> Solid; verify/widen swept backstop to baked solid walls; bounce restitution | §1 | hull_solid_tests + SyncTest |
 | 3 | entry preserves momentum (repro -> fix occupy/booster/ledge-snap culprit) | §2 | entry-momentum test |
 | 4 | rider-follow re-pin (dir A+B) when hull moves | §3 | rider-follow tests + SyncTest + corpus |
-| 5 | hull-through-stage-ink layering (5b) | §4 | own repro + test |
+| 5 | hull-through-stage-ink layering (5b) — LANDED | §4 | own repro + test |
 
 Rows 1-2 are the coupled containment core (solid hull needs the hatch exit). Rows 3-5 are
 sequential ship polish. All share the ship/collision file-set — one agent, no parallelism.

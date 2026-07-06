@@ -9,7 +9,7 @@
 
 use crate::stage::{
     InkPath, Platform, SegClass, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_DRAWN, PLATFORMS,
-    STAGE_BOTTOM,
+    SHIP_SLOT, STAGE_BOTTOM,
 };
 use crate::{geo, Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH};
 
@@ -130,6 +130,23 @@ pub(crate) fn cling_wall_vel(n: &Fighter, paths: &[InkPath; crate::stage::MAX_DR
     }
 }
 
+/// Whether `pos` is geometrically INSIDE the ship hull's bounding circle this frame (plans/
+/// ship-containment.md §4's containment scope): read fresh off the hull's own `pos`/
+/// `bound_circle` every call, never a stored per-body flag -- rollback's guarantee is geometry
+/// + step order, not per-body state. Deliberately NOT `ground_ink == SHIP_SLOT` (row 3's
+/// `booster_blast` gate): that only reflects last frame's LANDED surface and misses exactly the
+/// case this scope exists for -- a body mid-launch, bouncing around INSIDE the bowl with
+/// `ground_ink == -1` the whole time (every dome-tunneling test in ship_contain_tests.rs sets it
+/// that way).
+pub(crate) fn hull_contains(pos: Vector2, paths: &[InkPath; MAX_DRAWN]) -> bool {
+    let hull = &paths[SHIP_SLOT];
+    if !hull.active() {
+        return false; // no hull baked (a stripped-down test fixture) -- nothing to be inside of
+    }
+    let (center, radius) = hull.bound_circle();
+    (pos - center).length() < radius
+}
+
 impl Randall for Platform {
     fn surfs(&self, owner: SurfOwner, out: &mut impl FnMut(Surf)) {
         let (a, b) = (Vector2::new(self.left, self.y), Vector2::new(self.right, self.y));
@@ -224,7 +241,17 @@ pub struct Soup {
 }
 
 impl Soup {
-    pub fn collect(paths: &[InkPath; MAX_DRAWN]) -> Self {
+    /// `contain`: `Some(SHIP_SLOT)` when the sweeping body is geometrically inside the hull
+    /// (`hull_contains`); `None` for everyone else. Scopes which Ink paths this soup can see
+    /// (plans/ship-containment.md §4 -- direction A, "a contained body sweeps only its
+    /// container's surfs + platforms"): `sweep_walls`/`sweep_floors` return the FIRST matching
+    /// row scanning the flat soup in array order, no owner precedence at all, so a foreign ink
+    /// stroke (an ordinary settled player stroke, stage decoration) that happens to overlap the
+    /// hull's bounding volume can catch a contained body before its own container's rim ever
+    /// does. Platform rows and the main stage's own faces are NEVER filtered -- only Ink
+    /// ownership is scoped, per the plan's "+ platforms." `None` reproduces every prior call
+    /// site byte-identically (every path still gets swept).
+    pub fn collect(paths: &[InkPath; MAX_DRAWN], contain: Option<u8>) -> Self {
         let mut soup = Soup {
             buf: [Surf::EMPTY; MAX_SURFS],
             len: 0,
@@ -249,9 +276,20 @@ impl Soup {
             });
         }
         for (i, p) in paths.iter().enumerate() {
+            if contain.is_some_and(|only| i as u8 != only) {
+                continue; // foreign ink, invisible to a contained body's sweep
+            }
             p.surfs(SurfOwner::Ink(i as u8), &mut |s| soup.push(s));
         }
         soup
+    }
+
+    /// One-line call-site wrapper: derives the `contain` scope from `pos` via `hull_contains`
+    /// so every za_warudo.rs/item.rs call site stays a single line. `Some(SHIP_SLOT as u8)`
+    /// exactly when `pos` sits inside the hull right now, `None` otherwise.
+    pub fn collect_scoped(paths: &[InkPath; MAX_DRAWN], pos: Vector2) -> Self {
+        let contain = hull_contains(pos, paths).then_some(SHIP_SLOT as u8);
+        Self::collect(paths, contain)
     }
 
     pub fn surfs(&self) -> &[Surf] {
@@ -664,237 +702,4 @@ pub(crate) fn on_real_floor(pos: Vector2, surfs: &[Surf], tol: f32) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    pub(super) fn floor(ax: f32, ay: f32, bx: f32, by: f32, solid: bool) -> Surf {
-        let (a, b) = (Vector2::new(ax, ay), Vector2::new(bx, by));
-        Surf {
-            a,
-            b,
-            solid,
-            vel: Vector2::ZERO,
-            kind: SurfKind::Floor,
-            owner: SurfOwner::Platform(0),
-            gate: if solid { SideGate::Solid } else { SideGate::Soft },
-            gate_normal: segment_gate_normal(a, b),
-            restitution: 0.0,
-        }
-    }
-    pub(super) fn wall(x: f32, top: f32, bot: f32) -> Surf {
-        let (a, b) = (Vector2::new(x, top), Vector2::new(x, bot));
-        Surf {
-            a,
-            b,
-            solid: true,
-            vel: Vector2::ZERO,
-            kind: SurfKind::Wall,
-            owner: SurfOwner::Platform(0),
-            gate: SideGate::Solid,
-            gate_normal: segment_gate_normal(a, b),
-            restitution: 0.0,
-        }
-    }
-    /// Same surf, a different gate -- the one-way tests below only ever vary this.
-    pub(super) fn gated(mut s: Surf, gate: SideGate) -> Surf {
-        s.gate = gate;
-        s
-    }
-
-    fn bits(pos: Vector2, vel: Vector2, mass: f32, inertia: f32) -> BodyBits {
-        BodyBits {
-            pos,
-            vel,
-            omega: 0.0,
-            inv_mass: 1.0 / mass,
-            inv_inertia: 1.0 / inertia,
-        }
-    }
-
-    #[test]
-    fn head_on_equal_mass_elastic_swaps_velocities() {
-        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(10.0, 0.0), 2.0, 5.0);
-        let mut b = bits(Vector2::new(10.0, 0.0), Vector2::new(0.0, 0.0), 2.0, 5.0);
-        collide(
-            &mut a,
-            &mut b,
-            Vector2::new(5.0, 0.0),
-            Vector2::new(1.0, 0.0),
-            1.0,
-            0.0,
-        );
-        assert!((a.vel.x - 0.0).abs() < 1e-4 && (b.vel.x - 10.0).abs() < 1e-4);
-        assert_eq!((a.omega, b.omega), (0.0, 0.0)); // through both centers: no torque
-    }
-
-    #[test]
-    fn momentum_is_conserved_off_center_and_spin_appears() {
-        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(8.0, 0.0), 3.0, 12.0);
-        let mut b = bits(Vector2::new(10.0, 4.0), Vector2::ZERO, 5.0, 30.0);
-        let before = a.vel * 3.0 + b.vel * 5.0;
-        // contact above b's center: the normal impulse torques it
-        collide(
-            &mut a,
-            &mut b,
-            Vector2::new(9.0, 0.0),
-            Vector2::new(1.0, 0.0),
-            0.6,
-            0.4,
-        );
-        let after = a.vel * 3.0 + b.vel * 5.0;
-        assert!(
-            (before - after).length() < 1e-3,
-            "linear momentum conserved"
-        );
-        assert!(
-            b.omega.abs() > 1e-4,
-            "off-center contact spins the receiver"
-        );
-    }
-
-    #[test]
-    fn immovable_body_reflects_the_traveler() {
-        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(6.0, 0.0), 2.0, 5.0);
-        let mut wall = BodyBits {
-            pos: Vector2::new(8.0, 0.0),
-            vel: Vector2::ZERO,
-            omega: 0.0,
-            inv_mass: 0.0,
-            inv_inertia: 0.0,
-        };
-        collide(
-            &mut a,
-            &mut wall,
-            Vector2::new(4.0, 0.0),
-            Vector2::new(1.0, 0.0),
-            0.5,
-            0.0,
-        );
-        assert!((a.vel.x + 3.0).abs() < 1e-4, "bounces back at e * speed");
-        assert_eq!(wall.vel, Vector2::ZERO, "immovable stays put");
-    }
-
-    #[test]
-    fn separating_bodies_are_untouched() {
-        let mut a = bits(Vector2::new(0.0, 0.0), Vector2::new(-5.0, 0.0), 2.0, 5.0);
-        let mut b = bits(Vector2::new(10.0, 0.0), Vector2::new(5.0, 0.0), 2.0, 5.0);
-        collide(
-            &mut a,
-            &mut b,
-            Vector2::new(5.0, 0.0),
-            Vector2::new(1.0, 0.0),
-            1.0,
-            0.5,
-        );
-        assert_eq!(a.vel, Vector2::new(-5.0, 0.0));
-        assert_eq!(b.vel, Vector2::new(5.0, 0.0));
-    }
-
-    #[test]
-    fn sweep_floors_picks_highest_crossed() {
-        let surfs = [
-            floor(0.0, 100.0, 50.0, 100.0, true),
-            floor(0.0, 80.0, 50.0, 80.0, false),
-        ];
-        // fell from y=70 to y=110: crossed both; the higher (y=80) catches first.
-        let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &surfs).unwrap();
-        assert_eq!(hit.y, 80.0);
-        // holding down: the soft one is skipped, the solid one catches.
-        let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), true, &surfs).unwrap();
-        assert_eq!(hit.y, 100.0);
-    }
-
-    #[test]
-    fn sweep_floors_interpolates_slopes_and_respects_span() {
-        let surfs = [floor(0.0, 100.0, 10.0, 90.0, true)];
-        let hit = sweep_floors(80.0, Vector2::new(5.0, 120.0), false, &surfs).unwrap();
-        assert!((hit.y - 95.0).abs() < 1e-4);
-        assert!(sweep_floors(80.0, Vector2::new(11.0, 120.0), false, &surfs).is_none());
-    }
-
-    #[test]
-    fn sweep_walls_blocks_catches_tunnel_and_shoves_overlap() {
-        let surfs = [wall(100.0, 0.0, 200.0)];
-        let (hw, hh) = (8.0, 20.0);
-        // approach from the left, ECB right vert crosses the wall
-        let h = sweep_walls(80.0, Vector2::new(95.0, 100.0), hw, hh, &surfs).unwrap();
-        assert_eq!((h.x, h.nx), (92.0, -1.0));
-        // full tunnel in one frame is still caught
-        let h = sweep_walls(80.0, Vector2::new(130.0, 100.0), hw, hh, &surfs).unwrap();
-        assert_eq!(h.nx, -1.0);
-        // already overlapping: shoved back toward the side we came from
-        let h = sweep_walls(120.0, Vector2::new(101.0, 100.0), hw, hh, &surfs).unwrap();
-        assert_eq!((h.x, h.nx), (108.0, 1.0));
-        // above the wall's span: no block
-        assert!(sweep_walls(80.0, Vector2::new(95.0, 10.0), hw, hh, &surfs).is_none());
-    }
-
-    // ── one-way ink (plans/body-unify.md step 5) ──────────────────────────────────────────────
-
-    #[test]
-    fn sweep_floors_one_way_admits_the_pass_direction_and_blocks_the_other() {
-        // A flat rightward floor's own tangent.perp() is DOWN (screen convention): forward=true
-        // makes DOWN the pass direction, so a falling body (traveling DOWN) is admitted -- passes
-        // clean through, no hit at all, just like there's no floor there.
-        let passes = gated(floor(0.0, 100.0, 50.0, 100.0, true), SideGate::OneWay { forward: true });
-        assert!(
-            sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &[passes]).is_none(),
-            "falling with the pass direction must pass clean through"
-        );
-        // forward=false flips the oriented normal to UP: the same falling body now travels
-        // AGAINST it, so the gate blocks -- an ordinary floor catch, same y as Solid.
-        let blocks = gated(floor(0.0, 100.0, 50.0, 100.0, true), SideGate::OneWay { forward: false });
-        let hit = sweep_floors(70.0, Vector2::new(10.0, 110.0), false, &[blocks])
-            .expect("against the pass direction: caught like a floor");
-        assert_eq!(hit.y, 100.0);
-    }
-
-    #[test]
-    fn sweep_walls_one_way_admits_the_pass_direction_and_blocks_the_other() {
-        let (hw, hh) = (8.0, 20.0);
-        // approaching from the left (rightward travel, the existing control's geometry):
-        // forward=false makes rightward the pass direction here -- admitted, no WallHit at all.
-        let passes = gated(wall(100.0, 0.0, 200.0), SideGate::OneWay { forward: false });
-        assert!(
-            sweep_walls(80.0, Vector2::new(95.0, 100.0), hw, hh, &[passes]).is_none(),
-            "moving with the pass direction must pass clean through the wall"
-        );
-        // forward=true flips it: the same rightward approach is now AGAINST the pass direction,
-        // so it blocks -- identical catch to the plain Solid wall test above.
-        let blocks = gated(wall(100.0, 0.0, 200.0), SideGate::OneWay { forward: true });
-        let h = sweep_walls(80.0, Vector2::new(95.0, 100.0), hw, hh, &[blocks])
-            .expect("against the pass direction: blocked like a Solid wall");
-        assert_eq!((h.x, h.nx), (92.0, -1.0));
-    }
-
-    #[test]
-    fn one_way_gate_never_changes_solid_or_soft_behavior() {
-        // (c) Solid unchanged, (d) Soft/drop-through unchanged: gate_admits never admits either,
-        // regardless of travel direction -- the two existing surfs' `gate` values (Solid from
-        // `wall()`, Soft from `floor(.., false)`) already exercise this on every frame the
-        // suite runs; this test just pins the predicate itself against both travel directions.
-        for travel in [geo::DOWN, -geo::DOWN, Vector2::new(1.0, 0.0), Vector2::new(-1.0, 0.0)] {
-            let n = Vector2::new(0.0, 1.0);
-            assert!(!gate_admits(SideGate::Solid, n, travel));
-            assert!(!gate_admits(SideGate::Soft, n, travel));
-        }
-    }
-
-    #[test]
-    fn wall_deflect_away_and_into_read_the_outward_normal() {
-        // wall on the left (nx = +1, kick right): pushing right is AWAY, left is INTO.
-        assert!(wall_deflect_away(1.0, 1.0, 1.0));
-        assert!(!wall_deflect_away(1.0, -1.0, 1.0));
-        assert!(wall_deflect_into(1.0, -1.0, 1.0));
-        assert!(!wall_deflect_into(1.0, 1.0, 1.0));
-        // wall on the right (nx = -1, kick left): signs flip.
-        assert!(wall_deflect_away(-1.0, -1.0, 1.0));
-        assert!(wall_deflect_into(-1.0, 1.0, 1.0));
-        // under threshold: neither fires even in the right direction.
-        assert!(!wall_deflect_away(1.0, 1.0, WALK_THRESH - 0.01));
-        assert!(!wall_deflect_into(1.0, -1.0, WALK_THRESH - 0.01));
-        // no armed wall (nx = 0): neither ever fires.
-        assert!(!wall_deflect_away(0.0, 1.0, 1.0));
-        assert!(!wall_deflect_into(0.0, -1.0, 1.0));
-    }
-}
+mod tests;

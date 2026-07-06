@@ -111,7 +111,7 @@ fn assert_grounded_continuity_panics_past_the_bound() {
 #[test]
 fn on_real_floor_finds_the_main_stage_and_misses_open_air() {
     let s = SimState::spawn();
-    let soup = Soup::collect(&s.paths);
+    let soup = Soup::collect(&s.paths, None);
     assert!(on_real_floor(
         Vector2::new(600.0, GROUND_Y),
         soup.surfs(),
@@ -181,7 +181,7 @@ fn is_intentional_launch(f: &Fighter) -> bool {
 /// grid's job is to land fighters on whatever real surface is closest to each row, ship hull
 /// included, exactly like the reported bug's own standing spot.
 fn nearest_ground(paths: &[InkPath; MAX_DRAWN], x: f32, near_y: f32) -> Option<(f32, SurfOwner)> {
-    let soup = Soup::collect(paths);
+    let soup = Soup::collect(paths, None);
     let mut best: Option<(f32, SurfOwner)> = None;
     for s in soup.surfs() {
         if s.kind != SurfKind::Floor {
