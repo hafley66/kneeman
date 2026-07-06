@@ -255,8 +255,38 @@ three-tier like everything else — declaration = **content** (lobby-hashed), ti
 in SimState (the one part CSS has no equivalent for). Subsumes charspec-axes axis A (the generic
 meter) and generalizes it from one field to a declared rule per quantity.
 
+**The six axes of a meter.** Every hand-rolled timer is a point in this space; the axes are what an
+editor exposes as widgets:
+
+| axis | values | distinguishes |
+|---|---|---|
+| direction | fill / drain | charge (fill) vs fuse/gas/lifetime (drain) |
+| drive cond | always / while-held / while-active | lifetime ticks always; charge while held; gas per use |
+| boundary action | despawn / detonate / launch / enable-release / break / exit-stance | what at-empty/at-full *does* |
+| **reader** | self / **another entity** | item reads its own gas; a caster's FSM reads its *bolt's* liveness ← the hard one |
+| persistence | per-move / per-entity / per-stock | dies with the move vs banked on the `Fighter` |
+| rollback tier | value = sim-state; cap/rate/cond = content | the CSS-less twist above |
+
+The five that exist today are all `reader: self`: `Item.gas` (drain·per-use·despawn), bomb/rocket
+fuse (drain·always·detonate), `Fighter.charge` (fill·while-held·payout·**per-entity**), `shield_hp`
+(fill+drain·break·per-entity), `ac_qb_cd` (drain·enable-release·per-entity).
+
+**`reader: another-entity` is the one axis none of the five cover — and it dissolves debt #7.** "The
+FSM watches its own projectile" (Thunder's stance exit: *is my bolt still alive?*) is not a special
+seam to build; liveness IS a meter (the bolt's `lifetime`), and the caster's exit is a handler
+predicate `on caster.bolt.lifetime == 0 → recover`. Build the cross-entity meter read once and every
+"special that reacts to its own spawn" (Thunder/PKT2, Snake mortar, Villager Lloid, homing-steer
+exits) falls out — no timeout approximation. The `Fsm` phase already snapshots items read-only, so
+the channel is a predicate lookup, not new plumbing.
+
+**The `persistence` axis resolves the L1/L2 boundary** (§Scope's straddling case): **per-move** meters
+carry no SimState (derived from `Fighter.frame`); **per-entity** meters (charge/shield/cd) are the ones
+whose *value* lives in `Fighter` (in the checksum); **per-stock/match** would be a third tier — none
+exist yet, so the cut is "per-entity = `Fighter` field, world-inventory = L2."
+
 The language is now four nouns → the three-tier sink: **window** (time-triggered), **handler**
-(event-triggered), **anchor** (transform-slaved to another body), **meter** (a ticking scalar).
+(event-triggered), **anchor** (transform-slaved to another body), **meter** (a ticking scalar, read by
+self OR another entity).
 
 ## 2. Type signatures (the language)
 
@@ -284,6 +314,26 @@ enum HitEffect { Launch, Bounce, Trip, Bury, Freeze, Paralyze }   // "hit = laun
 // Capabilities are flags any active thing carries — held item, spawned bolt, fighter mid-move.
 // "anything can be held or in use and activate c-stick control." Thunder dissolves into this.
 struct Caps { steerable: bool, absorb: bool, reflect: bool }
+
+// THE EDGE: the FSM, embedded as DATA. An intent is an EVENT, not just a move-trigger — the same
+// Intent that STARTS a move at neutral can BRANCH the current one mid-flight ("when this intent
+// during this, do diff velocity"). An edge fires on an event, optionally scoped to a window, and
+// either writes an effect or jumps to a CharState. In-move branches are pure data; state jumps pick
+// from the CLOSED CharState set (a dropdown). The 48 match arms stay vocabulary; the edges BETWEEN
+// them are authored. This is how the state machine embeds without breaking the hard line.
+struct Edge { on: Event, during: Option<Range<i64>>, then: Then }
+enum Event { Intent(Intent), Contact(Role), Meter(MeterRef, Cmp, f32), Timeout(i64) }
+enum Then { Displace(Vector2), Vel(Vector2), Spawn(SpawnId), Retarget(Aim), Goto(CharState) }
+
+// MOTION MODE: the physics regime a body runs under. Thunder-bolt == ship == Zelda-topdown == ONE
+// mode {gravity 0, drag 0, aim-steer}. Genre is a POINT in this value-space (Scope's claim, literal).
+// `mode: i8` in SimState selects the block; gravity = base * mode_gravity * percent_scalar (debt #5).
+struct Mode { gravity: f32, drag: f32, steer: Option<Steer> }
+
+// STEER: the "physical feel" of aim-control, as DATA — the feel IS the numbers. The integrator is
+// fixed vocabulary (fixed-point, NO trig: cos/sin aren't bit-identical across platforms, station.rs).
+struct Steer { aim_source: AimSource, turn_rate: f32, accel: f32, max_speed: f32 } // deg/frame, px/s^2, px/s
+enum AimSource { Stick, CStick, Facing, Helm }   // [NEW] axis from the survey
 
 // Move SELECTION = intent-binding + a buffer-window predicate. "charge" and "comboed with this =
 // diff animation" are selection rules, NOT verbs. Reuses the existing buffer machinery.
