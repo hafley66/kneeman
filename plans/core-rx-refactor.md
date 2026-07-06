@@ -10,15 +10,22 @@ Companions: `plans/step-slices.md` (the Slice trait design, landed as `core/src/
 `plans/rust-signals-kit.md` (paths/sigtree/routed kit, S0-S9), `plans/rsx-egui-integration.md`
 (view layer). This plan is the core-side execution order that makes those three converge.
 
-## Landed (2026-07-06): rows 1-7 complete, in worktree branch `worktree-agent-a5bedb1bd83f292f6`
+## COMPLETE (2026-07-06): rows 1-10 all landed on main, green
 
-Rows 1-7 of §12 are done and committed, each green, checksums bit-identical, SyncTest 2p+4p
-deterministic, `dl --check` clean. Commits: `18b7afe` `7b0f4b6` (1-2, macros+Phase A),
-`0e5e580` (3, FighterSlice in new `fighters.rs`), `8b7cb65` (4, Each+Fsm), `af2c6cb`
+Rows 1-10 of §12 are done and committed to main, each green, checksums bit-identical, SyncTest
+4p deterministic, `dl --check` clean. Rows 1-7 (merged as `dfe3d1d`): `18b7afe` `7b0f4b6`
+(1-2, macros+Phase A), `0e5e580` (3, FighterSlice), `8b7cb65` (4, Each+Fsm), `af2c6cb`
 (5, meter maintenance out of update_items), `6938079` (6, ItemAct channel + catch/attach),
-`86f1287` (7, item strikes as ItemAct::Strike). NOT merged to main (ship work is live there;
-merge resolves the lib.rs/za_warudo overlap). Remaining: rows 8-9 (the .dl rails lane) and
-row 10 (Paths/Zoom — the dl-codegen spike already prototyped it, see rust-signals-kit.md S4).
+`86f1287` (7, item strikes as ItemAct::Strike). Rows 8-9 (rails + codegen): `59f11f1`
+(items→0 HARD ZERO via relocation — `wear.rs`→`fighters/`, `attach_badge`→`acts.rs`; no
+allowlist), `a46b008` (slice-zst/acts-priced-surface/solid-both-directions rails;
+`teleport-clears-ground` deliberately skipped, no real violator), `30b464f` (item registry
+codegen, round-tripped). Row 10 (break-even): `fa0a7c5` (Tune path surface via dl-codegen,
+112→117 leaves), `0a1d3e1` (Zoom combinator + RNG consumer), `001b0ab` (recompute hoist:
+`tunes`/`np` now 1×, was 4×/6×). Rows 11-12 (shell/kit) are out of core scope, follow their
+own plans. The recompute smell flagged in the eval is closed (row-10 commit 3). dl-codegen S4
+proven twice (items registry + tune paths). NOTE: the Zoom static-lens and the runtime
+`TunePath` prism are DIFFERENT focusing mechanisms (see `plans/move-language.md` §9).
 
 Two deviations from the sketches below, pinned so they are not re-derived:
 - **`Each` landed 3-param, not 2.** Actual: `Each<Inner, Provider, const N>` with

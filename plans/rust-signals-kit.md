@@ -151,6 +151,17 @@ design so the kneeman devtool panel (S7) and the JS debugger stay the same shape
 
 ## Sessions
 
+> PROGRESS (2026-07-06): **S4 (path codegen) LANDED** — the dl-codegen approach won over
+> `#[derive(Paths)]` (dl reads source + type graph, and a `// sprefa:paths` comment marker
+> carries per-field policy a derive can't). `core/src/tune_paths.rs` (117-leaf `TunePath` +
+> `set` + lens ZSTs) is generated from `struct Tune` by `.dl/gen-tune-paths.dl`, drift-gated
+> by `.dl/tune-paths-staleness.dl`, regen via `just regen-tune-paths` (core-rx-refactor row
+> 10, `fa0a7c5`). This partially satisfies **S1 (Paths surface)**. `Zoom` (the S2/S3 focusing
+> combinator) also landed in `slice.rs` (`0a1d3e1`) — but note it is a COMPILE-TIME static
+> lens (ZST); the runtime `PathId`/prism dispatch (`TunePath::set`, for routed writes/editor)
+> is a separate mechanism. The nested/collection path model below (line 249) is the design;
+> the flat-`Tune` case is now shipped.
+
 ### S0 — decision spike (no product code)
 - Audit `futures-signals` against needs: `switch` (session swap), `dedupe_cloned`,
   `MutableVec`/`signal_vec` (fighter lists), `signal_map`, executor story under Godot

@@ -11,6 +11,14 @@ The test applied per archetype: can it be expressed as picks along existing axes
 one thing is missing, is that thing reusable by at least two other archetypes
 (otherwise it is a character gimmick, priced individually, and probably tier-2 bait).
 
+> PARTLY SUPERSEDED (2026-07-06): the "special verbs" axis (§1 row `SpecialKind`) is
+> reconsidered by `plans/move-language.md` — the "distinct code path" test shows
+> Punch/Lunge/Fall are numeric points of one Displace verb, Thunder ⊇ Missile, and
+> ChargeHold is an input predicate, so the verb enum is inflated. The axes B (per-box
+> HitEffect), C (Guard), D (ProjResponse) still stand — they become the box `Role`/`on`
+> vocabulary in move-language.md. The RPS overlap-graph contact model there is the new
+> piece this analysis did not have. Read move-language.md alongside this.
+
 ## 1. Existing primitives (the axes already live)
 
 | axis | shape | home |

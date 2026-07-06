@@ -12,6 +12,21 @@ impulse answer; specificity enters only through named override seams. Sometimes 
 generic, sometimes it's not, and the architecture is: generic by default, bespoke by
 explicit override, never a fork inside the core.
 
+## PROGRESS (2026-07-06): steps 1-2 + 5-6 partly landed via the ship work
+
+`body/contact.rs` now holds `Contact`, `SideGate` (Solid/Soft/OneWay), and `Material`
+{restitution, friction, gate}; `collide()` (body/mod.rs) is the generic impulse core;
+`resolve_ink_billiard` is rewired onto it (step 1). The ship containment rows (022d8b7,
+89d6879, and the earlier hull commits) advanced steps 2/5/6: the hull is a SOLID + bounce
+container (restitution > 0 hulls rebound off the invincible stage, not hardcoded LOCK),
+`SideGate::Solid` both-ways, and the ship is unparked / flying zero-g. Step 4 (surf.vel rider
+inherit) is partly done via the row-4 rider re-pin (`step::repin_ink_riders`). PENDING
+frontier: step 3 (free items join the solve) and step 7 (fracture pass — per-joint impulse vs
+`break_impulse`, destructible tetrominoes + hull-ramming integrity; the first new SimState
+field of the arc). Note: the "solver proposes, mechanic disposes" override IS the same shape
+as the rx refactor's FighterSlice (generic pipeline + bespoke override) and move-language.md's
+RPS `interact()` table (the combat-contact override seam).
+
 ## The bespoke inventory (what exists, each its own dialect)
 
 | site | body class | contact math | response today |

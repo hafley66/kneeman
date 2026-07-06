@@ -67,6 +67,11 @@ Deterministic (fixed instruction set, no host calls), no FFI, every new instruct
 serves all mods. Trigger: the first character a CharSpec cannot express. Do not build
 speculatively.
 
+SUCCESSOR (2026-07-06): `plans/move-language.md` promotes this tier from escape-hatch to
+the base move language and adds the RPS overlap-graph contact model + the three-tier
+rollback split (static content / derived / world / Effect sink). Read it before building
+tier 2; the `timeline!` notation below is its authoring surface.
+
 Notation (captured 2026-07-05): when this tier triggers, the authoring surface for
 built-in characters is an rsx-shaped `timeline!` macro -- a move is a declarative
 tree (`0..14 windup; 14..18 { hitbox tip; hitbox hilt; armor 40 }; 18..44 recovery`),

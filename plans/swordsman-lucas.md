@@ -11,6 +11,17 @@ Companions: `plans/mod-api.md` (tier 1 = CharSpec as the mod unit),
 `plans/turnkey-extension.md` (C1 landed, this is C2 grown to two),
 `plans/core-rx-refactor.md` (the factorings under test).
 
+> STALE REFS (2026-07-06, post rows 8-10): three assumptions here are now outdated.
+> (1) §2/§3 reference `ItemFx` for Lucas's PKT2 bolt-touch — the `ItemAct` channel has
+> LANDED (core-rx-refactor row 6), so use `ItemAct`, not `ItemFx`. (2) §4/§8 reference
+> `#[derive(Paths)]` for the CharSpec editor — superseded by dl-codegen (row 10 landed
+> the Tune path surface via `// sprefa:paths` marker, not a derive; a CharSpec surface
+> is the same pattern). (3) the `SpecialKind`-verb model this plan builds on is under
+> active reconsideration — `plans/move-language.md` argues Missile/Thunder/ChargeHold
+> collapse and moves should be timeline scripts. Per charspec-axes §8, this plan is the
+> EMPIRICAL TRIGGER for that: build Lucas, MEASURE where the enum model sprawls, let the
+> sprawl drive move-language.md. Do not silently re-architect mid-plan; build, then measure.
+
 ## 0. Ground truth (inventoried 2026-07-05)
 
 | fact | where |
