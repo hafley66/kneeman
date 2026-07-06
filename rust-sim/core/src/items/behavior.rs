@@ -8,13 +8,14 @@
 //! `Copy` `Item`; dispatch is a plain match (no dyn, no vtable in state).
 
 use crate::body::Soup;
-use crate::combat::{strike, Aim, Swing};
+use crate::combat::{Aim, Swing};
 use crate::item::item_landing;
 use crate::{
-    geo, hurtbox, out_of_bounds, push_fx, strike_ink, Badge, Fighter, FxKind, Item, ItemConfig,
-    ItemKind, Land, SimState, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT,
+    geo, hurtbox, out_of_bounds, strike_ink, Badge, Fighter, FxKind, Item, ItemConfig, ItemKind,
+    Land, SimState, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT,
 };
 
+use super::act;
 use super::ac_core::AcCoreKind;
 use super::bomb::{BobGunKind, BombKind};
 use super::ink_gun::InkGunKind;
@@ -258,22 +259,28 @@ pub(crate) fn straight_burn_tick(
         }
         let (bc, br) = hurtbox(&cx.n.fighters[fi]);
         if geo::circles_touch(p, cfg.hit.r, bc, br) {
-            let hit = strike(
-                &mut cx.n.fighters[fi],
-                &Swing {
-                    hb: &cfg.hit,
+            // strike write + the on-hit fx (pushed at `p` when the strike connects) relocate to
+            // acts::apply_item_act, so this hook holds no `&mut Fighter`. Applied immediately:
+            // bit-identical, and the catch gate still reads the hitstun/hitlag it sets.
+            let follow = match on_hit_fx {
+                Some(kind) => act::StrikeFollow::Fx { kind, at: p },
+                None => act::StrikeFollow::None,
+            };
+            crate::acts::apply_item_act(
+                cx.n,
+                act::ItemAct::Strike {
+                    fighter: fi as i8,
+                    hb: cfg.hit,
                     dmg,
                     kb_scale: 1.0,
                     hitlag_bonus,
                     interrupt: false,
                     aim,
+                    from: bc,
+                    follow,
                 },
-                bc,
                 cx.t,
             );
-            if let (Some(fx), true) = (on_hit_fx, hit.is_some()) {
-                push_fx(cx.n, fx, p);
-            }
             spent = true;
         }
     }

@@ -1,8 +1,14 @@
 //! Actuate one fighter's emitted `Act` into the `SimState`: the only place item intents become
 //! item effects, plus the footstool cross-fighter effect. Split out of `lib.rs` (R5).
 
+use crate::combat::{strike, Swing};
+use crate::items::act::{ItemAct, ItemActs, StrikeFollow};
+use crate::items::behavior::attach_badge;
+use crate::slice::{Never, Slice};
 use crate::state::Act;
-use crate::{ac, drop_item, fire_gun, pair_mut, pickup_item, station, throw_item, SimState, Tune};
+use crate::{
+    ac, drop_item, fire_gun, pair_mut, pickup_item, push_fx, station, throw_item, SimState, Tune,
+};
 
 /// Actuate one fighter's emitted `Act` into the SimState. The only place item intents become item
 /// effects; `reduce_next_state` decided WHAT to do (purely), this carries it out on the shared item array.
@@ -22,6 +28,90 @@ pub(crate) fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
         Act::Occupy { station: s } => station::occupy(n, idx, s),
     }
 }
+
+/// The ONE applier that turns an `ItemAct` descriptor into a fighter effect (plans/core-rx-refactor.md
+/// section 4). Lives here, beside `apply_act`, OUTSIDE `items/`, so no item file writes a fighter.
+/// The catch/attach acts are batched (applied by `ApplyItemActs` after the item pass); `Strike` is
+/// applied immediately at its emit site so strike timing -- and the catch gate's read of the
+/// hitstun/hitlag a strike sets -- stays bit-identical.
+pub(crate) fn apply_item_act(n: &mut SimState, act: ItemAct, t: &Tune) {
+    match act {
+        ItemAct::None => {}
+        ItemAct::Caught { fighter, item } => {
+            let f = &mut n.fighters[fighter as usize];
+            f.holding = item;
+            f.pickup_hold = true; // same release-before-fire latch as a ground pickup
+            f.catch_win = 0; // latch spent: one press can't catch twice
+        }
+        ItemAct::AttachBadge {
+            fighter,
+            badge,
+            arm,
+        } => {
+            attach_badge(n, fighter as usize, badge);
+            let f = &mut n.fighters[fighter as usize];
+            f.arm = arm;
+            f.arm_cd = 0;
+            f.qb_cd = 0;
+        }
+        ItemAct::Strike {
+            fighter,
+            hb,
+            dmg,
+            kb_scale,
+            hitlag_bonus,
+            interrupt,
+            aim,
+            from,
+            follow,
+        } => {
+            let hit = strike(
+                &mut n.fighters[fighter as usize],
+                &Swing {
+                    hb: &hb,
+                    dmg,
+                    kb_scale,
+                    hitlag_bonus,
+                    interrupt,
+                    aim,
+                },
+                from,
+                t,
+            );
+            match follow {
+                StrikeFollow::None => {}
+                StrikeFollow::ArmHits => {
+                    if hit.is_some() {
+                        n.fighters[fighter as usize].arm_hits();
+                    }
+                }
+                StrikeFollow::Fx { kind, at } => {
+                    if hit.is_some() {
+                        push_fx(n, kind, at);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The batched applier for the deferred (catch/attach) intents `update_items` collected. State =
+/// SimState, Event = the batch, Context = the tune (strikes need it; catch/attach ignore it).
+pub struct ApplyItemActs;
+impl Slice for ApplyItemActs {
+    type Context<'a> = &'a Tune;
+    type State = SimState;
+    type Event = ItemActs;
+    type Output = ();
+    type Effect = Never;
+    #[inline(always)]
+    fn reduce(n: &mut SimState, acts: ItemActs, t: &Tune, _fx: &mut impl FnMut(Never)) {
+        for act in acts.as_slice() {
+            apply_item_act(n, *act, t);
+        }
+    }
+}
+const _: () = assert!(core::mem::size_of::<ApplyItemActs>() == 0);
 
 /// Hop off another fighter's head: the jumper pops up (no air jump spent — the FSM never
 /// consumed one), the victim staggers. Airborne victims get shoved down as well; grounded
