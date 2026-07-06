@@ -215,20 +215,6 @@ pub(crate) fn dispatch_tick(kind: ItemKind, it: Item, cx: &mut ItemCx) -> (Item,
     }
 }
 
-/// Grant a fighter a badge bit. The one applier for both attach paths: `pickup_item`'s
-/// reach-based grab (Wings) and `update_items`'s touch-based AcCore attach. AcCore also arms
-/// its own fuel meter here (plans/ac-ship-backlog.md item 1): `ac_gas` frames of wear before the
-/// badge auto-clears, ticked in `item::update_items`. Every OTHER badge arms the generic
-/// per-badge wear table instead (`super::wear`, queue-2026-07-03 item 6) -- the default
-/// de-spawn-after-pickup timeout, same tick site.
-pub(crate) fn attach_badge(n: &mut SimState, fighter: usize, badge: Badge) {
-    n.fighters[fighter].badges |= badge as u8;
-    if badge == Badge::AcCore {
-        n.fighters[fighter].ac_gas = crate::ac::AC_GAS_FRAMES;
-    }
-    super::wear::arm(&mut n.fighters[fighter], badge);
-}
-
 /// Shared shape for a straight-flying burn shot (LaserBolt / PlasmaBall -- mod-api.md's
 /// named duplication): fly straight, burn the first non-owner it meets through the one
 /// strike ritual, chip ink the same way, fizzle at range or bounds. Kinds differ only in
@@ -260,8 +246,8 @@ pub(crate) fn straight_burn_tick(
         let (bc, br) = hurtbox(&cx.n.fighters[fi]);
         if geo::circles_touch(p, cfg.hit.r, bc, br) {
             // strike write + the on-hit fx (pushed at `p` when the strike connects) relocate to
-            // acts::apply_item_act, so this hook holds no `&mut Fighter`. Applied immediately:
-            // bit-identical, and the catch gate still reads the hitstun/hitlag it sets.
+            // acts::apply_item_act, so this hook never mutates a fighter directly. Applied
+            // immediately: bit-identical, and the catch gate still reads the hitstun/hitlag it sets.
             let follow = match on_hit_fx {
                 Some(kind) => act::StrikeFollow::Fx { kind, at: p },
                 None => act::StrikeFollow::None,

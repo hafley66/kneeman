@@ -26,8 +26,8 @@ fn wear_frames(b: Badge) -> Option<i64> {
     }
 }
 
-/// Arm the wear timer for a freshly-attached badge. Called from `items::behavior::attach_badge`;
-/// a no-op for a badge that opts out of the table.
+/// Arm the wear timer for a freshly-attached badge. Called from `acts::attach_badge`; a no-op
+/// for a badge that opts out of the table.
 pub(crate) fn arm(f: &mut Fighter, badge: Badge) {
     if let Some(frames) = wear_frames(badge) {
         f.badge_gas[bit_index(badge)] = frames;
@@ -36,7 +36,7 @@ pub(crate) fn arm(f: &mut Fighter, badge: Badge) {
 
 /// Tick every armed slot down one frame (paused during hitlag, same as `ac_gas`); a slot that
 /// reaches 0 clears its badge bit. Called once per active fighter per frame from
-/// `item::update_items`.
+/// `fighters::tick_badge_meters`.
 pub(crate) fn tick(f: &mut Fighter) {
     if f.hitlag != 0 {
         return;

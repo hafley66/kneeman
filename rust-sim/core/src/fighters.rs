@@ -3,7 +3,8 @@
 //! fn stays put, only its call site moves behind this ZST. This is the seam a per-character folder
 //! (`fighters/`) grows from later; for now the FSM logic stays in za_warudo.rs.
 
-use crate::items::wear;
+pub(crate) mod wear; // per-badge wear timer (relocated from items/, queue-2026-07-03 item 6 + core-rx-refactor row 8): fighter-owned state, so it lives with the fighter, not the item
+
 use crate::slice::{Never, Slice};
 use crate::za_warudo::reduce_next_state;
 use crate::{

@@ -1,0 +1,56 @@
+# items-no-fighter-mut.dl -- HARD ZERO (core-rx-refactor.md section 8, row 8): no file
+# under `core/src/items/` takes a `&mut Fighter` parameter or writes through
+# `n.fighters[..]`. Every fighter-state write is confined to the fighter-owned files (see
+# the sibling `fighter-mut-confine.dl`); an item file only ever reads a fighter (hurtbox,
+# owner checks) or hands a descriptor to `acts::apply_act`/`apply_item_act`, which is the
+# one place an item intent becomes a fighter effect.
+#
+# This used to allowlist two residual clusters (`items/wear.rs`'s badge-timer fns and
+# `items/behavior.rs::attach_badge`) -- see plans/core-rx-refactor.md's "does NOT reach 0"
+# deviation note. Row 8 relocated both OUT of items/ instead of allowlisting them:
+# `wear.rs` -> `fighters/wear.rs` (fighter-owned timer state belongs with the fighter),
+# `attach_badge` -> `acts.rs` (the Actuate apply site, already the only other caller
+# besides `item.rs`'s root-level `pickup_item`). So this rail has NO allowlist relation --
+# any new `&mut Fighter` or `fighters[..]` write appearing under items/ is a real
+# regression, not a known-residual to permit.
+#
+#   dl .dl/items-no-fighter-mut.dl --root . --check
+#   dl --check --root .                              # with the other rails
+#
+# Comment-text caveat (same shape as lint-no-dyn.dl): `match` is lexical, so a comment
+# that happens to spell `&mut Fighter` would also trip this rail. That's a real
+# occurrence pattern here -- an earlier revision of items/behavior.rs had exactly that
+# phrase in a doc comment and had to be reworded (see the commit this rail landed in).
+# Prefer rewording a comment over allowlisting a line if this fires on prose, not code.
+#
+# Naming gotcha (found authoring this pair): `dl --check` runs every `.dl/*.dl` file
+# TOGETHER, and a `rel` head is a repo-wide name -- two files defining the SAME head
+# relation over DIFFERENT scans get their rules UNIONED, not kept separate. The repo's
+# `allowed`/`agent_changed` reuse across other rails is deliberately identical each time
+# (safe to union); a same-named relation with DIFFERENT bodies is a silent bug (this
+# rail's `fighter_mut_param` initially collided with `fighter-mut-confine.dl`'s own
+# `fighter_mut_param` and the items/-only scan leaked into the whole-tree one). Every
+# relation below is prefixed `items_` so it can't collide with `fighter-mut-confine.dl`'s
+# `confine_`-prefixed sibling.
+
+rel items_fighter_mut_param(path: file, line: int).
+items_fighter_mut_param(p, line) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  match(p, rev, /&mut\s+Fighter\b/, line).
+
+# A write through the shared fighter array: a bare slot write (`fighters[k] = ..`) or a
+# field write (`fighters[k].field OP= ..`). The trailing `[^=]` after the operator rejects
+# `==` (a comparison, not a write) without needing lookahead (unsupported in this engine's
+# regex flavor).
+rel items_fighter_array_write(path: file, line: int).
+items_fighter_array_write(p, line) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  match(p, rev, /fighters\[[^\]]*\]\s*(\.\w+\s*)?(=|\+=|-=|\*=|\/=|\|=|&=|\^=)[^=]/, line).
+
+diag(path: p, line: line, severity: "error", code: "items-no-fighter-mut-param",
+     msg: "&mut Fighter parameter under core/src/items/ -- move the fighter-owned logic to a fighter-slice file (fighters.rs / fighters/*.rs), or route through acts::apply_act / acts::apply_item_act if it's an item intent becoming a fighter effect") <-
+  items_fighter_mut_param(p, line).
+
+diag(path: p, line: line, severity: "error", code: "items-no-fighter-mut-write",
+     msg: "write through fighters[..] under core/src/items/ -- items never write a fighter directly; hand the effect to acts::apply_act / acts::apply_item_act instead") <-
+  items_fighter_array_write(p, line).

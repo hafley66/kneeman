@@ -3,7 +3,7 @@
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
 use crate::body::{sweep_floors, FloorHit, Soup};
-use crate::acts::apply_item_act;
+use crate::acts::{apply_item_act, attach_badge};
 use crate::combat::{blast_falloff, Aim};
 use crate::items::act::{ItemAct, ItemActs, StrikeFollow};
 use crate::items::{behavior, floor};
@@ -198,7 +198,7 @@ pub enum Badge {
 }
 
 /// How many bits `Badge` can address (it's a `u8` bitmask): sizes `Fighter.badge_gas`, the
-/// per-badge wear table (`items::wear`), so a future badge slots into the default de-spawn
+/// per-badge wear table (`fighters::wear`), so a future badge slots into the default de-spawn
 /// timer without resizing anything.
 pub const N_BADGE_BITS: usize = 8;
 
@@ -675,7 +675,7 @@ pub(crate) fn pickup_item(n: &mut SimState, idx: usize, t: &Tune) {
     let f = n.fighters[idx];
     if let Some(k) = nearest_pickup_reach(&f, &n.items, t) {
         if let Some(b) = n.items[k].kind.badge() {
-            behavior::attach_badge(n, idx, b);
+            attach_badge(n, idx, b);
             n.items[k] = Item::EMPTY;
             return;
         }

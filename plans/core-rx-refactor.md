@@ -556,3 +556,23 @@ edges only.
 - Accepted rule sketches become rails in `.dl/` here, following the ratchet pattern
   in section 8: allowlist current reality, shrink with each commit, drop the
   allowlist when the wall is real.
+
+## 15. Row status changelog (newest first)
+
+- **2026-07-06, row 8 (items→0 + the two fighter-mut rails).** The section 0 deviation
+  note's "does NOT reach 0" residual is closed: `items/wear.rs` moved to
+  `core/src/fighters/wear.rs` (fighter-owned badge-timer state, called from
+  `fighters::tick_badge_meters`), and `items/behavior.rs::attach_badge` moved to
+  `acts.rs` (the Actuate apply site, already `apply_item_act`'s home). Both were pure
+  relocations -- same call sites, same tick, no behavior change; `pickup_item` (item.rs,
+  root-level, out of `items/`) and `ItemAct::AttachBadge` (acts.rs) both now call the
+  same `acts::attach_badge`. `.dl/items-no-fighter-mut.dl` lands as a HARD ZERO (no
+  allowlist relation): no `&mut Fighter` param, no `fighters[..]` write, anywhere under
+  `core/src/items/*.rs`. `.dl/fighter-mut-confine.dl` seeds its allowlist from the
+  post-move inventory (za_warudo.rs, fighter.rs, fighters.rs, fighters/wear.rs,
+  physics.rs, combat.rs, lib.rs, station.rs, ac_tests.rs, body/{mod,solid_ink}.rs,
+  moves/{special,throw}.rs) so a future file gaining `&mut Fighter` must join the list
+  explicitly. Gotcha found authoring the pair: `dl --check` unions same-named `rel`
+  heads across every `.dl/*.dl` file, so the two rails' relations are prefixed
+  `items_`/`confine_` to avoid a repeat of the collision that first made
+  `fighter_mut_param` leak scope between them (see both files' headers).

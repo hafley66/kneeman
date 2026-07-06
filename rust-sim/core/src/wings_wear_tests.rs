@@ -1,11 +1,11 @@
 // Wings badge wear timer (queue-2026-07-03 item 6): the badge no longer persists until death --
-// it now rides the generic per-badge wear table (`items::wear`), the DEFAULT de-spawn-after-
+// it now rides the generic per-badge wear table (`fighters::wear`), the DEFAULT de-spawn-after-
 // pickup condition every future badge gets for free. Declared as a crate-root child so
 // `super::*` is the crate root (same convention as `ac_tests`/`foundations_tests`).
 
 use super::*;
-use crate::items::behavior::attach_badge;
-use crate::items::wear::{gas_for, DEFAULT_BADGE_WEAR_FRAMES};
+use crate::acts::attach_badge;
+use crate::fighters::wear::{gas_for, DEFAULT_BADGE_WEAR_FRAMES};
 
 const IDLE: InputFrame = InputFrame {
     dir: 0.0,
@@ -29,7 +29,7 @@ fn tune() -> Tune {
     Tune::from_char(&CharData::KNEEMAN)
 }
 
-/// Attach the real path (`items::behavior::attach_badge`), same applier the pickup and AcCore
+/// Attach the real path (`acts::attach_badge`), same applier the pickup and AcCore
 /// touch both go through, so the wear timer arms exactly as it does in a real match.
 #[test]
 fn wings_expires_at_exactly_the_configured_frame() {

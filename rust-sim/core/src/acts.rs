@@ -2,12 +2,13 @@
 //! item effects, plus the footstool cross-fighter effect. Split out of `lib.rs` (R5).
 
 use crate::combat::{strike, Swing};
+use crate::fighters::wear;
 use crate::items::act::{ItemAct, ItemActs, StrikeFollow};
-use crate::items::behavior::attach_badge;
 use crate::slice::{Never, Slice};
 use crate::state::Act;
 use crate::{
-    ac, drop_item, fire_gun, pair_mut, pickup_item, push_fx, station, throw_item, SimState, Tune,
+    ac, drop_item, fire_gun, pair_mut, pickup_item, push_fx, station, throw_item, Badge, SimState,
+    Tune,
 };
 
 /// Actuate one fighter's emitted `Act` into the SimState. The only place item intents become item
@@ -27,6 +28,22 @@ pub(crate) fn apply_act(n: &mut SimState, idx: usize, act: Act, t: &Tune) {
         // occupy a ship station: the one-rider check + lock live in the mount seam module.
         Act::Occupy { station: s } => station::occupy(n, idx, s),
     }
+}
+
+/// Grant a fighter a badge bit. The one applier for both attach paths: `pickup_item`'s
+/// reach-based grab (Wings) and `ItemAct::AttachBadge`'s touch-based AcCore attach (routed
+/// through `apply_item_act` below). AcCore also arms its own fuel meter here
+/// (plans/ac-ship-backlog.md item 1): `ac_gas` frames of wear before the badge auto-clears,
+/// ticked in `fighters::tick_badge_meters`. Every OTHER badge arms the generic per-badge wear
+/// table instead (`fighters::wear`, queue-2026-07-03 item 6) -- the default de-spawn-after-
+/// pickup timeout, same tick site. Lives here, not `items/` (core-rx-refactor row 8: no item
+/// file writes a fighter -- `items-no-fighter-mut.dl` is the hard-zero rail for that).
+pub(crate) fn attach_badge(n: &mut SimState, fighter: usize, badge: Badge) {
+    n.fighters[fighter].badges |= badge as u8;
+    if badge == Badge::AcCore {
+        n.fighters[fighter].ac_gas = ac::AC_GAS_FRAMES;
+    }
+    wear::arm(&mut n.fighters[fighter], badge);
 }
 
 /// The ONE applier that turns an `ItemAct` descriptor into a fighter effect (plans/core-rx-refactor.md

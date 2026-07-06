@@ -30,8 +30,8 @@ pub const ARM_WEAPONS: u8 = 3;
 
 /// Frames of mech wear armed on `Badge::AcCore` attach (10s @ 60Hz): plans/ac-ship-backlog.md
 /// item 1. The fuel meter is the mid-stock way out of the armored core; a KO is the other --
-/// every badge clears on respawn (`fighter.rs::respawn`). Ticks down in `item::update_items`,
-/// set in `items::behavior::attach_badge`.
+/// every badge clears on respawn (`fighter.rs::respawn`). Ticks down in
+/// `fighters::tick_badge_meters`, set in `acts::attach_badge`.
 pub const AC_GAS_FRAMES: i64 = 600;
 
 impl ArmWeapon {

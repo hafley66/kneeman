@@ -81,18 +81,19 @@ pub struct Fighter {
     /// Appended at the struct's END: bincode is positional (never reorder).
     pub catch_win: i64,
     /// AC fuel meter (plans/ac-ship-backlog.md item 1): frames of mech wear left, armed to
-    /// `ac::AC_GAS_FRAMES` on `Badge::AcCore` attach (`items::behavior::attach_badge`), ticked
-    /// down once per active frame in `item::update_items`, and at 0 clears only the `AcCore`
+    /// `ac::AC_GAS_FRAMES` on `Badge::AcCore` attach (`acts::attach_badge`), ticked down once
+    /// per active frame in `fighters::tick_badge_meters`, and at 0 clears only the `AcCore`
     /// bit -- the only way out of the armored core today. 0 = no badge / expired; meaningless
     /// otherwise. Also zeroed on respawn (the mech doesn't ride a KO). Appended at the
     /// struct's END: bincode is positional (never reorder/insert mid-struct).
     pub ac_gas: i64,
     /// Per-badge wear timer (queue-2026-07-03 item 6): frames left before badge bit `i` auto-
-    /// clears, indexed by that bit's position in `badges` (`items::wear::bit_index`). Armed on
-    /// attach by `items::behavior::attach_badge` (default `items::wear`'s 600-frame timeout;
-    /// `AcCore` opts out and keeps its own `ac_gas` meter), ticked down in `item::update_items`.
-    /// 0 = no wear armed for that bit. Zeroed on respawn along with every other badge field.
-    /// Appended at the struct's END: bincode is positional (never reorder/insert mid-struct).
+    /// clears, indexed by that bit's position in `badges` (`fighters::wear::bit_index`). Armed
+    /// on attach by `acts::attach_badge` (default `fighters::wear`'s 600-frame timeout;
+    /// `AcCore` opts out and keeps its own `ac_gas` meter), ticked down in
+    /// `fighters::tick_badge_meters`. 0 = no wear armed for that bit. Zeroed on respawn along
+    /// with every other badge field. Appended at the struct's END: bincode is positional
+    /// (never reorder/insert mid-struct).
     pub badge_gas: [i64; N_BADGE_BITS],
     /// Wall-cling budget spent this airtime (queue-2026-07-03 item 1): frames already held
     /// pressing INTO an armed wall contact, vs `Tune::cling_frames`. Reset to 0 on any floor

@@ -1,0 +1,50 @@
+# fighter-mut-confine.dl -- core-rx-refactor.md section 8, row 8: `&mut Fighter` params
+# confined to the fighter-slice files. The type system already enforces phase order and
+# purity (Slice's Output=Event chaining, Effect=Never); it can't see FILE layout, so this
+# rail is the datalog half -- a symmetric companion to `items-no-fighter-mut.dl` (which
+# hard-zeroes the items/ side). Where `items-no-fighter-mut.dl` has no allowlist (a true
+# zero), this one DOES: `&mut Fighter` is legitimate in many files (the FSM, physics,
+# combat, throws, ship stations, tests), so the rail's job is ratchet, not ban -- a NEW
+# file gaining `&mut Fighter` must join the list explicitly in the same commit, which is
+# the point (the list is a design conversation, not a rubber stamp).
+#
+# Seeded 2026-07-06 from `grep -rln '&mut Fighter\b' core/src` on the state AFTER row 8's
+# items/ relocation (`items/wear.rs` -> `fighters/wear.rs`, `items/behavior.rs::attach_badge`
+# -> `acts.rs`) -- so `acts.rs` does NOT appear here even though it now calls
+# `wear::arm(&mut n.fighters[..], ..)`: that's a call-site expression (`&mut <value>`), not
+# a `&mut Fighter`-typed parameter, so it never matched this pattern in the first place.
+#
+#   dl .dl/fighter-mut-confine.dl --root . --check
+#   dl --check --root .                              # with the other rails
+#
+# Naming gotcha (found authoring this pair): `dl --check` unions rules for a same-named
+# `rel` head across EVERY `.dl/*.dl` file, regardless of which file defines it -- so a
+# generic name like `allowed` here would union with the unrelated `allowed` relations in
+# lint-remaps-confine.dl/lint-no-dyn.dl/lint-input-device.dl (each a different domain's
+# allowlist), silently widening all four. Every relation below is prefixed `confine_` so
+# it stays this rail's own, and never collides with `items-no-fighter-mut.dl`'s
+# `items_`-prefixed sibling either (that pair collided once during authoring on the
+# unprefixed name -- see that file's header).
+
+rel confine_allowed(path: file).
+confine_allowed(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  p =~ /core\/src\/(za_warudo|fighter|fighters|physics|combat|lib|station|ac_tests)\.rs$/.
+confine_allowed(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  p =~ /core\/src\/body\/(mod|solid_ink)\.rs$/.
+confine_allowed(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  p =~ /core\/src\/moves\/(special|throw)\.rs$/.
+confine_allowed(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  p =~ /core\/src\/fighters\/wear\.rs$/.
+
+rel confine_fighter_mut_param(path: file, line: int).
+confine_fighter_mut_param(p, line) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  match(p, rev, /&mut\s+Fighter\b/, line).
+
+diag(path: p, line: line, severity: "error", code: "fighter-mut-confine",
+     msg: "&mut Fighter parameter outside the fighter-slice allowlist (.dl/fighter-mut-confine.dl) -- add this file to the allowlist in the same commit if the mutation genuinely belongs here, or move the logic to a file that's already on it") <-
+  confine_fighter_mut_param(p, line), !confine_allowed(p).
