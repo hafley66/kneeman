@@ -40,6 +40,32 @@ Status (2026-07-02): landed in worktree `worktree-moveset-core` (based on
 - Missing motion states vs Melee enum: `TurnRun`, `RunDirect`, `Squat/SquatWait/SquatRv`,
   JumpF/JumpB facing split.
 
+## Feel target: PM + Ultimate hybrid (directed 2026-07-06)
+
+The doctrine: PM movement, air dodge, speed, and tech; Ultimate's quality-of-life on
+landing and shield. Not Melee (numbers come from the melee decomp; the RULES are this
+hybrid). Reference skill: melee-decomp-movement (source of authentic base physics).
+
+| ergonomic | side | status | home |
+|---|---|---|---|
+| PM directional air dodge (into ground = wavedash) | PM | DONE | state.rs `AirDodge` ("directional air dodge; into ground = wavedash") |
+| universal jumpsquat (3f) | Ultimate | DONE | state.rs `JumpSquat` ("universal 3f, shorthop decided here") |
+| PM b-reverse / wavebounce | PM | DONE | Fighter.b_reversed + Tune.b_rev_window (moveset-core landed) |
+| PM skid turnaround (brake through zero, then dash out) | PM | DONE | moveset-core landed |
+| PM speed / feel / air mobility | PM | DONE | Tune physics rows, K=5 px/unit |
+| **no L-cancel** (resolves the standing "L-cancel question") | Ultimate | OPEN: commit to no L-cancel; delete the question | per-aerial `landingair*_lag` become fixed, no cancel input |
+| **faster aerial landing all around** | PM/Ult | OPEN: lower the per-aerial landing-lag Tune rows globally | Tune landing-lag rows + `normal_landing_lag` |
+| **shield-drop 6-frame parry** | Ultimate | OPEN: new mechanic | Shield state: a 6f drop-on-block window negates + gives advantage |
+
+Two genuinely new items (everything else above already shipped): (1) resolve the
+L-cancel question as NO L-cancel plus globally reduced aerial landing lag (pure Tune
+lowering + deleting the cancel seam if any exists), and (2) the 6-frame shield-drop
+parry, a new `Shield` arm: releasing shield within 6f of blocking a hit parries
+(no shield lag, attacker in disadvantage). Parry is the shield-side sibling of the
+ledge/counter "windowed incoming response" family (charspec-axes axis C) -- same window
+shape, different response, so it can ride a `guard`-like row on the shield rather than a
+bespoke gate.
+
 ## Later: move-stealing loadouts
 
 Players mix moves across characters arbitrarily. Seam already exists: every

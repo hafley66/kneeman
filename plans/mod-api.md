@@ -67,6 +67,20 @@ Deterministic (fixed instruction set, no host calls), no FFI, every new instruct
 serves all mods. Trigger: the first character a CharSpec cannot express. Do not build
 speculatively.
 
+Notation (captured 2026-07-05): when this tier triggers, the authoring surface for
+built-in characters is an rsx-shaped `timeline!` macro -- a move is a declarative
+tree (`0..14 windup; 14..18 { hitbox tip; hitbox hilt; armor 40 }; 18..44 recovery`),
+which is exactly the shape jsx notation is good at. Two hard rules: (1) the ARTIFACT
+is the serialized instruction array (it rides `.charb` and the handshake; code cannot),
+the macro is only compile-time sugar that constructs it for const presets; (2) the
+notation stops at move timelines. The FSM core stays plain match arms: rsx over
+`reduce_next_state` was considered and rejected -- transition math is control flow
+(exhaustive `CharState` matches, borrow checker, breakpoints), macro-generated
+control flow is invisible to the `.dl` rails, and rollback debugging needs real
+lines. The React analogy already holds at the layer above (step-slices.md Rosetta
+stone: SimState IS the jsx; the shell reconciles it), so the reducer needs no
+notation of its own. The view side is already shipped (egui-rsx menu port, f0e516b).
+
 ## Tier 3: WASM character modules (the real plugin wall)
 
 For fully custom FSMs. Paper design now; build when tier 2 runs out.
