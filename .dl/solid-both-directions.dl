@@ -1,0 +1,51 @@
+# solid-both-directions.dl -- core-rx-refactor.md section 8, row 9 (structural guard
+# rails): a hull `props.solid` Wall row must resolve to `SideGate::Solid`, not
+# `SideGate::OneWay`. Guards a regression of the ship row-2 fix
+# (plans/ship-containment.md #1, 2026-07-06: "SUPERSEDES 97d11f5's one-way-purple leak")
+# -- a solid bouncy container has to block BOTH directions (exit only via the hatch gap);
+# a hull Wall segment resolving `OneWay` again silently reopens the leak the fix closed.
+#
+# `SideGate::OneWay` is still constructed generally elsewhere (`body/contact.rs:73-74`,
+# `material_of`'s ordinary one-way-platform gate resolution) -- that's fine and expected;
+# this rail is HULL-specific, not a blanket "OneWay is banned" rule (unlike
+# `oneway-pair-test`'s companion invariant, which is about every OneWay construction
+# needing a pass+block test pair, not about which gate variant a hull resolves to).
+#
+# Scope: `body/mod.rs`'s `impl Randall for InkPath` resolves `wall_gate` from exactly one
+# guard (`self.owner < 0 && self.props.solid` -- "owner < 0" is the baked-fixture/hull
+# convention, "props.solid" is the material row) on the line immediately after the guard.
+# Lexical, line-adjacent on purpose: the guard and its resolved arm are one `if`
+# expression a few tokens apart, so a next-line check is precise here without needing a
+# full control-flow read -- unlike `teleport-clears-ground` (skipped; see that decision
+# in plans/core-rx-refactor.md's row 9 changelog), where the write and its guard are
+# NOT adjacent and a function-level join proved too coarse.
+#
+#   dl .dl/solid-both-directions.dl --root . --check
+#   dl --check --root .                              # with the other rails
+
+rel hull_solid_wall_guard(path: file, line: int).
+hull_solid_wall_guard(p, line) <-
+  scan("WORK", "rust-sim/core/src/body/mod.rs", p, rev),
+  match(p, rev, /self\.owner\s*<\s*0\s*&&\s*self\.props\.solid/, line).
+
+rel hull_solid_wall_guard_next(path: file, line: int, next: int).
+hull_solid_wall_guard_next(p, line, line + 1) <-
+  hull_solid_wall_guard(p, line).
+
+rel solid_gate_line(path: file, line: int).
+solid_gate_line(p, line) <-
+  scan("WORK", "rust-sim/core/src/body/mod.rs", p, rev),
+  match(p, rev, /SideGate::Solid\b/, line).
+
+rel oneway_gate_line(path: file, line: int).
+oneway_gate_line(p, line) <-
+  scan("WORK", "rust-sim/core/src/body/mod.rs", p, rev),
+  match(p, rev, /SideGate::OneWay\b/, line).
+
+diag(path: p, line: line, severity: "error", code: "solid-both-directions-missing",
+     msg: "the hull-solid-wall guard (self.owner < 0 && self.props.solid) no longer resolves to SideGate::Solid on the next line -- a hull Wall row must block both directions (plans/ship-containment.md #1); if the code moved, re-anchor this rail on the new line, don't drop the check") <-
+  hull_solid_wall_guard_next(p, line, next), !solid_gate_line(p, next).
+
+diag(path: p, line: line, severity: "error", code: "solid-both-directions-regressed",
+     msg: "the hull-solid-wall guard resolved to SideGate::OneWay -- this is the exact regression the ship row-2 fix closed (97d11f5's one-way-purple leak); a solid hull must block both directions") <-
+  hull_solid_wall_guard_next(p, line, next), oneway_gate_line(p, next).

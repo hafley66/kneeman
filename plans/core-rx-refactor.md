@@ -559,6 +559,42 @@ edges only.
 
 ## 15. Row status changelog (newest first)
 
+- **2026-07-06, row 9 partial (structural guard rails).** Three of the four section 8
+  rails landed, each verified live (a temporary canary edit made it fire, then reverted)
+  and each PASSES on current main (they codify existing invariants, not new ones):
+  `.dl/slice-zst.dl` (every file composing a Slice -- hand-written `impl Slice for` or
+  the `slice!`/`slice_tuple_impls!` macros -- carries a `size_of::<..>() == 0` assert
+  somewhere in it; today's four files, fighters.rs/slice.rs/acts.rs/step.rs, all already
+  do); `.dl/acts-priced-surface.dl` (a changed line inside the `Act`/`ItemAct` enum body
+  requires a changed `//!` header line in the same file/commit -- enum span located via
+  `sg` structural match, since `type_entity`/`type_edge` turned out to carry NO per-
+  variant line numbers for Rust enums, checked live before committing to the approach);
+  `.dl/solid-both-directions.dl` (the hull-solid-wall guard in `body/mod.rs` --
+  `self.owner < 0 && self.props.solid` -- must resolve `SideGate::Solid` on the very next
+  line, not regress to `SideGate::OneWay`; guards the ship row-2 fix specifically,
+  `oneway-pair-test`'s general OneWay-construction rule is untouched).
+  **`.dl/teleport-clears-ground.dl` is SKIPPED, not authored** -- reported here instead of
+  silently dropped, per the task's own escape hatch. Investigation (moves/throw.rs's
+  dive-latch pin, station.rs's `occupy`/`stationed_step`, za_warudo.rs's wall-tech branch
+  in `hitstun_slide`) found: the grab-latch pin already clears `ground_plat`/`ground_ink`
+  inline (compliant); the station pin is DELIBERATELY exempt -- it keeps
+  `ground_ink == SHIP_SLOT` so `booster_blast`'s seated-pilot exclusion keeps working
+  (confirmed via `ship_tests.rs`; clearing it would REGRESS an already-fixed bug, not fix
+  one); the wall-tech branch's `pos` write (`n.pos.x = w.x`) is a continuous wall-clamp
+  shared with the non-tech bounce path a few lines below, not a discontinuous teleport,
+  and its enclosing function (`hitstun_slide`) already contains an unrelated
+  `set_ground` call for the FLOOR-tech branch further down -- a function-level span join
+  would call wall-tech "compliant" by accident (false negative), while the real
+  invariant this rail wants is BRANCH-level ("the write and the clear are in the same
+  `if`"), which is outside what `sg`/`match`'s syntactic matching or `type_edge`'s
+  non-control-flow graph can express without a hand-maintained per-branch line list that
+  would just be a comment with extra steps. Did not touch the pre-existing
+  `synctest_runs_deterministic` wall-tech `debug_assert` failure (confirmed byte-
+  identical to clean main both before and after this row's edits) -- its actual trigger
+  is not statically attributable to one of the three named call sites from inspection
+  alone. Row 9's registry-staleness.dl + item-registry codegen (dl codegen kit S4
+  pattern) is carried forward as the remaining row-9 slice.
+
 - **2026-07-06, row 8 (items→0 + the two fighter-mut rails).** The section 0 deviation
   note's "does NOT reach 0" residual is closed: `items/wear.rs` moved to
   `core/src/fighters/wear.rs` (fighter-owned badge-timer state, called from

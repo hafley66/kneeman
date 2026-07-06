@@ -1,0 +1,40 @@
+# slice-zst.dl -- core-rx-refactor.md section 8, row 9 (structural guard rails): every
+# file that composes a `Slice` (hand-written `impl Slice for ..`, or the `slice!`/
+# `slice_tuple_impls!` macros from slice.rs) also carries a `size_of::<..>() == 0`
+# const assertion in the SAME file. "Compositions are types" (plans/core-rx-refactor.md
+# section 7): a phase ZST that quietly grew a field would still compile and still run,
+# just no longer for free -- the assert is the only thing that turns that into a build
+# error instead of a silent regression.
+#
+# Why the macro invocations count too, not just literal `impl Slice for`: `slice!` (see
+# slice.rs) already bakes its OWN `size_of` assert into its expansion for the struct it
+# defines, so a file that only ever calls `slice! { .. }` needs no additional hand-written
+# assert for those -- but `step.rs` composes those per-phase ZSTs into a further alias
+# (`pub type Step = (Tick, Fsm, Actuate, ..)`), and a type ALIAS isn't itself asserted by
+# any macro expansion (the macros are generic over the phases, not over the specific
+# composed alias) -- so `step.rs` needs, and has, its OWN explicit
+# `size_of::<Step>() == 0`. The rail is file-level (not per-symbol-adjacent): if a file
+# composes ANY Slice, some `size_of` check must appear SOMEWHERE in that file.
+#
+#   dl .dl/slice-zst.dl --root . --check
+#   dl --check --root .                    # with the other rails
+
+rel zst_slice_file(path: file).
+zst_slice_file(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  match(p, rev, /impl\s+Slice\s+for\b/, line).
+zst_slice_file(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  match(p, rev, /\bslice!\s*\{/, line).
+zst_slice_file(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  match(p, rev, /\bslice_tuple_impls!/, line).
+
+rel zst_assert_file(path: file).
+zst_assert_file(p) <-
+  scan("WORK", "rust-sim/core/src/**/*.rs", p, rev),
+  match(p, rev, /size_of::<[^>]*>\(\)\s*==\s*0/, line).
+
+diag(path: p, line: 1, severity: "error", code: "slice-zst-missing-assert",
+     msg: "this file composes a Slice (impl Slice for / slice! / slice_tuple_impls!) but has no size_of::<..>() == 0 assert anywhere in it -- add one (plans/core-rx-refactor.md section 7: compositions are types, don't allowlist this away)") <-
+  zst_slice_file(p), !zst_assert_file(p).

@@ -1,0 +1,59 @@
+# acts-priced-surface.dl -- core-rx-refactor.md section 8, row 9 (structural guard
+# rails): a same-commit edit inside the `Act` or `ItemAct` enum body (a new/changed
+# variant) requires a same-commit edit to that file's module-doc header (the `//!` block
+# at the top). Makes "new variant = design conversation" mechanical (plans/core-rx-
+# refactor.md's own phrase) instead of remembered -- `Act`/`ItemAct` are "the priced
+# surface" (section 1): every variant is a promise about what a phase may do to a
+# fighter, so growing the vocabulary should always cost a doc sentence.
+#
+# Git-derived, needs a repo (per the sprefa-dl skill: `changed`/`changed_line` are empty
+# outside git; `agent_edit`/`agent_touch` would be the git-free alternative but only see
+# THIS session's edits, not a full `git diff HEAD`, so they're the wrong choice for a
+# pre-commit gate that must also catch changes staged by hand or by another tool).
+# `changed_line(path, line)` is new-side lines of `git diff -U0 HEAD` (working tree vs
+# HEAD, staged + unstaged) -- exactly "what's about to be committed" at the pre-commit
+# hook's moment, which is the surface this rail needs.
+#
+# Locating "inside the enum body": `type_entity`/`type_edge` (the structural type-graph
+# family) turned out NOT to carry per-variant line numbers for Rust enums -- `type_edge`
+# for an enum's variants is a bare-name pair (`("Act", "Act::Fire", "variant", repo)`,
+# no line column at all), and no `type_entity` row exists per variant either (checked
+# live against this repo before writing this rail). So the enum's span comes from `sg`
+# instead: a structural (not lexical/regex) match of the whole `enum { .. }` node gives
+# an exact `line`..`end_line`, robust to reformatting/comments inside the body -- unlike
+# a hand-rolled brace-counting regex.
+#
+#   dl .dl/acts-priced-surface.dl --root . --check
+#   dl --check --root .                              # with the other rails
+
+rel priced_enum_span(path: file, enum_line: int, enum_end_line: int).
+priced_enum_span(p, line, end_line) <-
+  scan("WORK", "rust-sim/core/src/state.rs", p, rev),
+  sg(p, rev, :rust, "pub enum Act { $$$BODY }", line, col, end_line, end_col).
+priced_enum_span(p, line, end_line) <-
+  scan("WORK", "rust-sim/core/src/items/act.rs", p, rev),
+  sg(p, rev, :rust, "pub enum ItemAct { $$$BODY }", line, col, end_line, end_col).
+
+# A changed line that falls inside the enum's own span, INCLUSIVE of its `pub enum ..{`
+# declaration line (so renaming/re-deriving the enum itself also counts) through its
+# closing brace.
+rel priced_enum_touched(path: file).
+priced_enum_touched(p) <-
+  priced_enum_span(p, enum_line, enum_end_line),
+  changed_line(p, cl), cl >= enum_line, cl <= enum_end_line.
+
+# The module-doc header: every `//!` line in the file. Lexical on purpose -- unlike the
+# enum span, a doc-comment line is unambiguous text with no nesting to get wrong.
+rel priced_doc_line(path: file, line: int).
+priced_doc_line(p, line) <-
+  scan("WORK", "rust-sim/core/src/{state,items/act}.rs", p, rev),
+  match(p, rev, /^\s*\/\/!/, line).
+
+rel priced_doc_touched(path: file).
+priced_doc_touched(p) <-
+  priced_doc_line(p, line),
+  changed_line(p, line).
+
+diag(path: p, line: 1, severity: "error", code: "acts-priced-surface",
+     msg: "Act/ItemAct changed in this file without touching its module-doc header (//! block) in the same change -- update the vocabulary doc alongside the variant (plans/core-rx-refactor.md section 1: Act/ItemAct are the priced surface)") <-
+  priced_enum_touched(p), !priced_doc_touched(p).
