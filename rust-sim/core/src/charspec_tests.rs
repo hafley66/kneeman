@@ -143,3 +143,113 @@ const IDLE: InputFrame = InputFrame {
     grab: false,
     special: false,
 };
+
+// ── (3) Lucas (row 2, plans/swordsman-lucas.md row 7 "fast-Lucas"): selectable, spawns, and
+// distinct from KNEEMAN through the real `step` reducer -- the pattern (1)/(2) above pin, grown
+// to the roster's newest row. `char_id` per fighter is all `step` needs (`for_char` internally);
+// tests always pass the row-0 flat `Tune::default()` as the sim config and read per-character
+// constants (frame windows, reach) off `t.for_char(id)` where a fixture needs them.
+
+#[test]
+fn lucas_is_selectable_and_falls_floatier_than_kneeman() {
+    // char_id 2 selects Lucas's roster row (ROSTER_N bumped 2 -> 3 landing this row); a menu pick
+    // of 2 resolves Lucas's own CharSpec, not a clamp to the last row.
+    let t = Tune::default();
+    assert_eq!(ROSTER_N, 3, "the roster grew by exactly one row for Lucas");
+    assert_ne!(
+        t.for_char(2).gravity,
+        t.for_char(0).gravity,
+        "row 2 resolves Lucas's own physics, not KNEEMAN's"
+    );
+
+    let mut s = SimState::spawn_n(2);
+    for f in s.fighters.iter_mut() {
+        f.state = CharState::Air;
+        f.pos = Vector2::new(600.0, 200.0);
+        f.vel = Vector2::ZERO;
+        f.ground_plat = -1;
+        f.fast_falling = false;
+    }
+    s.fighters[0].char_id = 0; // KNEEMAN
+    s.fighters[1].char_id = 2; // Lucas
+
+    let mut cur = s;
+    for _ in 0..10 {
+        cur = step(&cur, &[&IDLE, &IDLE], &t);
+    }
+    assert!(
+        cur.fighters[1].vel.y < cur.fighters[0].vel.y,
+        "Lucas's floaty-faller gravity accelerates downward SLOWER than KNEEMAN's ({} vs {})",
+        cur.fighters[1].vel.y,
+        cur.fighters[0].vel.y
+    );
+}
+
+#[test]
+fn lucas_ftilt_connects_as_a_disjoint_normal() {
+    // A normal actually connects through `step`: Lucas's ftilt (a disjoint stick sweep, off.x
+    // 96.0 -- past the DUMMY_R 48 hurtbox radius) armed and stepped into a standing victim.
+    let t = Tune::default();
+    let lucas = t.for_char(2);
+    let mut s = SimState::spawn();
+    s.fighters[0].char_id = 2;
+    s.fighters[0].state = CharState::Ftilt;
+    s.fighters[0].frame = lucas.ftilt.boxes[0].start; // the active frame lands this step
+    s.fighters[0].pos = Vector2::new(600.0, GROUND_Y);
+    s.fighters[0].facing = 1.0;
+    s.fighters[0].ground_plat = 0;
+    s.fighters[0].arm_hits();
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].pos = Vector2::new(600.0 + 96.0, GROUND_Y); // sits at the tip's off.x
+    s.fighters[1].ground_plat = 0;
+
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[1].damage, 10.0,
+        "Lucas's ftilt damage lands on the victim"
+    );
+    assert!(c.fighters[1].hitstun > 0, "the connect launches hitstun");
+}
+
+/// A grabber (`char_id`) mid-`Grab`, active window live this step, `gap` px from a standing victim.
+fn grab_fixture(t: &Tune, char_id: u8, gap: f32) -> SimState {
+    let row = t.for_char(char_id);
+    let mut s = SimState::spawn();
+    s.fighters[0].char_id = char_id;
+    s.fighters[0].state = CharState::Grab;
+    s.fighters[0].frame = row.grab_startup; // inside [grab_startup, grab_startup+grab_active)
+    s.fighters[0].pos = Vector2::new(600.0, GROUND_Y);
+    s.fighters[0].facing = 1.0;
+    s.fighters[0].ground_plat = 0;
+    s.fighters[1].pos = Vector2::new(600.0 + gap, GROUND_Y);
+    s.fighters[1].ground_plat = 0;
+    s
+}
+
+#[test]
+fn lucas_tether_grab_reaches_farther_than_kneeman() {
+    // grab_range is the ONLY reach mechanism `resolve_grab` reads (moves/throw.rs) -- this codebase
+    // has no Hitbox-shaped "Grab role" to author against. Lucas's tether is that same scalar, more
+    // than doubled (230.0 vs KNEEMAN's 100.0): a 250px gap sits within Lucas's catch tolerance
+    // (grab_range 230 + victim hurtbox r 48 + GRAB_CATCH_R 36 slop = up to 314px) but beyond
+    // KNEEMAN's (100 + 48 + 36 = up to 184px).
+    let t = Tune::default();
+    assert!(
+        t.for_char(2).grab_range > t.for_char(0).grab_range * 2.0,
+        "Lucas's grab_range more than doubles KNEEMAN's"
+    );
+
+    let s = grab_fixture(&t, 2, 250.0);
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[0].grab_link, 1,
+        "Lucas's tether catches at a 250px gap"
+    );
+
+    let s = grab_fixture(&t, 0, 250.0);
+    let c = step(&s, &[&IDLE, &IDLE], &t);
+    assert_eq!(
+        c.fighters[0].grab_link, -1,
+        "the same 250px gap is out of KNEEMAN's reach"
+    );
+}

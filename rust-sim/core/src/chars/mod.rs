@@ -9,12 +9,13 @@
 
 pub(crate) mod falcon;
 pub(crate) mod kneeman;
+pub(crate) mod lucas;
 
 use crate::{CharSpec, ROSTER_N};
 
 /// The built-in roster, row order fixed (`char_id` indexes it): row 0 Knee Man, row 1
-/// Falcon. `Tune::default` reads this to seed both the flat view (row 0) and the full
-/// `roster` array.
+/// Falcon, row 2 Lucas (plans/swordsman-lucas.md row 7, "fast-Lucas" pass). `Tune::default`
+/// reads this to seed both the flat view (row 0) and the full `roster` array.
 pub fn roster() -> [CharSpec; ROSTER_N] {
-    [kneeman::spec(), falcon::spec()]
+    [kneeman::spec(), falcon::spec(), lucas::spec()]
 }
