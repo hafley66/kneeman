@@ -331,8 +331,8 @@ pub(crate) fn reduce_next_state(
         // an attack press no matter what). No fighter-grab exists in the air today, so this can't
         // collide with one; `grabbing` (below) still keys off `Act::Pickup` either way.
         act = Act::Pickup;
-    } else if let Some(a) = crate::station::occupy_intent(&n, items, i, t, grab) {
-        act = a; // empty-handed interact over a mounted station: OCCUPY it (in `grabbing`, so no jab)
+    } else if let Some(a) = crate::station::occupy_intent(&n, items, t, grab) {
+        act = a; // empty-handed GRAB over a mounted station: OCCUPY it (in `grabbing`, so no jab)
     }
     // footstool: an airborne jump press directly above another body converts to a head-hop.
     // Decided HERE (not the Air arm) so the movement lane is consumed before the double-jump

@@ -43,14 +43,15 @@ fn crewed() -> (SimState, Tune) {
 }
 
 /// Fighter 0 seated at the ship's one station (the helm fixture `SimState::spawn` seeds, occupied
-/// via an attack press); fighter 1 parked on the main stage. The occupy press itself never leaks
-/// into a steer/thrust read: `station` is still -1 when `ship::steer_from_riders` runs at the top
-/// of THIS same step (steer runs before the FSM phase that actuates `Act::Occupy`), so the seat
-/// only starts piloting next frame.
+/// via a GRAB press -- plans/ship-containment.md #3: attack alone no longer occupies, so an
+/// ordinary jab thrown after landing doesn't hijack into piloting); fighter 1 parked on the main
+/// stage. The occupy press itself never leaks into a steer/thrust read: `station` is still -1
+/// when `ship::steer_from_riders` runs at the top of THIS same step (steer runs before the FSM
+/// phase that actuates `Act::Occupy`), so the seat only starts piloting next frame.
 fn seated() -> (SimState, Tune) {
     let (mut s, t) = crewed();
-    let attack = InputFrame { attack: true, ..IDLE };
-    s = step(&s, &[&attack, &IDLE], &t);
+    let grab = InputFrame { grab: true, ..IDLE };
+    s = step(&s, &[&grab, &IDLE], &t);
     assert_eq!(s.fighters[0].station, 0, "seated for the steer/thrust tests");
     (s, t)
 }
@@ -196,6 +197,94 @@ fn idle_engine_does_not_blast() {
     let v = &s.fighters[1];
     assert_ne!(v.state, CharState::Launched, "no throttle, no flame");
     assert_eq!(v.hitstun, 0);
+}
+
+// ── entry force-field (plans/ship-containment.md #2/#3, 2026-07-06 playtest) ───────────────────────
+//
+// "entering the ball has weird force field, maybe the pilot item or a ledge initiate." Repro'd all
+// four candidates: the container-lip ledge-snap was already fixed by the directional grab zone
+// (commit 1/5 -- an entering body never grabs the hatch lip, see hull_gate_tests); a plain fall-in
+// with IDLE input only ever changes velocity via the intended solid-hull bounce (commit 2/5), never
+// an unexplained snap. Two REAL culprits: (1) an ordinary ATTACK press near the helm (whose anchor
+// sits exactly where a crew member naturally lands after dropping through the hatch) used to hijack
+// into `Act::Occupy`, hard-zeroing velocity and freezing the FSM every frame after -- fixed by
+// requiring GRAB (station.rs::occupy_intent); (2) `booster_blast` could launch a body already
+// CONTAINED by the hull (grounded on it) with zero input of its own, whenever another rider thrust
+// -- fixed by excluding `ground_ink == SHIP_SLOT` and the seated pilot from the blast (ship.rs).
+
+#[test]
+fn entering_with_momentum_preserves_velocity_until_a_helm_mount_input_fires() {
+    // A body falls into the hull with horizontal momentum and IDLE input the whole time: it must
+    // retain its momentum (bouncing off the solid walls per commit 2/5, never a force-field snap)
+    // and never gets teleported/zeroed/stationed absent a deliberate grab-the-helm press.
+    let t = tune();
+    let mut s = SimState::spawn();
+    s.fighters[0].pos = Vector2::new(SHIP_HOME.x - 40.0, SHIP_HOME.y - SHIP_R - 40.0);
+    s.fighters[0].vel = Vector2::new(220.0, 100.0);
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    let mut ever_moving = false;
+    for frame in 0..90 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        let f = &s.fighters[0];
+        assert_eq!(f.station, -1, "no button ever pressed: never auto-occupies (frame {frame})");
+        if f.vel.length() > 1.0 {
+            ever_moving = true;
+        }
+    }
+    assert!(
+        ever_moving,
+        "momentum must carry/bounce through the fall, never dead-frozen the instant it enters"
+    );
+}
+
+#[test]
+fn attack_near_the_station_never_occupies_it() {
+    // The fix: attack alone is an ordinary jab everywhere, including standing right on the helm's
+    // anchor -- only a deliberate GRAB press mounts it.
+    let (mut s, t) = crewed();
+    let attack = InputFrame { attack: true, ..IDLE };
+    s = step(&s, &[&attack, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, -1, "attack must never occupy the station");
+    assert!(
+        !airborne(s.fighters[0].state) && s.fighters[0].state != CharState::Stand,
+        "an ordinary attack near the helm still starts an ordinary jab, state={:?}",
+        s.fighters[0].state
+    );
+}
+
+#[test]
+fn contained_crew_exempt_from_the_ships_own_exhaust() {
+    // A crew member already grounded ON the hull, near the rim, must not get launched by their own
+    // ship's exhaust just for standing there while someone else pilots + thrusts.
+    let t = tune();
+    let x = SHIP_HOME.x - SHIP_R + 20.0; // near the rim, close to the exhaust annulus
+    let y = ink_floor_y_at(&SimState::spawn().paths[SHIP_SLOT], x).expect("valid hull x");
+    let mut s = SimState::spawn();
+    s.fighters[0].pos = Vector2::new(x, y);
+    s.fighters[0].vel = Vector2::ZERO;
+    s.fighters[0].state = CharState::Stand;
+    s.fighters[0].ground_ink = SHIP_SLOT as i8;
+    s.fighters[0].ground_plat = 0;
+    s.fighters[1].pos = station_anchor(&s.paths, 0).unwrap();
+    s.fighters[1].station = 0;
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    s.fighters[1].ground_ink = SHIP_SLOT as i8;
+    let thrust = InputFrame { cx: 1.0, attack_held: true, ..IDLE };
+    for frame in 0..10 {
+        s = step(&s, &[&IDLE, &thrust], &t);
+        let f = &s.fighters[0];
+        assert_ne!(
+            f.state,
+            CharState::Launched,
+            "contained crew must never eat their own ship's exhaust (frame {frame})"
+        );
+    }
 }
 
 /// Grounded fighter 0 on the hull surface at world-x `x`, walking with `facing`; fighter 1 parked
@@ -468,10 +557,11 @@ fn occupying_locks_pos_to_the_anchor() {
     assert_eq!(s.items[slot].mount, 0, "seeded item is mounted to anchor 0");
     let anchor = station_anchor(&s.paths, 0).unwrap();
 
-    // interact (attack) over the station in reach: occupies instead of pocketing / jabbing
-    let attack = InputFrame { attack: true, ..IDLE };
-    s = step(&s, &[&attack, &IDLE], &t);
-    assert_eq!(s.fighters[0].station, 0, "attack over the station occupied it");
+    // interact (grab) over the station in reach: occupies instead of pocketing / jabbing. Attack
+    // alone must NOT occupy (plans/ship-containment.md #3) -- it stays free for ordinary combat.
+    let grab = InputFrame { grab: true, ..IDLE };
+    s = step(&s, &[&grab, &IDLE], &t);
+    assert_eq!(s.fighters[0].station, 0, "grab over the station occupied it");
     assert_eq!(s.fighters[0].holding, -1, "occupying does not pocket the station");
     assert!(
         s.items[slot].active() && s.items[slot].mount == 0,
@@ -496,8 +586,8 @@ fn jump_releases_the_station_and_restores_movement() {
     // Jump breaks the lock: the rider pops out of the seat, becomes airborne, and is free to move
     // again (leaves the anchor point) instead of staying pinned.
     let (mut s, t) = crewed();
-    let attack = InputFrame { attack: true, ..IDLE };
-    s = step(&s, &[&attack, &IDLE], &t);
+    let grab = InputFrame { grab: true, ..IDLE };
+    s = step(&s, &[&grab, &IDLE], &t);
     assert_eq!(s.fighters[0].station, 0, "occupied");
     // settle the lock a couple frames
     s = step(&s, &[&IDLE, &IDLE], &t);
@@ -621,8 +711,8 @@ fn a_second_fighter_cannot_take_an_occupied_station() {
     let (mut s, t) = crewed();
     let anchor = station_anchor(&s.paths, 0).unwrap();
 
-    let attack = InputFrame { attack: true, ..IDLE };
-    s = step(&s, &[&attack, &IDLE], &t);
+    let grab = InputFrame { grab: true, ..IDLE };
+    s = step(&s, &[&grab, &IDLE], &t);
     assert_eq!(s.fighters[0].station, 0, "fighter 0 occupied first");
 
     // drop fighter 1 right onto the station, grounded on the hull, and have it interact
@@ -634,7 +724,7 @@ fn a_second_fighter_cannot_take_an_occupied_station() {
     s.fighters[1].holding = -1;
 
     for f in 0..10 {
-        s = step(&s, &[&IDLE, &attack], &t);
+        s = step(&s, &[&IDLE, &grab], &t);
         assert_eq!(
             s.fighters[1].station, -1,
             "station is taken; fighter 1 can't occupy it (frame {f})"

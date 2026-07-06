@@ -89,17 +89,22 @@ pub(crate) fn repin_mounted(n: &mut SimState) {
     }
 }
 
-/// The occupy INTENT a fighter's FSM emits: empty-handed (the caller already gated that), not already
-/// stationed, an attack/grab press, and a mounted station in reach → `Act::Occupy`. Pure; the
-/// one-rider "already taken?" check is cross-fighter and lives in `occupy` (actuation).
+/// The occupy INTENT a fighter's FSM emits: empty-handed (the caller already gated that), not
+/// already stationed, a mounted station in reach, AND a DELIBERATE grab press -- attack alone
+/// never occupies (plans/ship-containment.md #3, 2026-07-06 playtest: "entering the ball has a
+/// weird force field"). The station anchor sits right where a crew member naturally lands after
+/// dropping through the hatch (`SHIP_STATIONS[0]`'s doc), so an ordinary jab thrown moments after
+/// landing used to hijack into piloting -- `occupy` hard-zeroes velocity and freezes the FSM every
+/// frame after, reading exactly as an inexplicable snap. Grab is the same "interact" button every
+/// other deliberate mount/pickup ritual reads; attack stays free for combat, in or out of the
+/// hull. Pure; the one-rider "already taken?" check is cross-fighter and lives in `occupy`.
 pub(crate) fn occupy_intent(
     f: &Fighter,
     items: &[Item; MAX_ITEMS],
-    i: &InputFrame,
     t: &Tune,
     grab: bool,
 ) -> Option<Act> {
-    if f.station >= 0 || !(i.attack || grab) {
+    if f.station >= 0 || !grab {
         return None;
     }
     let k = nearest_station(f, items, t)?;

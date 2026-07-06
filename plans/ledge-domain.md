@@ -90,6 +90,29 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-06: entry force-field fixed (plans/ship-containment.md commit 3/5). REPRO'd all four §2
+  candidates before touching code (a scratch test module, deleted after): (a) container-lip
+  ledge-snap -- already fixed by commit 1/5's directional grab zone, confirmed no regression;
+  (b) a plain fall-in with IDLE input only ever changes velocity via the intended solid-hull
+  bounce (commit 2/5), never an unexplained snap; (c) `station::occupy_intent` -- a normal ATTACK
+  press near the helm (whose anchor sits exactly where a crew member lands after dropping through
+  the hatch) hijacked into `Act::Occupy`, hard-zeroing velocity and freezing the FSM every frame
+  after (`stationed_step`) -- CONFIRMED via repro (attack near an at-rest fighter flipped
+  `station` from -1 to 0); (d) `ship::booster_blast` -- a body already CONTAINED by the hull
+  (`ground_ink == SHIP_SLOT`) got instantly launched by another rider's thrust with zero input of
+  its own -- CONFIRMED via repro (a stationary contained fighter was hit for the full
+  `booster_kb` on the very first exposed frame). Two real culprits, both fixed: `occupy_intent`
+  now requires GRAB specifically (attack stays an ordinary jab everywhere, including standing on
+  the anchor) -- `seated()`'s test fixture and the three tests that mounted via attack directly
+  (`occupying_locks_pos_to_the_anchor`, `jump_releases_the_station_and_restores_movement`,
+  `a_second_fighter_cannot_take_an_occupied_station`) now use grab. `booster_blast` excludes
+  `ground_ink == SHIP_SLOT` bodies and the seated pilot from its victim loop -- an APPROACHING
+  body still outside the hull remains a legitimate hazard (`booster_blasts_down_the_exhaust`
+  unchanged, still passes). No new Fighter/SimState fields. New tests:
+  `entering_with_momentum_preserves_velocity_until_a_helm_mount_input_fires` (the plan's required
+  entry-momentum pin), `attack_near_the_station_never_occupies_it`,
+  `contained_crew_exempt_from_the_ships_own_exhaust`. Full suite: `smash_core` 283/283, `smash_net`
+  17/18 (pre-existing baseline failure, untouched). Directed.
 - 2026-07-06: hull purple walls SOLID both ways + bounce (plans/ship-containment.md commit 2/5;
   this doc rather than a hull-specific one, per the task's single-changelog convention). SUPERSEDES
   97d11f5's one-way-purple call: the user's spec is "once your ECB crosses me from my back, you

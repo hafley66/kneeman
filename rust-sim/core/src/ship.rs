@@ -56,6 +56,14 @@ pub(crate) fn booster_blast(n: &mut SimState, t: &Tune) {
         if f.hitstun > 0 || f.hitlag > 0 || f.intangible || f.invuln > 0 {
             continue;
         }
+        // Crew CONTAINED by the hull (grounded on it, e.g. walking the bowl floor near the rim)
+        // and the seated pilot never eat their own ship's exhaust (plans/ship-containment.md #3,
+        // 2026-07-06 playtest: a body just standing/riding the hull could get caught in the
+        // annulus band and instantly launched with zero input of its own -- "weird force field").
+        // An approaching body from OUTSIDE, not yet contained, is still a real hazard.
+        if f.station >= 0 || f.ground_ink == stage::SHIP_SLOT as i8 {
+            continue;
+        }
         let (c, r) = hurtbox(f);
         let v = c - center;
         let d = v.length();
