@@ -559,6 +559,38 @@ edges only.
 
 ## 15. Row status changelog (newest first)
 
+- **2026-07-06, row 9 completion (item registry codegen).** The auto-registration end
+  state section 8 named ("a `dl` program walks `items/`, emits the registry match arms
+  as a checked-in generated file, the staleness rail turns a forgotten regen into a
+  blocked commit") landed for `spec_for`/`dispatch_tick`, same gen-sink + staleness-rail
+  shape as `rust-signals-kit.md` S4's `gen-tune-paths.dl`/`lint-tune-paths-stale.dl` lab
+  (read as the working template, per the task brief). New file
+  `core/src/items/registry_gen.rs` holds both dispatch matches between
+  `// sprefa:gen <region>`/`// sprefa:end` markers; `behavior.rs` re-exports them
+  (`pub(crate) use super::registry_gen::{dispatch_tick, spec_for};`) so every existing
+  `behavior::spec_for`/`behavior::dispatch_tick` call site (item.rs) is untouched.
+  `.dl/gen-items-registry.dl` derives arms from every `impl ItemBehavior for
+  <Variant>Kind` block under `core/src/items/*.rs`: the `<Variant>Kind` -> `ItemKind::
+  <Variant>` mapping is a hard, exceptionless naming convention (verified against all 14
+  kinds before relying on it) via `strip_suffix(kind, "Kind")`; `on_tick`-override
+  membership (which kinds get a `dispatch_tick` arm vs falling through the hand-written
+  trailing wildcard) needed the impl block's own line SPAN (via `sg`, not just its start
+  line) to correctly separate two kinds sharing one file (`bomb.rs`'s BobGun/Bomb,
+  `laser_gun.rs`'s LaserGun/LaserBolt) -- a same-file, different-kind `on_tick` would
+  false-positive on a start-line-only test. `.dl/registry-staleness.dl` independently
+  re-derives the same expected set and diffs it against what the generated file actually
+  declares (four drift signals: impl-with-no-arm, arm-with-no-impl, each in both
+  directions for the tick set). Round-trip confirmed clean, not lossy: first regen
+  reordered the 14 `spec_for` arms to canonical (alphabetical-by-variant) order -- a
+  one-time, behavior-inert cosmetic diff (Rust match-arm order never affects an
+  exhaustive enum match) -- and reproduced the exact 5-kind `dispatch_tick` set
+  (AcCore/Bomb/LaserBolt/PlasmaBall/Rocket) the hand-written version already had, byte-
+  for-byte on the second run (convergent). Canary-verified twice: dropped an arm by hand
+  -> `registry-staleness` fired -> `just regen-items-registry` fixed it and `dl --check`
+  returned to exit 0. `just regen-items-registry` wires the regen command. Full suite +
+  4-player SyncTest green throughout; the pre-existing single-player
+  `synctest_runs_deterministic` wall-tech failure is unrelated and untouched.
+
 - **2026-07-06, row 9 partial (structural guard rails).** Three of the four section 8
   rails landed, each verified live (a temporary canary edit made it fire, then reverted)
   and each PASSES on current main (they codify existing invariants, not new ones):
@@ -593,7 +625,7 @@ edges only.
   identical to clean main both before and after this row's edits) -- its actual trigger
   is not statically attributable to one of the three named call sites from inspection
   alone. Row 9's registry-staleness.dl + item-registry codegen (dl codegen kit S4
-  pattern) is carried forward as the remaining row-9 slice.
+  pattern) landed separately -- see the entry above.
 
 - **2026-07-06, row 8 (items→0 + the two fighter-mut rails).** The section 0 deviation
   note's "does NOT reach 0" residual is closed: `items/wear.rs` moved to

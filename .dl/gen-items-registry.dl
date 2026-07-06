@@ -1,0 +1,71 @@
+# gen-items-registry.dl -- codegen the `spec_for`/`dispatch_tick` dispatch arms for
+# `core/src/items/registry_gen.rs` from the live `impl ItemBehavior for <Variant>Kind`
+# blocks across `core/src/items/*.rs`. core-rx-refactor.md section 8/row 9 (the "file in
+# a folder is ready to go" ask), same gen-sink + staleness-rail shape as
+# rust-signals-kit.md S4's `gen-tune-paths.dl` (that lab's the template this copies).
+#
+#   dl .dl/gen-items-registry.dl --root .        # regen (also: `just regen-items-registry`)
+#
+# Writes core/src/items/registry_gen.rs between its `// sprefa:gen <region>` markers.
+# Convergent (no write when bytes match); `gen` never runs under --check/--lsp, so this
+# file is inert on the pre-commit rail -- the staleness diag lives in
+# .dl/registry-staleness.dl.
+#
+# All rels are `rg_`-prefixed: `dl --check` shares ONE rel namespace across every
+# .dl/*.dl, so names must stay globally unique (see items-no-fighter-mut.dl's header for
+# the collision this convention avoids).
+#
+# The registry has no `type_edge`/`type_entity` shortcut (checked live authoring the
+# acts-priced-surface rail: Rust enum VARIANTS carry no line numbers in that family), so
+# this walks the same `match` + `sg` combination that rail settled on: `match` with a
+# named capture for the impl'd type name, `sg` for the impl block's line span (to test
+# whether `on_tick` falls inside THIS kind's block, not a neighboring one in the same
+# file -- bomb.rs and laser_gun.rs each hold two kinds).
+
+# --- every `impl ItemBehavior for <Kind>` block, the kind's own start line -------------
+rel rg_kind_impl(path: file, line: int, kind: text).
+rg_kind_impl(p, line, kind) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  match(p, rev, /impl\s+ItemBehavior\s+for\s+(?<kind>\w+)/, line).
+
+# `<Variant>Kind` -> `<Variant>` (the ItemKind enum variant): a hard naming convention,
+# not derived from the enum -- true for all 14 kinds today, checked live before writing
+# this rule (ac_core.rs..wings.rs plus behavior.rs's NoneKind/StationKind).
+rel rg_variant(path: file, line: int, kind: text, variant: text).
+rg_variant(p, line, kind, strip_suffix(kind, "Kind")) <- rg_kind_impl(p, line, kind).
+
+# --- the impl block's line span (for the on_tick containment test below) --------------
+rel rg_impl_span(path: file, line: int, end_line: int).
+rg_impl_span(p, line, end_line) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  sg(p, rev, :rust, "impl ItemBehavior for $KIND { $$$BODY }", line, col, end_line, end_col).
+
+rel rg_kind_span(path: file, kind: text, variant: text, line: int, end_line: int).
+rg_kind_span(p, kind, variant, line, end_line) <-
+  rg_variant(p, line, kind, variant), rg_impl_span(p, line, end_line).
+
+# --- does this kind override on_tick? (line falls inside ITS OWN span, not a sibling's) -
+rel rg_on_tick_line(path: file, line: int).
+rg_on_tick_line(p, line) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  match(p, rev, /fn\s+on_tick\s*\(&self,/, line).
+
+rel rg_has_on_tick(path: file, kind: text, variant: text).
+rg_has_on_tick(p, kind, variant) <-
+  rg_kind_span(p, kind, variant, l0, l1),
+  rg_on_tick_line(p, ol), ol >= l0, ol <= l1.
+
+# --- splice targets: the marker regions in the generated sink -------------------------
+rel rg_region(path: file, l0: int, l1: int, name: text).
+rg_region(p, l0, l1, name) <-
+  scan("WORK", "rust-sim/core/src/items/registry_gen.rs", p, rev),
+  comment(p, rev, /sprefa:gen $name$/, /sprefa:end/, l0, l1, name).
+
+# spec_for arms: every kind, unconditionally.
+gen(p, l0, l1, "        ItemKind::{variant} => {kind}.spec(),") <-
+  rg_region(p, l0, l1, "spec-arms"), rg_variant(_, _, kind, variant).
+
+# dispatch_tick arms: only kinds overriding on_tick (everyone else falls through the
+# hand-written trailing wildcard, which stays outside the generated region).
+gen(p, l0, l1, "        ItemKind::{variant} => {kind}.on_tick(it, cx),") <-
+  rg_region(p, l0, l1, "tick-arms"), rg_has_on_tick(_, kind, variant).

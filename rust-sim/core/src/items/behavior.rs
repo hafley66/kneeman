@@ -11,21 +11,17 @@ use crate::body::Soup;
 use crate::combat::{Aim, Swing};
 use crate::item::item_landing;
 use crate::{
-    geo, hurtbox, out_of_bounds, strike_ink, Badge, Fighter, FxKind, Item, ItemConfig, ItemKind,
-    Land, SimState, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT,
+    geo, hurtbox, out_of_bounds, strike_ink, Badge, Fighter, FxKind, Item, ItemConfig, Land,
+    SimState, Tune, Vector2, DT, FLOOR_LEFT, FLOOR_RIGHT,
 };
 
 use super::act;
-use super::ac_core::AcCoreKind;
-use super::bomb::{BobGunKind, BombKind};
-use super::ink_gun::InkGunKind;
-use super::laser_gun::{LaserBoltKind, LaserGunKind};
-use super::pen::PenKind;
-use super::plasma::PlasmaBallKind;
-use super::rocket::RocketKind;
-use super::tetris_drop::TetrisDropperKind;
-use super::tetris_gun::TetrisGunKind;
-use super::wings::WingsBadgeKind;
+
+// The one dispatch match for the data row and the per-tick hook are GENERATED
+// (core-rx-refactor.md row 9): re-exported from `registry_gen` so every existing
+// `behavior::spec_for` / `behavior::dispatch_tick` call site is untouched. Regen via
+// `just regen-items-registry`; `.dl/registry-staleness.dl` gates drift.
+pub(crate) use super::registry_gen::{dispatch_tick, spec_for};
 
 /// How a kind attaches to a fighter, if at all. Classifiers (`is_gun`/`is_pen`/
 /// `is_held_tool`/`badge`) derive from this -- one source of truth (mod-api.md Tier 0).
@@ -139,8 +135,9 @@ pub(crate) trait ItemBehavior {
 }
 
 /// `ItemKind::None` never reaches a hook (`update_items` skips inactive slots), but the
-/// dispatch matches below stay exhaustive over `ItemKind` rather than pre-filtering it.
-struct NoneKind;
+/// generated dispatch matches (`registry_gen`) stay exhaustive over `ItemKind` rather
+/// than pre-filtering it. `pub(crate)`: referenced from `registry_gen`, a sibling module.
+pub(crate) struct NoneKind;
 impl ItemBehavior for NoneKind {
     fn spec(&self) -> ItemSpec {
         ItemSpec {
@@ -162,7 +159,8 @@ impl ItemBehavior for NoneKind {
 /// projectile, no attach mode (never pocketed — the `mount >= 0` gate in `update_items` skips
 /// its whole tick, and a fighter interacting with it OCCUPIES the station instead of pocketing
 /// it), no gravity, no landing. Only its `spec()` matters; it writes no per-tick hook.
-struct StationKind;
+/// `pub(crate)`: referenced from `registry_gen`, a sibling module.
+pub(crate) struct StationKind;
 impl ItemBehavior for StationKind {
     fn spec(&self) -> ItemSpec {
         ItemSpec {
@@ -177,41 +175,6 @@ impl ItemBehavior for StationKind {
             despawn_when_spent: false,
             catchable: false,
         }
-    }
-}
-
-/// The one dispatch match for the data row. The only other shared merge point besides
-/// the `ItemKind` enum itself and `dispatch_tick` below (mod-api.md Tier 0's registry).
-pub(crate) fn spec_for(kind: ItemKind) -> ItemSpec {
-    match kind {
-        ItemKind::None => NoneKind.spec(),
-        ItemKind::Station => StationKind.spec(),
-        ItemKind::LaserGun => LaserGunKind.spec(),
-        ItemKind::LaserBolt => LaserBoltKind.spec(),
-        ItemKind::BobGun => BobGunKind.spec(),
-        ItemKind::Bomb => BombKind.spec(),
-        ItemKind::Pen => PenKind.spec(),
-        ItemKind::TetrisGun => TetrisGunKind.spec(),
-        ItemKind::InkGun => InkGunKind.spec(),
-        ItemKind::WingsBadge => WingsBadgeKind.spec(),
-        ItemKind::AcCore => AcCoreKind.spec(),
-        ItemKind::Rocket => RocketKind.spec(),
-        ItemKind::PlasmaBall => PlasmaBallKind.spec(),
-        ItemKind::TetrisDropper => TetrisDropperKind.spec(),
-    }
-}
-
-/// The one dispatch match for the per-tick hook. `update_items` calls this only for
-/// kinds whose tick isn't already generic (held-tool follow/settle, badge settle stay
-/// literal in `update_items`, gated by `spec_for`'s classifiers instead).
-pub(crate) fn dispatch_tick(kind: ItemKind, it: Item, cx: &mut ItemCx) -> (Item, ItemFx) {
-    match kind {
-        ItemKind::LaserBolt => LaserBoltKind.on_tick(it, cx),
-        ItemKind::Bomb => BombKind.on_tick(it, cx),
-        ItemKind::Rocket => RocketKind.on_tick(it, cx),
-        ItemKind::PlasmaBall => PlasmaBallKind.on_tick(it, cx),
-        ItemKind::AcCore => AcCoreKind.on_tick(it, cx),
-        _ => (it, ItemFx::None),
     }
 }
 

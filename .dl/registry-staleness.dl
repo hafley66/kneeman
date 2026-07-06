@@ -1,0 +1,100 @@
+# registry-staleness.dl -- `dl --check` rail: fire a `diag` when the checked-in
+# `core/src/items/registry_gen.rs` has drifted from the live `impl ItemBehavior for
+# <Variant>Kind` blocks under `core/src/items/*.rs`. core-rx-refactor.md row 9, same
+# gen+staleness pairing as rust-signals-kit.md S4's `lint-tune-paths-stale.dl` (the
+# template this copies).
+#
+# `gen` never runs under --check, so the generated file is frozen on the rail; this
+# program only READS. Three drift signals, all pointing at the same fix (`just
+# regen-items-registry` / `dl .dl/gen-items-registry.dl --root .`):
+#   1. a kind with an ItemBehavior impl but no spec_for arm     (kind file added)
+#   2. a spec_for arm with no matching ItemBehavior impl        (kind file removed/renamed)
+#   3. a kind overriding on_tick with no dispatch_tick arm, OR a dispatch_tick arm for a
+#      kind that no longer overrides on_tick                    (on_tick added/removed)
+#
+# The derivation (kind_impl -> variant -> on_tick membership) is DUPLICATED from
+# .dl/gen-items-registry.dl on purpose: this rail is the independent recompute the
+# generator is checked against, same reasoning as lint-tune-paths-stale.dl's header.
+# Rels are `rs_`-prefixed -- `dl --check` shares ONE rel namespace across every
+# `.dl/*.dl` (see items-no-fighter-mut.dl's header for the collision this avoids).
+
+# ============ live truth: every ItemBehavior impl, its variant, its on_tick status =====
+rel rs_kind_impl(path: file, line: int, kind: text).
+rs_kind_impl(p, line, kind) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  match(p, rev, /impl\s+ItemBehavior\s+for\s+(?<kind>\w+)/, line).
+
+rel rs_variant(path: file, line: int, kind: text, variant: text).
+rs_variant(p, line, kind, strip_suffix(kind, "Kind")) <- rs_kind_impl(p, line, kind).
+
+rel rs_impl_span(path: file, line: int, end_line: int).
+rs_impl_span(p, line, end_line) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  sg(p, rev, :rust, "impl ItemBehavior for $KIND { $$$BODY }", line, col, end_line, end_col).
+
+rel rs_kind_span(path: file, kind: text, variant: text, line: int, end_line: int).
+rs_kind_span(p, kind, variant, line, end_line) <-
+  rs_variant(p, line, kind, variant), rs_impl_span(p, line, end_line).
+
+rel rs_on_tick_line(path: file, line: int).
+rs_on_tick_line(p, line) <-
+  scan("WORK", "rust-sim/core/src/items/*.rs", p, rev),
+  match(p, rev, /fn\s+on_tick\s*\(&self,/, line).
+
+rel rs_expected_tick(variant: text).
+rs_expected_tick(variant) <-
+  rs_kind_span(p, _, variant, l0, l1),
+  rs_on_tick_line(p, ol), ol >= l0, ol <= l1.
+
+rel rs_expected_spec(variant: text).
+rs_expected_spec(variant) <- rs_variant(_, _, _, variant).
+
+# ============ what the generated file actually declares ================================
+rel rs_region(path: file, l0: int, l1: int, name: text).
+rs_region(p, l0, l1, name) <-
+  scan("WORK", "rust-sim/core/src/items/registry_gen.rs", p, rev),
+  comment(p, rev, /sprefa:gen $name$/, /sprefa:end/, l0, l1, name).
+
+rel rs_spec_region(path: file, l0: int, l1: int).
+rs_spec_region(p, l0, l1) <- rs_region(p, l0, l1, "spec-arms").
+
+rel rs_tick_region(path: file, l0: int, l1: int).
+rs_tick_region(p, l0, l1) <- rs_region(p, l0, l1, "tick-arms").
+
+rel rs_actual_arm(path: file, line: int, variant: text).
+rs_actual_arm(p, line, variant) <-
+  scan("WORK", "rust-sim/core/src/items/registry_gen.rs", p, rev),
+  match(p, rev, /ItemKind::(?<variant>\w+)\s*=>/, line).
+
+rel rs_actual_spec(variant: text).
+rs_actual_spec(variant) <-
+  rs_actual_arm(p, line, variant), rs_spec_region(p, l0, l1), line > l0, line < l1.
+
+rel rs_actual_tick(variant: text).
+rs_actual_tick(variant) <-
+  rs_actual_arm(p, line, variant), rs_tick_region(p, l0, l1), line > l0, line < l1.
+
+# ============ drift diagnostics =========================================================
+# 1a. a kind with an impl but no spec_for arm (kind file added, registry not regenerated)
+diag(path: "rust-sim/core/src/items/registry_gen.rs", line: 1, severity: "error",
+     code: "registry-staleness",
+     msg: "registry_gen.rs STALE: ItemKind::${variant} has an ItemBehavior impl but no spec_for arm -- rerun `just regen-items-registry` (dl .dl/gen-items-registry.dl --root .)") <-
+  rs_expected_spec(variant), !rs_actual_spec(variant).
+
+# 1b. a spec_for arm with no matching impl (kind file removed/renamed, registry stale)
+diag(path: "rust-sim/core/src/items/registry_gen.rs", line: 1, severity: "error",
+     code: "registry-staleness",
+     msg: "registry_gen.rs STALE: spec_for has an ItemKind::${variant} arm with no matching ItemBehavior impl -- rerun `just regen-items-registry`") <-
+  rs_actual_spec(variant), !rs_expected_spec(variant).
+
+# 2a. a kind overriding on_tick with no dispatch_tick arm
+diag(path: "rust-sim/core/src/items/registry_gen.rs", line: 1, severity: "error",
+     code: "registry-staleness",
+     msg: "registry_gen.rs STALE: ItemKind::${variant} overrides on_tick but has no dispatch_tick arm -- rerun `just regen-items-registry`") <-
+  rs_expected_tick(variant), !rs_actual_tick(variant).
+
+# 2b. a dispatch_tick arm for a kind that no longer overrides on_tick
+diag(path: "rust-sim/core/src/items/registry_gen.rs", line: 1, severity: "error",
+     code: "registry-staleness",
+     msg: "registry_gen.rs STALE: dispatch_tick has an ItemKind::${variant} arm but that kind no longer overrides on_tick -- rerun `just regen-items-registry`") <-
+  rs_actual_tick(variant), !rs_expected_tick(variant).

@@ -90,6 +90,13 @@ rust-check:
 net-test:
     cd {{proj}}/rust-sim && cargo test -p smash_net
 
+# regen the item registry (core/src/items/registry_gen.rs's spec_for/dispatch_tick arms)
+# from the live ItemBehavior impls under core/src/items/*.rs. Run after adding, removing,
+# or renaming an item kind file; .dl/registry-staleness.dl gates a forgotten regen at
+# `dl --check` / pre-commit (core-rx-refactor.md row 9).
+regen-items-registry:
+    cd {{proj}} && dl .dl/gen-items-registry.dl --root .
+
 # --- signaling server (matchbox on the VPS, behind nginx /ws) ---
 
 vps := "root@hafley.codes"
