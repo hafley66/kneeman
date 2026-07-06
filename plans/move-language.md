@@ -313,15 +313,24 @@ enum Diff {
 }
 enum AimSource { Stick, CStick, Facing, Helm }        // [NEW] axis from the survey
 
-// GRAVITY/DRAG are ENVIRONMENT GLOBALS on a CSS-`inherit` cascade, NOT per-move diffs:
-//   stage default  →  fighter inherits  →  a body/mode may OVERRIDE (zero-g = Thunder/ship/Zelda).
-// A hazard ITEM writes the ROOT global (invert gravity, Pokémon-stadium style) and EVERY inheritor
-// flips at once — one write, global effect, exactly CSS custom-property inheritance. The effective
-// pull on a fighter is the product: ENV.gravity (hazard-mutable) * mode_gravity(entity, 0=zero-g)
-// * percent_scale(pct, debt #5). The mutable ENV global is ~1 rolled-back scalar (a sign/vector).
-// CAMERA turn is the COSMETIC twin: the shell rotates the view off ENV.gravity's sign — presentation,
-// NOT sim-consumed, so it rides the Effect sink and is dropped on rollback (the sim only reads the sign).
-struct Env { gravity: Vector2, drag: f32 }  // stage default (content) + a rolled-back override slot (hazard)
+// GRAVITY is an ADDITIVE VECTOR SUM computed each frame, NOT a single-override slot (directed 2026-07-06):
+//   effective_gravity(fighter) = char.ecb_gravity + stage.gravity + Σ active_hazard.gravity + move.mode_grav
+// Contributions FOLD (additive vectors): an invert-hazard adds ~(-2×base), two hazards sum, zero-g
+// (Thunder/ship/Zelda) is a contribution that cancels base to ~0. Rollback-clean: the total is DERIVED
+// each frame from active sources (never STORED → no accumulation drift); only the sources are state
+// (char base = content, a hazard's on/off = its own item state). percent_scale(pct, debt #5) scales the sum.
+// CAMERA turn is the cosmetic twin (shell reads the summed direction; Effect sink, dropped on rollback).
+
+// COMPOSITION PRINCIPLE (directed 2026-07-06): it's the DOM — a CHAIN OF DIVS with transforms. Expect
+// MULTIPLE of any modifier and COMBINE them down the chain, NEVER a single override slot. Same rule for
+// every quantity, only the FOLD OPERATOR changes:
+//   • transform (the div/group chain)  → matrix COMPOSE (×)   ← the canonical case; parent∘child∘…, = anchor
+//   • gravity / velocity contributions → vector SUM (+)
+//   • drag / percent / speed scalars   → PRODUCT (×)
+// Recomputed each frame from active sources (never stored → rollback-clean, no drift). The single-slot
+// "override" is the anti-pattern; the default shape is always "a set of contributions + a combine rule."
+// This is what lets effects overload/stack without bespoke wiring — and it's why the box tree, gravity,
+// and status effects are ALL the same shape: a chain/set folded by its operator, exactly like CSS.
 
 // COLLISION LAYERS = Godot collision_layer/mask (built-in, the panel IS the editor). A body carries
 // a MASK of which surface classes it collides with. Thunder's mask = {Solid} — passes Soft (light
