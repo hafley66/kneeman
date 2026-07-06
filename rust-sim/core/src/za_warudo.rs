@@ -499,9 +499,10 @@ fn hitstun_slide(
                 *f = n;
                 return;
             }
-            // missed the tech (tumbling) or a light launch: bounce/dead-stop off the wall;
-            // tumbling flags the tilt window for the shell.
-            let e = if n.tumble { t.wall_bounce } else { 0.0 };
+            // bounce/dead-stop off the wall, whichever restitution is bigger: the wall's own
+            // (`w.restitution`, the ship-containment "multi bounce" row) or the universal tumble
+            // kick. Tumbling flags the tilt window for the shell.
+            let e = w.restitution.max(if n.tumble { t.wall_bounce } else { 0.0 });
             n.vel = geo::reflect(n.vel, Vector2::new(w.nx, 0.0), e);
             if n.tumble {
                 n.wall_hit = WALL_TILT_FRAMES;
@@ -1406,11 +1407,11 @@ fn integrate_collide(
     // x a hair off the x the ground branch above actually resolved y for.
     let pos_after_ground = n.pos;
 
-    // walls: one swept pass over every Wall surf — the stage's side faces and drawn ink
-    // are the same rows now. The leading ECB side vert pins flush; a launched (tumbling)
-    // body bounces off with wall_bounce restitution, everyone else dead-stops (reflect
-    // e=0). Skipped while hanging a ledge. Touching a wall REFRESHES air resources
-    // (body-bus any-surf rule): wall contact is a save, climbing your own ink is play.
+    // walls: one swept pass over every Wall surf — the stage's side faces and drawn ink are the
+    // same rows now. The leading ECB side vert pins flush; the wall's own bounce row (zero for
+    // stage/platform walls) or the tumble kick, whichever is bigger, governs the reflect below.
+    // Skipped while hanging a ledge. Touching a wall REFRESHES air resources (body-bus any-surf
+    // rule): wall contact is a save, climbing your own ink is play.
     if !is_ledge(n.state) {
         if let Some(w) = sweep_walls(prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H, soup.surfs()) {
             n.pos.x = w.x;
@@ -1422,8 +1423,8 @@ fn integrate_collide(
                     if let crate::body::SurfOwner::Ink(s) = w.owner { s as i8 } else { -1 };
             }
             if n.vel.x * w.nx < 0.0 {
-                // moving into the wall: reflect (outward normal (nx,0)); e=0 dead-stops that axis
-                let e = if n.tumble { t.wall_bounce } else { 0.0 };
+                // moving into the wall: reflect (outward normal (nx,0))
+                let e = w.restitution.max(if n.tumble { t.wall_bounce } else { 0.0 });
                 n.vel = geo::reflect(n.vel, Vector2::new(w.nx, 0.0), e);
             }
             touch_refresh(n, t);

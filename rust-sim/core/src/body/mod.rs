@@ -76,6 +76,9 @@ pub struct Surf {
     /// silently flip a closed stroke's winding-consistent normal segment to segment (see
     /// `stage::bake_ship`). `Solid`/`Soft` never read it.
     pub gate_normal: Vector2,
+    /// Reflect restitution, lowered from `props.bounce` -- ZERO for platforms/stage walls (plans/
+    /// ship-containment.md #1: "we should multi bounce in the ball").
+    pub restitution: f32,
 }
 
 impl Surf {
@@ -88,6 +91,7 @@ impl Surf {
         owner: SurfOwner::Platform(0),
         gate: SideGate::Solid,
         gate_normal: Vector2::ZERO,
+        restitution: 0.0,
     };
 }
 
@@ -138,6 +142,7 @@ impl Randall for Platform {
             owner,
             gate: if self.solid { SideGate::Solid } else { SideGate::Soft }, // no one-way platforms yet
             gate_normal: segment_gate_normal(a, b), // inert until a platform ever gates
+            restitution: 0.0, // platforms never bounce
         });
     }
 }
@@ -156,25 +161,14 @@ impl Randall for InkPath {
         // rider inherits it at landing regardless of WHY the surface moves. A still stroke's
         // vel is ZERO, so this is a no-op for settled ink, byte-identical to before.
         let vel = path_surface_vel(self) * FPS;
-        // One gate for the whole stroke, Floor and Wall sharing it -- EXCEPT a baked fixture's
-        // (`owner < 0`, the same key prune/blast exemptions use) Wall rows. Baked walls used to be
-        // forced `Solid` both ways; the hull's purple equator is now ONE-WAY out (2026-07-05
-        // playtest: "can't pass through purple from inside"). The container-hull is the only SOLID
-        // baked stroke (the pillar/mover are soft), so `props.solid` selects it without an owner
-        // slot check: its walls become `OneWay { forward: false }`. `gate_normal` points INWARD on
-        // the closed hull loop, so `forward: false` (oriented = -gate_normal = OUTWARD) passes a
-        // body travelling out and blocks one arriving from outside -- exactly the equator control
-        // (`outside_launch_still_blocked_by_the_equator`). The Floor rows keep `gate` (the hull's
-        // is `Solid`), so the blue bowl floor + sloped shoulders still contain both ways; only the
-        // near-vertical purple band leaks outward. A plain baked wall (the pillar) stays `Solid`;
-        // player-drawn one-way walls (owner >= 0) still share the floor gate.
-        let gate = contact::material_of(&self.props).gate;
-        let wall_gate = if self.owner < 0 {
-            if self.props.solid {
-                SideGate::OneWay { forward: false }
-            } else {
-                SideGate::Solid
-            }
+        // One gate for the whole stroke, Floor and Wall sharing it, no owner special-case
+        // (plans/ship-containment.md #1, 2026-07-06: SUPERSEDES 97d11f5's one-way-purple leak --
+        // a solid bouncy container, exit only via the hatch gap). A baked solid fixture's
+        // (`owner < 0 && props.solid`, the hull) Wall rows are `Solid` now, same as its Floor rows.
+        let material = contact::material_of(&self.props);
+        let gate = material.gate;
+        let wall_gate = if self.owner < 0 && self.props.solid {
+            SideGate::Solid
         } else {
             gate
         };
@@ -195,6 +189,7 @@ impl Randall for InkPath {
                         owner,
                         gate,
                         gate_normal,
+                        restitution: material.restitution,
                     });
                 }
                 SegClass::Wall => {
@@ -208,6 +203,7 @@ impl Randall for InkPath {
                         owner,
                         gate: wall_gate,
                         gate_normal,
+                        restitution: material.restitution,
                     });
                 }
                 SegClass::None => {}
@@ -249,6 +245,7 @@ impl Soup {
                 owner: SurfOwner::Platform(0),
                 gate: SideGate::Solid,
                 gate_normal: segment_gate_normal(a, b), // inert: Solid never reads it
+                restitution: 0.0, // the main stage's own faces never bounce
             });
         }
         for (i, p) in paths.iter().enumerate() {
@@ -383,6 +380,7 @@ pub struct WallHit {
     /// Outward normal x (toward the body's side): -1 = hit a wall on your right.
     pub nx: f32,
     pub owner: SurfOwner,
+    pub restitution: f32, // the catching surf's own restitution -- the caller's reflect e
 }
 
 /// Swept horizontal ECB block against every Wall surf (generalized from the old
@@ -434,7 +432,7 @@ pub fn sweep_walls(
         if gate_admits(s.gate, s.gate_normal, travel) {
             continue;
         }
-        return Some(WallHit { x, nx, owner: s.owner });
+        return Some(WallHit { x, nx, owner: s.owner, restitution: s.restitution });
     }
     None
 }
@@ -444,6 +442,7 @@ pub struct GatedFloorHit {
     /// The gate normal at the catching segment -- caller kills `vel`'s component along it.
     pub normal: Vector2,
     pub owner: SurfOwner,
+    pub restitution: f32, // the catching surf's own restitution -- the caller's reflect e
 }
 
 /// Lateral swept crossing for GATED and SOLID-INK Floor segments (the dome-shoulder tunneling
@@ -498,6 +497,7 @@ pub fn sweep_gated_floor_lateral(
             pos: pos - s.gate_normal * penetration,
             normal: s.gate_normal,
             owner: s.owner,
+            restitution: s.restitution,
         });
     }
     None
@@ -512,7 +512,7 @@ pub fn apply_gated_floor_lateral(prev_pos: Vector2, n: &mut Fighter, t: &Tune, b
     if n.ground_ink < 0 {
         if let Some(g) = sweep_gated_floor_lateral(prev_pos, n.pos, n.vel, body_r, surfs) {
             n.pos = g.pos;
-            n.vel = geo::reflect(n.vel, g.normal, 0.0);
+            n.vel = geo::reflect(n.vel, g.normal, g.restitution);
             touch_refresh(n, t);
         }
     }
@@ -678,6 +678,7 @@ mod tests {
             owner: SurfOwner::Platform(0),
             gate: if solid { SideGate::Solid } else { SideGate::Soft },
             gate_normal: segment_gate_normal(a, b),
+            restitution: 0.0,
         }
     }
     pub(super) fn wall(x: f32, top: f32, bot: f32) -> Surf {
@@ -691,6 +692,7 @@ mod tests {
             owner: SurfOwner::Platform(0),
             gate: SideGate::Solid,
             gate_normal: segment_gate_normal(a, b),
+            restitution: 0.0,
         }
     }
     /// Same surf, a different gate -- the one-way tests below only ever vary this.

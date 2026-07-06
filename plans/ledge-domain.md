@@ -90,6 +90,33 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-06: hull purple walls SOLID both ways + bounce (plans/ship-containment.md commit 2/5;
+  this doc rather than a hull-specific one, per the task's single-changelog convention). SUPERSEDES
+  97d11f5's one-way-purple call: the user's spec is "once your ECB crosses me from my back, you
+  cannot come through this direction, at all" -- a solid bouncy container, exit ONLY via the hatch
+  gap, "we should multi bounce in the ball." `body/mod.rs`'s `InkPath::surfs`: a baked solid
+  fixture's (`owner < 0 && props.solid`, the hull) Wall rows drop the `OneWay { forward: false }`
+  override and read plain `Solid`, same as its Floor rows -- one gate for the whole stroke again,
+  no owner special-case. VERIFIED (not widened): `sweep_solid_ink_crossing`'s fast-diagonal backstop
+  (body/solid_ink.rs) already filters on `SurfOwner::Ink(_)` for ANY array slot, baked or
+  player-drawn -- the hull's Wall rows were always emitted under that owner kind, so once they read
+  `Solid` the backstop covers them with no code change; only verified via the fastfall-diagonal
+  tests, not assumed. Bounce: a new `Surf.restitution` field (transient, lowered from
+  `props.bounce`, zero for platforms/stage walls) flows through `WallHit`/`GatedFloorHit` into every
+  reflect call site (`za_warudo.rs` integrate_collide + hitstun_slide, `body::apply_gated_floor_lateral`,
+  `body::solid_ink::apply_solid_ink_crossing`) -- `e = w.restitution.max(if tumble { wall_bounce }
+  else { 0.0 })`, so a solid ink wall's own bounce row governs a casual hit while a launched/tumbling
+  body keeps its universal tumble kick as the floor. No new Fighter/SimState fields (Surf is a stack
+  temporary, not serialized). Three tests pinned the OLD one-way-escape invariant and were rewritten
+  to the new solid-both-ways one: `hull_gate_tests::inside_launch_blocked_and_bounced_by_the_solid_equator`
+  (was `..._escapes_out...`), `ship_contain_tests::inside_launch_blocked_by_the_blue_shoulder_and_the_solid_equator_bounces`
+  (was `..._then_exits_the_one_way_equator`), `ship_tests::walking_up_the_bowl_follows_the_curve_then_stalls_at_the_solid_equator`
+  (was `..._then_exits_the_one_way_side`) -- each now asserts containment PLUS (where applicable) a
+  velocity-sign bounce. New: `hull_gate_tests::rising_up_through_the_hatch_gap_passes_never_blocked`
+  (the gap itself carries no surf; only the rim sealed). Full suite: `smash_core` 280/280,
+  `smash_net` 17/18 (pre-existing baseline failure, untouched); SyncTest session
+  (`synctest_runs_deterministic_for_4_players`, a real 1200-frame ggrs `SyncTestSession` over
+  randomized seeded input) green. Directed.
 - 2026-07-06: directional grab zone + hatch exit fixed (plans/ledge-ship-fixes.md rows 1-4,
   ship-containment.md commit 1/5). Root cause (root-cause turbo-glue, ledge-domain root
   playtest): the hand-anchor circle had NO Y gate at all, so a body ABOVE a lip, outboard,

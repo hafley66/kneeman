@@ -360,12 +360,13 @@ fn walking_the_bowl_floor_tracks_the_hull_not_the_air() {
 }
 
 #[test]
-fn walking_up_the_bowl_follows_the_curve_then_exits_the_one_way_side() {
+fn walking_up_the_bowl_follows_the_curve_then_stalls_at_the_solid_equator() {
     // Walking from the bowl bottom toward a side: y must trace the hull's own curve (climbing as
     // |x - center| grows), never hold a "highest Floor" height plucked from clear across the hull.
-    // 2026-07-05: the steep purple equator is now ONE-WAY, so instead of STALLING at the steep face
-    // the walk carries the fighter OUT through it (the "how do I get out" answer). The tracking
-    // guard still holds every grounded frame; the exit is the new behavior.
+    // 2026-07-06 (plans/ship-containment.md #1, SUPERSEDES the 97d11f5 one-way-purple decision):
+    // the purple equator is SOLID both ways again -- a solid bouncy container, exit only via the
+    // hatch gap -- so walking into the steep face stalls (never exits), same as the blue shoulder
+    // above it. The curve-tracking guard still holds every grounded frame.
     let start_x = SHIP_HOME.x + 10.0; // just off dead-center, walking rightward up the curve
     let (mut s, t) = grounded_on_hull(start_x, 1.0);
     let walk = InputFrame { dir: 1.0, ..IDLE };
@@ -373,7 +374,6 @@ fn walking_up_the_bowl_follows_the_curve_then_exits_the_one_way_side() {
     let mut max_x_while_grounded = start_x;
     let mut y_at_max_x = start_y;
     let mut grounded_frames = 0u32;
-    let mut exited = false;
     for _ in 0..400 {
         s = step(&s, &[&walk, &IDLE], &t);
         let f = &s.fighters[0];
@@ -392,10 +392,11 @@ fn walking_up_the_bowl_follows_the_curve_then_exits_the_one_way_side() {
                 y_at_max_x = f.pos.y;
             }
         }
-        if (f.pos - SHIP_HOME).length() > SHIP_R + 40.0 {
-            exited = true; // walked out through the one-way purple equator
-            break;
-        }
+        assert!(
+            (f.pos - SHIP_HOME).length() <= SHIP_R + 40.0,
+            "the solid equator must never let a walk exit the hull, pos={:?}",
+            f.pos
+        );
     }
     assert!(
         grounded_frames > 5,
@@ -411,11 +412,6 @@ fn walking_up_the_bowl_follows_the_curve_then_exits_the_one_way_side() {
         start_y - y_at_max_x > 80.0,
         "y must climb (shrink) to match the curve, not stay flat: start_y={start_y} \
          y_at_max_x={y_at_max_x}"
-    );
-    assert!(
-        exited,
-        "the one-way purple equator lets the climb WALK OUT (no longer a stall), final pos={:?}",
-        s.fighters[0].pos
     );
 }
 

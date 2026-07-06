@@ -61,6 +61,7 @@ pub fn sweep_solid_ink_crossing(
         pos: pos - surf.gate_normal * (cur - target),
         normal: surf.gate_normal,
         owner: surf.owner,
+        restitution: surf.restitution,
     })
 }
 
@@ -80,7 +81,7 @@ pub fn apply_solid_ink_crossing(
     if fighter.ground_ink < 0 {
         if let Some(hit) = sweep_solid_ink_crossing(prev_pos, fighter.pos, body_r, surfs) {
             fighter.pos = hit.pos;
-            fighter.vel = geo::reflect(fighter.vel, hit.normal, 0.0);
+            fighter.vel = geo::reflect(fighter.vel, hit.normal, hit.restitution);
             touch_refresh(fighter, tune);
         }
     }

@@ -124,11 +124,13 @@ fn hitstun_launch_into_dome_shoulder_blocks() {
 }
 
 #[test]
-fn inside_launch_blocked_by_the_blue_shoulder_then_exits_the_one_way_equator() {
-    // 2026-07-05 playtest: the purple equator is now ONE-WAY (passable from inside). An inside
-    // launch OUTWARD at shoulder height (segment 2, BLUE Floor, y~350) is still blocked by the
-    // solid BLUE shoulder while it stays high -- the blue rim contains both ways -- then slides
-    // down and OUT through the purple equator band (the "how do I get out" answer). Start well
+fn inside_launch_blocked_by_the_blue_shoulder_and_the_solid_equator_bounces() {
+    // 2026-07-06 (plans/ship-containment.md #1, SUPERSEDES the 97d11f5 one-way-purple decision):
+    // the purple equator is SOLID both ways again -- a solid bouncy container, exit only via the
+    // hatch gap. An inside launch OUTWARD at shoulder height (segment 2, BLUE Floor, y~350) is
+    // blocked by the solid BLUE shoulder exactly as before; sliding down into the purple equator
+    // band never escapes either, and the hull's own bounce row reflects the launch back inward
+    // (the "multi bounce in the ball" fantasy) instead of dead-stopping or leaking out. Start well
     // inside (at y=350 the hull sits at x=62.6 world; x=0 is inside, dist ~255 < SHIP_R=306).
     let t = tune();
     let mut s = SimState::spawn();
@@ -144,27 +146,25 @@ fn inside_launch_blocked_by_the_blue_shoulder_then_exits_the_one_way_equator() {
     s.fighters[1].ground_plat = 0;
     let start_dist = (s.fighters[0].pos - SHIP_HOME).length();
     assert!(start_dist < SHIP_R - 20.0, "sanity: must actually start inside, dist={start_dist}");
-    // world y of the equator top (segs 3/4 span y 425..615): above it the rim is BLUE Floor.
-    const EQUATOR_TOP_Y: f32 = 425.0;
-    let mut escaped = false;
+    let mut bounced_inward = false;
     for _ in 0..90 {
         s = step(&s, &[&IDLE, &IDLE], &t);
         let f = &s.fighters[0];
         let dist = (f.pos - SHIP_HOME).length();
-        if f.pos.y < EQUATOR_TOP_Y {
-            assert!(
-                dist < SHIP_R + 20.0,
-                "the BLUE shoulder still contains a launch while it stays high (y={}, dist={dist})",
-                f.pos.y
-            );
-        }
-        if dist > SHIP_R + 20.0 {
-            escaped = true;
-            break;
+        assert!(
+            dist < SHIP_R + 20.0,
+            "the solid hull must never let an inside launch out, at ANY height: dist={dist} pos={:?}",
+            f.pos
+        );
+        if f.vel.x < 0.0 {
+            bounced_inward = true; // the equator's own restitution reflected the launch back in
         }
     }
-    assert!(escaped, "the one-way purple equator lets the inside launch OUT, final pos={:?}",
-        s.fighters[0].pos);
+    assert!(
+        bounced_inward,
+        "the solid equator's bounce row must rebound the launch back inward, final pos={:?} vel={:?}",
+        s.fighters[0].pos, s.fighters[0].vel
+    );
 }
 
 #[test]

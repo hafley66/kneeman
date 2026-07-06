@@ -34,14 +34,17 @@ fn park_second(s: &mut SimState) {
     s.fighters[1].ground_plat = 0;
 }
 
-// ── Task 1: purple equator is one-way (passable from inside) ──────────────────────────────────────
+// ── Task 1: purple equator is SOLID both ways, with bounce (plans/ship-containment.md #1) ──────────
+// 2026-07-06: SUPERSEDES the 97d11f5 one-way-purple decision -- the user's spec is a solid bouncy
+// container ("once your ECB crosses me from my back, you cannot come through this direction, at
+// all"), exit only via the hatch gap.
 
 #[test]
-fn inside_launch_escapes_out_through_the_one_way_equator() {
+fn inside_launch_blocked_and_bounced_by_the_solid_equator() {
     // A body launched from INSIDE the bowl straight at the right equator wall (segs 3/4,
-    // Wall-classified, world x ~116, y 425..615) must now pass OUT through it: the purple rim is
-    // one-way, blocking only from outside. Start well inside (x=0, dist_from_center 190 < SHIP_R)
-    // at equator height, launched hard +x.
+    // Wall-classified, world x ~116, y 425..615) is blocked, never leaks out, and rebounds off the
+    // hull's own bounce row (the "multi bounce in the ball" fantasy) instead of dead-stopping.
+    // Start well inside (x=0, dist_from_center 190 < SHIP_R) at equator height, launched hard +x.
     let t = tune();
     let mut s = SimState::spawn();
     s.fighters[0].pos = Vector2::new(0.0, SHIP_HOME.y);
@@ -54,27 +57,32 @@ fn inside_launch_escapes_out_through_the_one_way_equator() {
     park_second(&mut s);
     let start = (s.fighters[0].pos - SHIP_HOME).length();
     assert!(start < SHIP_R - 20.0, "sanity: must start inside, dist={start}");
-    let mut escaped = false;
+    let mut bounced_inward = false;
     for _ in 0..60 {
         s = step(&s, &[&IDLE, &IDLE], &t);
-        if (s.fighters[0].pos - SHIP_HOME).length() > SHIP_R + 20.0 {
-            escaped = true;
-            break;
+        let f = &s.fighters[0];
+        assert!(
+            (f.pos - SHIP_HOME).length() < SHIP_R + 20.0,
+            "the solid equator must never let an inside launch escape: dist={} pos={:?}",
+            (f.pos - SHIP_HOME).length(),
+            f.pos
+        );
+        if f.vel.x < 0.0 {
+            bounced_inward = true;
         }
     }
     assert!(
-        escaped,
-        "the one-way equator must let an inside launch OUT: final dist={} pos={:?}",
-        (s.fighters[0].pos - SHIP_HOME).length(),
-        s.fighters[0].pos
+        bounced_inward,
+        "the equator's own bounce row must rebound the launch back inward, final vel={:?}",
+        s.fighters[0].vel
     );
 }
 
 #[test]
 fn outside_launch_still_blocked_by_the_equator() {
-    // The one-way is directional: a body arriving from OUTSIDE the same equator is still blocked
-    // (mirror of ship_contain_tests::hitstun_launch_into_dome_equator_wall_blocks, kept local so a
-    // regression in this file's fix is caught here too).
+    // A body arriving from OUTSIDE the equator is blocked, same as always -- both directions block
+    // now (mirror of ship_contain_tests::hitstun_launch_into_dome_equator_wall_blocks, kept local
+    // so a regression in this file's fix is caught here too).
     let t = tune();
     let mut s = SimState::spawn();
     s.fighters[0].pos = Vector2::new(SHIP_HOME.x + 400.0, SHIP_HOME.y);
@@ -92,6 +100,35 @@ fn outside_launch_still_blocked_by_the_equator() {
         (s.fighters[0].pos - SHIP_HOME).length() >= SHIP_R - 20.0,
         "the equator still blocks from outside: dist={} pos={:?}",
         (s.fighters[0].pos - SHIP_HOME).length(),
+        s.fighters[0].pos
+    );
+}
+
+#[test]
+fn rising_up_through_the_hatch_gap_passes_never_blocked() {
+    // The gap is not a wall (plans/ship-containment.md #1): only the purple Wall segments became
+    // Solid-both-ways; the hatch opening itself carries no surf at all. A body launched straight UP
+    // through the throat (dead-center x, clear of both flank lips) must sail out to open air above
+    // the hull, confirming the solid conversion sealed the RIM, never the gap.
+    let t = tune();
+    let mut s = SimState::spawn();
+    s.fighters[0].pos = Vector2::new(SHIP_HOME.x, SHIP_HOME.y - SHIP_R + 60.0); // inside, under the hatch
+    s.fighters[0].vel = Vector2::new(0.0, -900.0); // straight up through the throat
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    park_second(&mut s);
+    let mut cleared = false;
+    for _ in 0..40 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        if s.fighters[0].pos.y < SHIP_HOME.y - SHIP_R - 20.0 {
+            cleared = true;
+            break;
+        }
+    }
+    assert!(
+        cleared,
+        "the hatch gap must never block an upward exit, final pos={:?}",
         s.fighters[0].pos
     );
 }
