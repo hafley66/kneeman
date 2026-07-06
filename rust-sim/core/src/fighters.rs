@@ -3,9 +3,13 @@
 //! fn stays put, only its call site moves behind this ZST. This is the seam a per-character folder
 //! (`fighters/`) grows from later; for now the FSM logic stays in za_warudo.rs.
 
+use crate::items::wear;
 use crate::slice::{Never, Slice};
 use crate::za_warudo::reduce_next_state;
-use crate::{Act, Fighter, InkPath, InputFrame, Item, Tune, Vector2, ZoneRect, MAX_DRAWN, MAX_ITEMS, MAX_PLAYERS};
+use crate::{
+    Act, Badge, Fighter, InkPath, InputFrame, Item, SimState, Tune, Vector2, ZoneRect, MAX_DRAWN,
+    MAX_ITEMS, MAX_PLAYERS,
+};
 
 /// One fighter's frame-start view of everything cross-entity: the item array, the ink snapshot,
 /// the hurtbox foes (self slot already `None`), this fighter's tune row, and the blast rect. Built
@@ -40,3 +44,30 @@ impl Slice for FighterSlice {
     }
 }
 const _: () = assert!(core::mem::size_of::<FighterSlice>() == 0);
+
+/// Per-badge meter maintenance: the AC fuel meter drains its `AcCore` bit at 0, and every other
+/// armed badge wears down via `wear::tick`. Reads/writes only the fighter itself, so it belongs to
+/// the fighter, not to items -- this is the Phase C1 move OUT of `update_items` (item.rs).
+///
+/// Runs at the START of the Items phase (before the item loop), the exact pipeline point it held
+/// inside `update_items`. It is NOT folded into the `Fsm`/`reduce_next_state` scan: the `ac_gas`
+/// and `wear::tick` hitlag gate must see THIS frame's hitlag as set by Combat, which runs after
+/// Fsm; observing the frame-start hitlag in the Fsm scan would tick the meter for a fighter hit
+/// this frame (Combat skips it) and skip it for a fighter whose hitlag expired (Combat ticks it).
+/// `np` uses `min(MAX_PLAYERS)` to match the old `update_items` bound exactly.
+pub(crate) fn tick_badge_meters(n: &mut SimState) {
+    let np = (n.active as usize).min(MAX_PLAYERS);
+    // AC fuel meter (plans/ac-ship-backlog.md item 1): badge wear, so it ticks with the badge arm
+    // rather than in the FSM's per-frame block alongside `arm_cd`/`qb_cd`. Paused during hitlag the
+    // same way those cooldowns are; at 0 it clears ONLY the AcCore bit, other badges untouched.
+    for fi in 0..np {
+        let f = &mut n.fighters[fi];
+        if f.has_badge(Badge::AcCore) && f.hitlag == 0 && f.ac_gas > 0 {
+            f.ac_gas -= 1;
+            if f.ac_gas == 0 {
+                f.badges &= !(Badge::AcCore as u8); // out of gas: pop back out of the mech
+            }
+        }
+        wear::tick(f); // generic per-badge wear timer (queue-2026-07-03 item 6); AcCore opts out
+    }
+}

@@ -4,7 +4,7 @@
 
 use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
-use crate::items::{behavior, floor, wear};
+use crate::items::{behavior, floor};
 use crate::zone::item_zone_exempt;
 use crate::{
     airborne, geo, hurtbox, out_of_bounds, push_fx, resolve_hit_ink, strike_ink, tetromino_path,
@@ -741,20 +741,9 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
     let np = (n.active as usize).min(MAX_PLAYERS);
     let soup = Soup::collect(&n.paths); // items sweep the same soup as fighters (body-bus)
 
-    // AC fuel meter (plans/ac-ship-backlog.md item 1): badge wear, so it ticks here with the
-    // badge arm rather than in the FSM's per-frame block alongside `arm_cd`/`qb_cd`. Paused
-    // during hitlag the same way those cooldowns are; at 0 it clears ONLY the AcCore bit,
-    // other badges untouched.
-    for fi in 0..np {
-        let f = &mut n.fighters[fi];
-        if f.has_badge(Badge::AcCore) && f.hitlag == 0 && f.ac_gas > 0 {
-            f.ac_gas -= 1;
-            if f.ac_gas == 0 {
-                f.badges &= !(Badge::AcCore as u8); // out of gas: pop back out of the mech
-            }
-        }
-        wear::tick(f); // generic per-badge wear timer (queue-2026-07-03 item 6); AcCore opts out
-    }
+    // Per-badge meter maintenance (ac_gas drain + wear::tick) moved to fighters::tick_badge_meters
+    // (Phase C1): it reads/writes only the fighter, so items no longer own it. Called from the Items
+    // phase just before this fn, preserving the exact pipeline point.
     for k in 0..MAX_ITEMS {
         let it = n.items[k];
         if !it.active() {

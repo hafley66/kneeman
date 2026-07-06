@@ -279,6 +279,7 @@ slice! {
         context: StepCx<'a>, event: (), output: (),
         reduce(n, _ev, cx, _fx) {
             let t = cx.tune;
+            crate::fighters::tick_badge_meters(n); // Phase C1: meter maintenance, fighter-owned now
             update_items(n, t);
         }
     }
