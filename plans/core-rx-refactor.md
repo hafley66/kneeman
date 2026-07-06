@@ -524,7 +524,7 @@ and proceed in parallel.
 | 7 | Phase C3: item strikes as `ItemAct::Strike` | item_hurt + corpus |
 | 8 | rails: `items-no-fighter-mut` + `fighter-mut-confine` allowlists shrink to final | `dl --check` |
 | 9 | `registry-staleness.dl` + dl codegen for items/ registry | `dl --check` + just target |
-| 10 | Phase E: `#[derive(Paths)]` on Tune (kit S1) + `Zoom` with its first consumer | kit S1 exit tests |
+| 10 | Phase E: Tune paths via dl-codegen (superseding `#[derive(Paths)]`) + `Zoom` with its first consumer + the recompute hoist | dl --check + kit S1 exit tests + SyncTest |
 | 11 | kit S2/S3 (sigtree, routed) -- per rust-signals-kit.md | kit exits |
 | 12 | shell: charss/debug rsx ports over handles (kit S5 + rsx pilot C) | Godot run + web export cycle |
 
@@ -558,6 +558,38 @@ edges only.
   allowlist when the wall is real.
 
 ## 15. Row status changelog (newest first)
+
+- **2026-07-06, row 10 commit 1 (Tune paths via dl-codegen).** Section 6/8's "Paths"
+  surface lands as the `dl`-generated track, NOT `#[derive(Paths)]` -- the plan text's
+  "derive" is superseded: `dl` reads source + the type graph rather than expanding a
+  macro, and the comment-marker election (`// sprefa:paths` on `struct Tune`) can later
+  carry per-field policy tags a derive can't. A prototype of this exact codegen already
+  existed in an unmerged worktree spike (`5c99bb4`, branched before the ship rows and
+  rows 1-9), so this row PORTED that spike's two `.dl` files onto main -- reconciled to
+  the row-9 on-main gen/staleness convention (`.dl/gen-items-registry.dl` +
+  `.dl/registry-staleness.dl`), most visibly the staleness rail's rename from the spike's
+  `lint-tune-paths-stale.dl` to `tune-paths-staleness.dl` (dropping the legacy `lint-`
+  prefix rows 8-9 already moved away from) -- and then REGENERATED
+  `core/src/tune_paths.rs` fresh against current main's `Tune` rather than reusing the
+  spike's baked (and stale) file. The regen picked up all 5 ship-appended ledge fields
+  (`ledge_ceil`/`ledge_reach_down`/`ledge_reach_x`/`ledge_lip_bite`/`ledge_min_len`) that
+  postdate the spike's branch point: leaf count went 112 (spike, stale) -> 117 (current
+  main), confirmed by grepping the generated file for all 5 new `TunePath` variants
+  post-regen. `just regen-tune-paths` wires the regen command (mirrors
+  `regen-items-registry`). `mod tune_paths;` in lib.rs + the `sprefa:paths` marker in
+  tune.rs are each a 1-line addition, matching the spike's own footprint. Canary-verified
+  live: hand-dropped the `LedgeCeil` variant -> `.dl/tune-paths-staleness.dl` fired
+  (`dl --check` exit 2, diag `tune-paths-staleness`) -> restoring the generated file (or
+  rerunning `just regen-tune-paths`) returned `dl --check` to exit 0; regen is convergent
+  (byte-identical output on a second run). Gotcha: the first `dl .dl/gen-tune-paths.dl`
+  run under the live daemon was a silent no-op (no `[gen] wrote ...` line, file
+  unchanged) -- `--no-daemon` picked up the new `.dl` + target file and wrote it
+  correctly, another instance of the skill's "stale sprefa daemon" trap, just short of
+  a SIGKILL this time. Full suite green (`cargo test -p smash_core -p smash_net`); the
+  pre-existing single-player `synctest_runs_deterministic` wall-tech failure
+  (`body/mod.rs:667`) reproduces byte-identical on clean main (re-verified this row via
+  `git stash`) and is untouched -- this commit does not go near body/, physics.rs, or any
+  determinism-relevant file.
 
 - **2026-07-06, row 9 completion (item registry codegen).** The auto-registration end
   state section 8 named ("a `dl` program walks `items/`, emits the registry match arms

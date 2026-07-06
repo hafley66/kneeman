@@ -97,6 +97,13 @@ net-test:
 regen-items-registry:
     cd {{proj}} && dl .dl/gen-items-registry.dl --root .
 
+# regen the Tune path surface (core/src/tune_paths.rs's TunePath enum + lens ZSTs) from
+# the live scalar fields of `struct Tune`. Run after adding, removing, or renaming a Tune
+# field; .dl/tune-paths-staleness.dl gates a forgotten regen at `dl --check` / pre-commit
+# (core-rx-refactor.md row 10).
+regen-tune-paths:
+    cd {{proj}} && dl .dl/gen-tune-paths.dl --root .
+
 # --- signaling server (matchbox on the VPS, behind nginx /ws) ---
 
 vps := "root@hafley.codes"

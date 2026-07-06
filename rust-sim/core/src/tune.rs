@@ -444,6 +444,7 @@ pub type Roster = [CharSpec; ROSTER_N];
 /// + handshake payload + egui-panel edit target; the flat char fields are roster row 0's resolved
 /// view and stay panel-editable.
 #[derive(Copy, Clone, Serialize, Deserialize)]
+// sprefa:paths -- elects this struct for `.dl/gen-tune-paths.dl` (generates core/src/tune_paths.rs)
 pub struct Tune {
     pub gravity: f32,
     pub max_fall: f32,

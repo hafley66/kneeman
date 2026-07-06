@@ -1,0 +1,118 @@
+# gen-tune-paths.dl -- codegen a path-addressing surface (`TunePath` enum + lens ZSTs)
+# for `struct Tune` from the type graph, elected by the `// sprefa:paths` marker (the
+# comment-marker + ast track, not `#[derive(Paths)]`). core-rx-refactor.md section 6/8,
+# row 10; same gen-sink + staleness-rail shape as `.dl/gen-items-registry.dl` (row 9's
+# item-registry codegen is the on-main template this follows).
+#
+#   dl .dl/gen-tune-paths.dl --root .        # regen (also: `just regen-tune-paths`)
+#
+# Writes core/src/tune_paths.rs between its `// sprefa:gen <region>` markers.
+# Convergent (no write when bytes match); `gen` never runs under --check/--lsp, so this
+# file is inert on the pre-commit rail -- the staleness diag lives in
+# .dl/tune-paths-staleness.dl.
+#
+# All rels are `tg_`-prefixed: `dl --check` shares ONE rel namespace across every
+# .dl/*.dl, so names must stay globally unique (see items-no-fighter-mut.dl's header for
+# the collision this convention avoids).
+#
+# NOTE: struct FIELDS are NOT in type_sig (function sigs only) nor per-field in
+# type_edge (scalar fields collapse). They come from an `ast` field_declaration query
+# over the source, scoped to the elected struct by line span.
+
+# --- election: a struct whose line-above carries the `sprefa:paths` marker ------
+rel tg_struct_start(name: text, line: int).
+tg_struct_start(name, line) <- scan("WORK", "rust-sim/core/src/tune.rs", p, rev),
+  ast(p, rev, :rust, "(struct_item name: (type_identifier) @name)", line).
+
+rel tg_marker_line(line: int).
+tg_marker_line(line) <- comment_node("rust-sim/core/src/tune.rs", line, _, _, _, text, _),
+  text =~ /sprefa:paths/.
+
+rel tg_elected_start(sline: int).
+tg_elected_start(sline) <- tg_struct_start(_, sline), tg_marker_line(mline), mline = sline - 1.
+
+# --- fields, scoped to the elected struct via max-start-<= line ----------------
+rel tg_field_decl(fname: text, ftype: text, fline: int).
+tg_field_decl(fname, ftype, fline) <- scan("WORK", "rust-sim/core/src/tune.rs", p, rev),
+  ast(p, rev, :rust,
+    "(field_declaration name: (field_identifier) @fname type: (_) @ftype)", fline).
+
+rel tg_below(fline: int, sl: int).
+tg_below(fline, sl) <- tg_field_decl(_, _, fline), tg_struct_start(_, sl), sl <= fline.
+rel tg_not_max(fline: int, sl: int).
+tg_not_max(fline, sl) <- tg_below(fline, sl), tg_struct_start(_, sl2), sl2 <= fline, sl2 > sl.
+rel tg_enclosing(fline: int, sl: int).
+tg_enclosing(fline, sl) <- tg_below(fline, sl), !tg_not_max(fline, sl).
+
+# scalar leaves only (the flat spike); non-scalar fields need the nested walk (kit S1's
+# "nested support second" step, not this row).
+rel tg_scalar(ty: text).
+tg_scalar("f32"). tg_scalar("i64"). tg_scalar("bool").
+
+rel tg_leaf(fname: text, ftype: text).
+tg_leaf(fname, ftype) <- tg_field_decl(fname, ftype, fline),
+  tg_enclosing(fline, sl), tg_elected_start(sl), tg_scalar(ftype).
+
+# --- snake_case -> UpperCamel (no case-fold fn; split + ucfirst per segment) ----
+# split() returns "" for an out-of-range index, so segment-presence is `!= ""`.
+rel tg_seg1(f: text, p: text). tg_seg1(f, p) <- tg_leaf(f, _), p = split(f, "_", 1).
+rel tg_seg2(f: text, p: text). tg_seg2(f, p) <- tg_leaf(f, _), p = split(f, "_", 2).
+rel tg_seg3(f: text, p: text). tg_seg3(f, p) <- tg_leaf(f, _), p = split(f, "_", 3).
+rel tg_seg4(f: text, p: text). tg_seg4(f, p) <- tg_leaf(f, _), p = split(f, "_", 4).
+rel tg_seg5(f: text, p: text). tg_seg5(f, p) <- tg_leaf(f, _), p = split(f, "_", 5).
+rel tg_has2(f: text). tg_has2(f) <- tg_seg1(f, p), p != "".
+rel tg_has3(f: text). tg_has3(f) <- tg_seg2(f, p), p != "".
+rel tg_has4(f: text). tg_has4(f) <- tg_seg3(f, p), p != "".
+rel tg_has5(f: text). tg_has5(f) <- tg_seg4(f, p), p != "".
+rel tg_has6(f: text). tg_has6(f) <- tg_seg5(f, p), p != "".
+rel tg_cap0(f: text, c: text). tg_cap0(f, c) <- tg_leaf(f, _), s = split(f, "_", 0), c = ucfirst(s).
+rel tg_cap1(f: text, c: text). tg_cap1(f, c) <- tg_has2(f), s = split(f, "_", 1), c = ucfirst(s).
+rel tg_cap2(f: text, c: text). tg_cap2(f, c) <- tg_has3(f), s = split(f, "_", 2), c = ucfirst(s).
+rel tg_cap3(f: text, c: text). tg_cap3(f, c) <- tg_has4(f), s = split(f, "_", 3), c = ucfirst(s).
+rel tg_cap4(f: text, c: text). tg_cap4(f, c) <- tg_has5(f), s = split(f, "_", 4), c = ucfirst(s).
+
+# camel is built in the HEAD string (interpolation is a head/sink feature, not a
+# body binding). One rule per segment count; up to 6 segments (Tune's longest
+# scalar leaf, `one_item_at_a_time`, is 5).
+rel tg_camel(f: text, c: text).
+tg_camel(f, "${a}") <- tg_cap0(f, a), !tg_has2(f).
+tg_camel(f, "${a}${b}") <- tg_cap0(f, a), tg_cap1(f, b), !tg_has3(f).
+tg_camel(f, "${a}${b}${d}") <- tg_cap0(f, a), tg_cap1(f, b), tg_cap2(f, d), !tg_has4(f).
+tg_camel(f, "${a}${b}${d}${e}") <- tg_cap0(f, a), tg_cap1(f, b), tg_cap2(f, d), tg_cap3(f, e), !tg_has5(f).
+tg_camel(f, "${a}${b}${d}${e}${g}") <- tg_cap0(f, a), tg_cap1(f, b), tg_cap2(f, d), tg_cap3(f, e), tg_cap4(f, g), !tg_has6(f).
+
+# type -> TuneValue arm tag
+rel tg_vtag(ty: text, tag: text).
+tg_vtag("f32", "F32"). tg_vtag("i64", "I64"). tg_vtag("bool", "Bool").
+
+rel tg_leaf_full(f: text, ty: text, c: text, tag: text).
+tg_leaf_full(f, ty, c, tag) <- tg_leaf(f, ty), tg_camel(f, c), tg_vtag(ty, tag).
+
+rel tg_leaf_count(n: int).
+tg_leaf_count(count(f)) <- tg_leaf(f, _).
+
+# --- splice targets: the marker regions in the generated file ------------------
+rel tg_region(p: file, l0: int, l1: int, name: text).
+tg_region(p, l0, l1, name) <- scan("WORK", "rust-sim/core/src/tune_paths.rs", p, rev),
+  comment(p, rev, /sprefa:gen $name$/, /sprefa:end/, l0, l1, name).
+
+# enum variants
+gen(p, l0, l1, "    {c},") <-
+  tg_region(p, l0, l1, "variants"), tg_leaf_full(_, _, c, _).
+
+# TunePath::set match arms (wrong-arm value is a no-op). GOTCHA: a gen template
+# only substitutes a `{var}` that appears OUTSIDE literal braces (then it global-
+# replaces every occurrence). So `{f}` is kept out of the `{ }` groups: the arm
+# assigns first and unwraps via an if-let-else expression whose braces are var-free.
+gen(p, l0, l1, "            TunePath::{c} => t.{f} = if let TuneValue::{tag}(x) = v { x } else { return },") <-
+  tg_region(p, l0, l1, "set-arms"), tg_leaf_full(f, _, c, tag).
+
+# per-field lens ZSTs, emitted as `tune_lens!` calls (the macro is hand-written
+# scaffolding in tune_paths.rs). A macro call has no braces, so every var stays
+# substitutable.
+gen(p, l0, l1, "    tune_lens!({c}, {f}, {ty});") <-
+  tg_region(p, l0, l1, "lenses"), tg_leaf_full(f, ty, c, _).
+
+# leaf-set fingerprint (leaf COUNT; dl has no hash scalar)
+gen(p, l0, l1, "// sprefa:hash leafcount={n}") <-
+  tg_region(p, l0, l1, "hashline"), tg_leaf_count(n).

@@ -1,0 +1,109 @@
+# tune-paths-staleness.dl -- `dl --check` rail: fire a `diag` when the checked-in
+# core/src/tune_paths.rs has drifted from the current `Tune` scalar leaves.
+# core-rx-refactor.md row 10; same gen+staleness pairing as `.dl/registry-staleness.dl`
+# (row 9's item-registry rail is the on-main template this follows).
+#
+# `gen` never runs under --check, so the generated file is frozen on the rail; this
+# program only READS. Three drift signals, all pointing at the same fix (`just
+# regen-tune-paths` / `dl .dl/gen-tune-paths.dl --root .`):
+#   1. a Tune scalar leaf with NO matching TunePath variant  (field added / variant dropped)
+#   2. a TunePath variant with NO matching Tune leaf          (field removed)
+#   3. the `// sprefa:hash leafcount=N` line disagrees with the live leaf count
+#
+# The leaf + camel derivation is duplicated from .dl/gen-tune-paths.dl on purpose: the
+# rail is the independent recompute the generator is checked against, same reasoning as
+# registry-staleness.dl's header. Rels are `tr_`-prefixed -- `dl --check` shares ONE rel
+# namespace across every `.dl/*.dl` (see items-no-fighter-mut.dl's header for the
+# collision this avoids).
+
+# ============ live truth: Tune scalar leaves, as UpperCamel ====================
+rel tr_struct_start(name: text, line: int).
+tr_struct_start(name, line) <- scan("WORK", "rust-sim/core/src/tune.rs", p, rev),
+  ast(p, rev, :rust, "(struct_item name: (type_identifier) @name)", line).
+
+rel tr_marker_line(line: int).
+tr_marker_line(line) <- comment_node("rust-sim/core/src/tune.rs", line, _, _, _, text, _),
+  text =~ /sprefa:paths/.
+
+rel tr_elected_start(sline: int).
+tr_elected_start(sline) <- tr_struct_start(_, sline), tr_marker_line(mline), mline = sline - 1.
+
+rel tr_field_decl(fname: text, ftype: text, fline: int).
+tr_field_decl(fname, ftype, fline) <- scan("WORK", "rust-sim/core/src/tune.rs", p, rev),
+  ast(p, rev, :rust,
+    "(field_declaration name: (field_identifier) @fname type: (_) @ftype)", fline).
+
+rel tr_below(fline: int, sl: int).
+tr_below(fline, sl) <- tr_field_decl(_, _, fline), tr_struct_start(_, sl), sl <= fline.
+rel tr_not_max(fline: int, sl: int).
+tr_not_max(fline, sl) <- tr_below(fline, sl), tr_struct_start(_, sl2), sl2 <= fline, sl2 > sl.
+rel tr_enclosing(fline: int, sl: int).
+tr_enclosing(fline, sl) <- tr_below(fline, sl), !tr_not_max(fline, sl).
+
+rel tr_scalar(ty: text).
+tr_scalar("f32"). tr_scalar("i64"). tr_scalar("bool").
+
+rel tr_leaf(fname: text).
+tr_leaf(fname) <- tr_field_decl(fname, ftype, fline),
+  tr_enclosing(fline, sl), tr_elected_start(sl), tr_scalar(ftype).
+
+rel tr_seg1(f: text, p: text). tr_seg1(f, p) <- tr_leaf(f), p = split(f, "_", 1).
+rel tr_seg2(f: text, p: text). tr_seg2(f, p) <- tr_leaf(f), p = split(f, "_", 2).
+rel tr_seg3(f: text, p: text). tr_seg3(f, p) <- tr_leaf(f), p = split(f, "_", 3).
+rel tr_seg4(f: text, p: text). tr_seg4(f, p) <- tr_leaf(f), p = split(f, "_", 4).
+rel tr_seg5(f: text, p: text). tr_seg5(f, p) <- tr_leaf(f), p = split(f, "_", 5).
+rel tr_has2(f: text). tr_has2(f) <- tr_seg1(f, p), p != "".
+rel tr_has3(f: text). tr_has3(f) <- tr_seg2(f, p), p != "".
+rel tr_has4(f: text). tr_has4(f) <- tr_seg3(f, p), p != "".
+rel tr_has5(f: text). tr_has5(f) <- tr_seg4(f, p), p != "".
+rel tr_has6(f: text). tr_has6(f) <- tr_seg5(f, p), p != "".
+rel tr_cap0(f: text, c: text). tr_cap0(f, c) <- tr_leaf(f), s = split(f, "_", 0), c = ucfirst(s).
+rel tr_cap1(f: text, c: text). tr_cap1(f, c) <- tr_has2(f), s = split(f, "_", 1), c = ucfirst(s).
+rel tr_cap2(f: text, c: text). tr_cap2(f, c) <- tr_has3(f), s = split(f, "_", 2), c = ucfirst(s).
+rel tr_cap3(f: text, c: text). tr_cap3(f, c) <- tr_has4(f), s = split(f, "_", 3), c = ucfirst(s).
+rel tr_cap4(f: text, c: text). tr_cap4(f, c) <- tr_has5(f), s = split(f, "_", 4), c = ucfirst(s).
+
+rel tr_expected(c: text).
+tr_expected("${a}") <- tr_cap0(f, a), !tr_has2(f).
+tr_expected("${a}${b}") <- tr_cap0(f, a), tr_cap1(f, b), !tr_has3(f).
+tr_expected("${a}${b}${d}") <- tr_cap0(f, a), tr_cap1(f, b), tr_cap2(f, d), !tr_has4(f).
+tr_expected("${a}${b}${d}${e}") <- tr_cap0(f, a), tr_cap1(f, b), tr_cap2(f, d), tr_cap3(f, e), !tr_has5(f).
+tr_expected("${a}${b}${d}${e}${g}") <- tr_cap0(f, a), tr_cap1(f, b), tr_cap2(f, d), tr_cap3(f, e), tr_cap4(f, g), !tr_has6(f).
+
+rel tr_expected_count(n: int).
+tr_expected_count(count(c)) <- tr_expected(c).
+
+# ============ what the generated file actually declares =========================
+rel tr_vblock(p: file, l0: int, l1: int).
+tr_vblock(p, l0, l1) <- scan("WORK", "rust-sim/core/src/tune_paths.rs", p, rev),
+  comment(p, rev, /sprefa:gen variants/, /sprefa:end/, l0, l1, _).
+
+rel tr_enum_var(v: text, line: int).
+tr_enum_var(v, line) <- scan("WORK", "rust-sim/core/src/tune_paths.rs", p, rev),
+  ast(p, rev, :rust, "(enum_variant name: (identifier) @v)", line).
+
+rel tr_actual(v: text).
+tr_actual(v) <- tr_enum_var(v, line), tr_vblock(_, l0, l1), line > l0, line < l1.
+
+rel tr_hashline(n: int, line: int).
+tr_hashline(int(n), line) <- scan("WORK", "rust-sim/core/src/tune_paths.rs", p, rev),
+  match(p, rev, /sprefa:hash leafcount=(?<n>[0-9]+)/, line).
+
+# ============ drift diagnostics =================================================
+# 1. leaf with no variant (a Tune field was added, or a variant was hand-deleted)
+diag(path: "rust-sim/core/src/tune_paths.rs", line: 1, severity: "error",
+     code: "tune-paths-staleness",
+     msg: "tune_paths.rs STALE: Tune scalar leaf `${c}` has no TunePath variant -- rerun `just regen-tune-paths` (dl .dl/gen-tune-paths.dl --root .)") <-
+  tr_expected(c), !tr_actual(c).
+
+# 2. variant with no leaf (a Tune field was removed)
+diag(path: "rust-sim/core/src/tune_paths.rs", line: 1, severity: "error",
+     code: "tune-paths-staleness",
+     msg: "tune_paths.rs STALE: TunePath variant `${v}` has no matching Tune scalar leaf -- rerun `just regen-tune-paths`") <-
+  tr_actual(v), !tr_expected(v).
+
+# 3. fingerprint disagreement (count line vs live leaf count)
+diag(path: "rust-sim/core/src/tune_paths.rs", line: hline, severity: "error",
+     code: "tune-paths-staleness",
+     msg: "tune_paths.rs fingerprint stale: `leafcount=${hn}` but Tune now has ${en} scalar leaves -- rerun `just regen-tune-paths`") <-
+  tr_hashline(hn, hline), tr_expected_count(en), hn != en.
