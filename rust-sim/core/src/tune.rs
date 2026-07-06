@@ -172,69 +172,11 @@ pub struct CharSpec {
 }
 
 impl CharSpec {
-    /// Roster row 0: Knee Man, the reference character every fighter runs today.
-    pub const KNEEMAN: Self = Self {
-        phys: CharData::KNEEMAN,
-        jab: AttackData::JAB,
-        nair: AttackData::NAIR,
-        fair: AttackData::FAIR,
-        bair: AttackData::BAIR,
-        uair: AttackData::UAIR,
-        dair: AttackData::DAIR,
-        dtilt: AttackData::DTILT,
-        ftilt: AttackData::FTILT,
-        utilt: AttackData::UTILT,
-        fsmash: AttackData::FSMASH,
-        usmash: AttackData::USMASH,
-        dsmash: AttackData::DSMASH,
-        dash_attack: AttackData::DASH_ATTACK,
-        ledge_attack: AttackData::LEDGE_ATTACK,
-        getup_attack: AttackData::GETUP_ATTACK,
-        specials: [
-            SpecialMove::PUNCH,
-            SpecialMove::LUNGE,
-            SpecialMove::RISE,
-            SpecialMove::DROP,
-        ],
-        throws: [
-            ThrowData::FWD,
-            ThrowData::BACK,
-            ThrowData::UP,
-            ThrowData::DOWN,
-        ],
-        dair_threshold: 0.5,
-        fastfall_threshold: 0.6,
-        autohop_dmg: 0.85, // Ultimate-ish 15% cut on the easy jump+attack aerial
-        grab_startup: 6,
-        grab_active: 4,
-        grab_recovery: 28, // whiff lag: missing a grab leaves you open
-        grab_range: 100.0,
-        grab_hold: 140,
-        grab_mash: 9,
-        pummel_damage: 2.4,
-        pummel_bonus: 14,
-        weight: 104.0, // Falcon/KneeMan-ish; lighter = flies further (the PM combo weight)
-        zone_exempt: false,
-        charge_max: 60,
-        charge_dmg: 1.4,
-        shield_max: crate::SHIELD_MAX, // 60: ~3.5 fsmashes, or ~5s of raw hold
-        shield_regen: 0.1,
-        shield_decay: 0.2,
-        shieldstun_per_dmg: 0.6,
-        shield_push: 24.0,
-        shieldbreak_frames: 180,
-        walljump_v: 2.6, // src; between shorthop (1.8) and fullhop (3.68)
-        walljump_h: 1.6,
-        footstool_v: 2.2,
-        footstool_spike: 1.5,
-        footstool_stun: 24,
-        crawl_speed: 0.45,   // about half walk
-        ac_grav_mult: 2.0,   // falls like a dropped fridge
-        ac_boost_accel: 0.5, // out-thrusts the doubled gravity with room to climb
-        ac_boost_max: 3.4,   // just past fullhop speed, sustained
-        ac_qb_speed: 3.2,
-        ac_qb_cd: 40,
-    };
+    /// Roster row 0: Knee Man, the reference character every fighter runs today. Data
+    /// lives in `chars/kneeman.rs` (plans/swordsman-lucas.md row 1: "add a character"
+    /// means "add a file"); this const forwards so every existing `CharSpec::KNEEMAN`
+    /// call site stays byte-identical.
+    pub const KNEEMAN: Self = crate::chars::kneeman::spec();
 
     /// Wrap a bare `CharData` in the default kit (KNEEMAN's moveset). Kept for the tests + the panel
     /// reset path that build a `Tune` straight from a `CharData`.
@@ -245,16 +187,11 @@ impl CharSpec {
         }
     }
 
-    /// The Falcon row (queue-2026-07-03 item 4): KneeMan's kit, but the up-B (special slot 2) is the
-    /// stationary command grab (`SpecialMove::FALCON_DIVE`, `SpecialKind::DiveGrab`) instead of the
-    /// default Rise recovery. THIS is the char seam for the command grab -- the move is gated purely
-    /// on `specials[2].kind == DiveGrab`, which `char_id` selects via the roster row. Drop this into
-    /// a roster row (the charss menu) to arm a live fighter; it is NOT in the default roster today,
-    /// so the flat/default `Tune` keeps Rise and every existing up-B test stays byte-identical.
+    /// The Falcon row (queue-2026-07-03 item 4). Data lives in `chars/falcon.rs`
+    /// (plans/swordsman-lucas.md row 1); this fn forwards so every existing
+    /// `CharSpec::falcon()` call site stays byte-identical.
     pub fn falcon() -> Self {
-        let mut s = Self::KNEEMAN;
-        s.specials[2] = SpecialMove::FALCON_DIVE;
-        s
+        crate::chars::falcon::spec()
     }
 }
 
@@ -882,10 +819,12 @@ impl Default for Tune {
     /// Row 0 is the flat KNEEMAN view; row 1 (the zombie, `char_id` 1 / P2's default) is the
     /// FALCON row -- KNEEMAN's kit with the up-B command grab (`CharSpec::falcon`). This is the
     /// "drop it into a roster row" arming the falcon() doc promises: until 2026-07-04 no live
-    /// row carried it, so the grab existed only in tests ("grabboxes aint grab").
+    /// row carried it, so the grab existed only in tests ("grabboxes aint grab"). The roster
+    /// itself comes from `chars::roster()` (plans/swordsman-lucas.md row 1: the char registry).
     fn default() -> Self {
-        let mut t = Self::resolve(&CharSpec::KNEEMAN, &MatchTune::default());
-        t.roster[1] = CharSpec::falcon();
+        let roster = crate::chars::roster();
+        let mut t = Self::resolve(&roster[0], &MatchTune::default());
+        t.roster = roster;
         t
     }
 }
