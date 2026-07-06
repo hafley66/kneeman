@@ -3,8 +3,9 @@
 //! for the slot type carried in `SimState.items`. Pure; re-exported at the crate root.
 
 use crate::body::{sweep_floors, FloorHit, Soup};
-use crate::combat::{blast_falloff, strike, Aim, Swing};
-use crate::items::act::{ItemAct, ItemActs};
+use crate::acts::apply_item_act;
+use crate::combat::{blast_falloff, Aim};
+use crate::items::act::{ItemAct, ItemActs, StrikeFollow};
 use crate::items::{behavior, floor};
 use crate::zone::item_zone_exempt;
 use crate::{
@@ -638,7 +639,9 @@ pub(crate) fn throw_item(n: &mut SimState, idx: usize, dir: ThrowDir, t: &Tune) 
 /// throw spikes — the box's `angle` only covers the near-stationary fallback. Mirrors the bolt's
 /// own hit in `items::laser_gun` (`straight_burn_tick`). No interrupt: item hits historically
 /// don't cancel the victim's mid-swing move.
-fn apply_item_throw_hit(b: &mut Fighter, vel: Vector2, facing: f32, t: &Tune) {
+/// Pure builder: the throw-hit strike as an `ItemAct::Strike` (write carried out by
+/// `acts::apply_item_act`). `from` is the victim's hurtbox center (what the old inline strike read).
+fn throw_hit_act(fighter: i8, vel: Vector2, facing: f32, from: Vector2, t: &Tune) -> ItemAct {
     let atk = t.throw_item.hit;
     let aim = if vel.length() > 1.0 {
         Aim::Carry { vel, up: 0.15 }
@@ -648,19 +651,17 @@ fn apply_item_throw_hit(b: &mut Fighter, vel: Vector2, facing: f32, t: &Tune) {
             facing,
         }
     };
-    strike(
-        b,
-        &Swing {
-            hb: &atk,
-            dmg: atk.damage,
-            kb_scale: 1.0,
-            hitlag_bonus: 2,
-            interrupt: false,
-            aim,
-        },
-        hurtbox(b).0,
-        t,
-    );
+    ItemAct::Strike {
+        fighter,
+        hb: atk,
+        dmg: atk.damage,
+        kb_scale: 1.0,
+        hitlag_bonus: 2,
+        interrupt: false,
+        aim,
+        from,
+        follow: StrikeFollow::None,
+    }
 }
 
 /// Pickup intent: claim the nearest reachable unowned ground item. A badge attaches
@@ -829,7 +830,9 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) -> ItemActs {
                 }
                 let (bc, br) = hurtbox(&n.fighters[fi]);
                 if geo::circles_touch(p, t.throw_item.hit.r, bc, br) {
-                    apply_item_throw_hit(&mut n.fighters[fi], v, it.facing, t);
+                    // strike write relocated to acts::apply_item_act; `bc` is the same contact point
+                    // apply_item_throw_hit read via `hurtbox(b).0`. Applied immediately: bit-identical.
+                    apply_item_act(n, throw_hit_act(fi as i8, v, it.facing, bc, t), t);
                     hit_someone = true;
                 }
             }
@@ -1040,22 +1043,23 @@ fn explode(n: &mut SimState, center: Vector2, t: &Tune) {
         let falloff = blast_falloff(dist, t.bomb.blast_r); // full at center, ~half at the rim
                                                            // falloff scales the formula OUTPUT too (kb_scale), not just the damage.
                                                            // No interrupt: blast hits historically don't cancel the victim's mid-swing move.
-        let hit = strike(
-            &mut n.fighters[fi],
-            &Swing {
-                hb: &atk,
+        // strike write + the on-hit arm_hits tail relocate to acts::apply_item_act; falloff/aim stay
+        // here. Applied immediately per struck fighter (one act each): bit-identical.
+        apply_item_act(
+            n,
+            ItemAct::Strike {
+                fighter: fi as i8,
+                hb: atk,
                 dmg: atk.damage * falloff,
                 kb_scale: falloff,
                 hitlag_bonus: 4,
                 interrupt: false,
                 aim: Aim::Radial { center, up: 0.4 }, // up-biased pop
+                from: bc,
+                follow: StrikeFollow::ArmHits,
             },
-            bc,
             t,
         );
-        if hit.is_some() {
-            n.fighters[fi].arm_hits();
-        }
     }
     // the blast shoves ink bodies too: radial-ish (the box's up-and-out angle, signed away from the
     // center), damage falls off by distance to the body's rim like the fighter hit does.

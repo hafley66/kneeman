@@ -284,7 +284,7 @@ slice! {
             // Phase C2: update_items emits fighter effects as an ItemActs batch instead of writing
             // fighters inline; ApplyItemActs (in acts.rs) is the ONE place they land.
             let item_acts = update_items(n, t);
-            <ApplyItemActs as Slice>::reduce(n, item_acts, (), fx);
+            <ApplyItemActs as Slice>::reduce(n, item_acts, t, fx);
         }
     }
 }

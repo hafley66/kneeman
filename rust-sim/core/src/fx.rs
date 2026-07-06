@@ -12,7 +12,7 @@ pub const MAX_FX: usize = 16;
 /// What kind of cosmetic burst happened. The shell picks the visual per kind — vector
 /// scribbles today, PNG/AnimatedSprite2D placement later. Adding a kind is one enum row
 /// plus one shell draw arm; the sim only ever records (kind, where, when).
-#[derive(Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum FxKind {
     None,
     Explosion, // bomb/rocket blast, plasma burn
