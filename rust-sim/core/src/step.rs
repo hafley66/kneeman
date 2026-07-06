@@ -25,6 +25,7 @@
 //! | Items  | reads + writes on shared arrays  | descriptor channel arrives in Phase C      |
 
 use crate::acts::ApplyItemActs;
+use crate::body::anchor::{anchor_pin, AnchorHost};
 use crate::body::path_surface_vel;
 use crate::fighters::{FighterCx, FighterSlice};
 use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
@@ -331,37 +332,40 @@ slice! {
     }
 }
 
-/// Rider-follow re-pin (plans/ship-containment.md row 4, direction A). `Fsm` (several phases
+/// Rider-follow re-pin (plans/ship-containment.md row 4, direction A; now the first migrated
+/// caller of the `anchor` primitive, plans/architecture-debt.md #1). `Fsm` (several phases
 /// back now) carried each grounded/clinging rider by the ridden path's velocity as of the
 /// FRAME-START snapshot -- one linear add, applied once. Whatever `integrate_ink` +
 /// `resolve_ink_billiard` do to that same path for the rest of THIS tick (the hull's own
 /// zero-g gravity solve, a billiard impulse, the hard bounce off the invincible blast frame)
 /// is not reflected in that add; `repin_mounted` got this exact fix for the mounted CONSOLE
-/// (station.rs's doc), riders never did. `real_delta` is how far the ridden path ACTUALLY
-/// moved this tick end-to-end (`n.paths[slot].pos - snap[slot].pos`, `snap` being the same
-/// pre-integration snapshot this phase already took for the `integrate_ink` loop above);
-/// `stale_carry` is what the FSM already applied, read off that SAME snapshot
-/// (`path_surface_vel(&snap[slot])`).
+/// (station.rs's doc), riders never did. `body::anchor_pin` does the correction: `host.pos_now
+/// - host.pos_snapshot` is how far the ridden path ACTUALLY moved this tick end-to-end (`snap`
+/// being the same pre-integration snapshot this phase already took for the `integrate_ink`
+/// loop above); `stale_carry` (`path_surface_vel(&snap[slot])`, read off that SAME snapshot)
+/// is what the FSM already applied.
 ///
-/// The two ride mechanics apply that stale carry differently, so the correction is NOT
-/// symmetric across x/y:
+/// The two ride mechanics apply that stale carry differently, so `carry_applied` (what
+/// `anchor_pin` subtracts back out) is NOT symmetric across x/y:
 /// - Wall cling (`za_warudo.rs`'s `n.pos += wall_ride`) adds the full stale carry to BOTH axes
-///   directly, nothing overwrites it -- correct with `real_delta - stale_carry` on both.
+///   directly, nothing overwrites it -- `carry_applied` is the full `stale_carry`.
 /// - Grounded-on-ink (`za_warudo.rs`'s ground branch) only ever ADDS the x carry; y is instead
 ///   RE-DERIVED every tick from `ink_floor_y_near`'s stale (frame-start) geometry -- the ride
 ///   carry never actually lands in y, it only widens the branch's own continuity gate
 ///   (direction B). Since the hull never rotates (`spin_scale` 0, `rot` stays 0), that
 ///   stale-geometry y is exactly "the surface's true CURRENT y at this x, minus this tick's own
-///   translation" -- so y's full catch-up is `real_delta.y` alone; subtracting `stale_carry.y`
-///   (never applied in the first place) would overcorrect. x still gets the same
-///   `real_delta.x - stale_carry.x` as the wall case.
+///   translation" -- so y's full catch-up is the real delta's y alone; feeding `stale_carry.y`
+///   into `carry_applied` (never applied in the first place) would overcorrect. `carry_applied`
+///   is `(stale_carry.x, 0.0)`: x still nets `real_delta.x - stale_carry.x` same as the wall
+///   case, y passes through untouched.
 ///
-/// Skips a rider whose ridden path died THIS tick (`prune_outside`/expiry): `InkPath::EMPTY`'s
-/// `pos` is the origin, not a position worth snapping to. Also skips a KINEMATIC baked fixture
-/// (the mover: `mass == 0`, so `traveling()` reads false even while `vel` is nonzero) --
+/// `anchor_pin`'s stale-ref scrub is what skips a rider whose ridden path died THIS tick
+/// (`prune_outside`/expiry, `host.active` false: `InkPath::EMPTY`'s `pos` is the origin, not a
+/// position worth snapping to) or is a KINEMATIC baked fixture (the mover: `mass == 0`, so
+/// `host.traveling` (`snap[slot].traveling()`) reads false even while `vel` is nonzero) --
 /// `drive_mover` writes its `pos` DIRECTLY from `SimState.tick` in the `Tick` phase, before the
 /// FSM even runs, so the FSM's carry already used THIS tick's true final position; there is no
-/// staleness to correct, and `real_delta` would read a spurious ZERO there (`integrate_ink`
+/// staleness to correct, and the real delta would read a spurious ZERO there (`integrate_ink`
 /// never touches a non-`traveling` path, so `n.paths[slot].pos == snap[slot].pos` always) against
 /// a genuinely nonzero `stale_carry`, which would cancel out the mover's legitimate carry instead
 /// of leaving it alone. `snap[slot].traveling()` is the same `mass > 0 && vel != 0` gate
@@ -386,20 +390,19 @@ fn repin_ink_riders(n: &mut SimState, snap: &[InkPath; MAX_DRAWN]) {
         } else {
             continue;
         };
-        if !n.paths[slot].active() {
-            continue; // the ridden stroke died this same tick; no true delta to correct toward
-        }
-        if !snap[slot].traveling() {
-            continue; // a kinematic fixture (the mover): the FSM's carry was never stale
-        }
-        let real_delta = n.paths[slot].pos - snap[slot].pos;
         let stale_carry = path_surface_vel(&snap[slot]);
-        let correction = if grounded {
-            Vector2::new(real_delta.x - stale_carry.x, real_delta.y)
+        let carry_applied = if grounded {
+            Vector2::new(stale_carry.x, 0.0)
         } else {
-            real_delta - stale_carry
+            stale_carry
         };
-        n.fighters[p].pos += correction;
+        let host = AnchorHost {
+            pos_snapshot: snap[slot].pos,
+            pos_now: n.paths[slot].pos,
+            active: n.paths[slot].active(),
+            traveling: snap[slot].traveling(),
+        };
+        n.fighters[p].pos = anchor_pin(f.pos, host, carry_applied);
     }
 }
 

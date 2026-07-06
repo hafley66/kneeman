@@ -19,6 +19,14 @@ use crate::{geo, Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH
 pub mod contact;
 use contact::{gate_admits, segment_gate_normal, SideGate};
 
+/// The `anchor` primitive (plans/architecture-debt.md #1): entity-to-entity transform
+/// slaving, extracted to one pure function so grab-hold/station-mount/ledge-hang/ship-rider
+/// stop hand-rolling the same pin math. Its own file: a cross-cutting geometric primitive,
+/// not a body-bus sweep concern, and it keeps this file clear of the four call sites' own
+/// bookkeeping. `step::repin_ink_riders` (the only migrated caller so far) reaches it via
+/// `crate::body::anchor::{anchor_pin, AnchorHost}`.
+pub mod anchor;
+
 /// Whole-displacement swept crossing for solid ink (the fast-diagonal dome tunneling fix), split
 /// into its own file to keep this one under the R5 file-line budget (.dl/lint-file-budget.dl).
 mod solid_ink;

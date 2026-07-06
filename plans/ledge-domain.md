@@ -90,6 +90,30 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-06: row 4 (rider-follow re-pin) rewired onto the new `anchor` primitive
+  (plans/architecture-debt.md #1, plans/move-language.md "the third noun"). `step::repin_ink_riders`
+  used to inline its own real-delta/stale-carry/correction math; that math is now
+  `body::anchor::anchor_pin(rider_pos, AnchorHost { pos_snapshot, pos_now, active, traveling },
+  carry_applied) -> Vector2`, a pure function taking the host's frame-start-snapshot and
+  end-of-tick position plus how much of the host's motion the caller already baked into the
+  rider this tick, returning the rider's corrected position (or the rider unchanged if the
+  stale-ref scrub -- `active`/`traveling` -- finds nothing true to correct toward). The two
+  ride mechanics' axis-selective carry (wall cling nets the full stale carry on both axes;
+  grounded-on-ink only ever carried x, y is re-derived from `ink_floor_y_near` every tick) stays
+  a per-site `carry_applied` vector built at the call site -- `anchor_pin` itself is one vector
+  subtract, no per-component branch. Behavior-preserving: `rider_follow_tests.rs` (both cases)
+  and the full scoped suite (294+58 core, 18 net) are unchanged; the pre-existing single-player
+  `synctest_runs_deterministic` wall-tech failure (body/mod.rs, "y moved 85.6px" continuity
+  bound) is byte-identical pre/post (A-B via a stashed-vs-branch run, same "85.59943" value, line
+  number shifted only by the 8 doc-comment lines the new module added to body/mod.rs), 4-player
+  synctest green. Only this ONE site migrated -- grab-hold (throw.rs), station-mount
+  (station.rs), and ledge-hang (`ledge_ride`) are unchanged, deliberately left as follow-up
+  (architecture-debt.md #1 tracks them). New module `body/anchor.rs` (not squeezed into
+  `step.rs`/`body/mod.rs`: neither file is ratchet-capped today -- 409 and 705 lines respectively,
+  both under the 900-line default -- but the primitive is a cross-cutting geometric concern the
+  other three follow-up sites will also reach for, so it gets its own sibling file from the
+  start rather than living inside the one phase that happens to be its first caller).
+
 - 2026-07-06: hull-vs-stage-ink layering fixed (plans/ship-containment.md row 5/commit 5/5, the
   LAST row -- ship plan now COMPLETE). Root: `Soup::collect` (body/mod.rs) concatenated the hull's
   own rim ink with every OTHER drawn/baked ink path into one flat array with NO owner precedence;
