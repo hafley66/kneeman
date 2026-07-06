@@ -291,15 +291,45 @@ self OR another entity).
 ## 2. Type signatures (the language)
 
 ```rust
-// A move = a transform track + a tree of boxes over frame windows + FSM edges. The ARTIFACT is the
-// serialized array (rides .charb + handshake); `timeline!` is compile-time sugar building it for
-// const presets (mod-api.md rule 1). Fixed caps = rollback Copy.
-struct Move { track: Transform, boxes: [BoxNode; MAX_BOX], edges: [Edge; MAX_EDGE] }
+// A move is an SVG `<g transform>` TREE. The GROUP PARENT's Timeline animates its center; its
+// CHILDREN (boxes) sit in the parent's LOCAL frame and "play on the center" — they ride every diff
+// the timeline applies. That riding IS `anchor`, and Godot gives it for FREE: parent Node2D +
+// AnimationPlayer (the timeline), CollisionShape2D children, transform inheritance = children on the
+// center. Nests to a tree (a child may be a sub-group). The tree is STATIC CONTENT (arena-indexed in
+// .charb, rides the handshake), so depth + box-count cost ZERO rollback state.
+struct Move { root: Group, edges: [Edge; MAX_EDGE] }
+struct Group { track: Timeline, children: [Child; MAX_CHILD] } // parent transform + local-frame kids
+enum Child { Box(BoxNode), Sub(GroupId) }                       // leaf hitbox | nested <g> (arena index)
 
-// Displacement = a keyframed transform track (the "SVG <g transform> on an animation timer").
-// Punch/Lunge/Fall are three different tracks, pure data, no code path. Numbers are FACTS in units.
-struct Transform { keys: [Key; MAX_KEY] }
-struct Key { frame: i64, displace: Vector2 }   // px | game-unit per frame
+// A move BODY's timeline holds only PER-MOVE authored deltas: displacement, velocity, and TURN —
+// ONE thing, a physical diff applied at a frame, not separate structs. "turn rate" is not a knob;
+// it's the coefficient of an Aim-sourced heading diff. Punch/Lunge/Fall are three keyed Pos tracks.
+// Gravity/drag are NOT here — they're environment globals (below). Same mechanism, diff (source,axis,coeff).
+struct Timeline { keys: [Key; MAX_KEY] }
+struct Key { window: Range<i64>, diff: Diff }
+enum Diff {
+    Pos(Vector2), Vel(Vector2),                       // clock-keyed displacement / velocity set (px, px/s)
+    Steer { source: AimSource, rate: f32, max: f32 }, // INPUT-sourced heading diff; `rate` IS the turn rate
+}
+enum AimSource { Stick, CStick, Facing, Helm }        // [NEW] axis from the survey
+
+// GRAVITY/DRAG are ENVIRONMENT GLOBALS on a CSS-`inherit` cascade, NOT per-move diffs:
+//   stage default  →  fighter inherits  →  a body/mode may OVERRIDE (zero-g = Thunder/ship/Zelda).
+// A hazard ITEM writes the ROOT global (invert gravity, Pokémon-stadium style) and EVERY inheritor
+// flips at once — one write, global effect, exactly CSS custom-property inheritance. The effective
+// pull on a fighter is the product: ENV.gravity (hazard-mutable) * mode_gravity(entity, 0=zero-g)
+// * percent_scale(pct, debt #5). The mutable ENV global is ~1 rolled-back scalar (a sign/vector).
+// CAMERA turn is the COSMETIC twin: the shell rotates the view off ENV.gravity's sign — presentation,
+// NOT sim-consumed, so it rides the Effect sink and is dropped on rollback (the sim only reads the sign).
+struct Env { gravity: Vector2, drag: f32 }  // stage default (content) + a rolled-back override slot (hazard)
+
+// COLLISION LAYERS = Godot collision_layer/mask (built-in, the panel IS the editor). A body carries
+// a MASK of which surface classes it collides with. Thunder's mask = {Solid} — passes Soft (light
+// plats), stopped by walls. A background trophy's mask = {} — "in the background", goes anywhere.
+// This is body-unify.md's FILTER stage expressed as DATA: the mask is the FIRST filter (does a contact
+// exist for this pair at all?), THEN SideGate (Solid/Soft/OneWay) is the geometry filter, THEN
+// collide() solves. No new pipeline stage — the layer/mask is just authored filter bits.
+struct Body { layer: LayerBits, mask: LayerBits }  // small bitmask; Godot's layer panel edits it
 
 // A box is a node: a frame window, a shape, an RPS role, and its own on-collide rule.
 struct BoxNode { window: Range<i64>, id: u8, shape: Shape, role: Role, on: Contact }
@@ -435,6 +465,51 @@ DECIDE: is guard/counter/hit a clean 3-cycle, or does it need to be a full `Role
 matrix to admit the off-cycle cases (projectile vs melee, `transcendent`, intangible, grab-vs-guard,
 grab-vs-airborne)? Lean: a full 5x5 matrix (25 cells, most trivial), authored once, canary-tested —
 a 3-cycle will not hold the corner cases.
+
+## 7.5 Worked example: encoding Smash physics (the validation)
+
+The whole spec survives the hardest genre because **almost all of Smash physics is authored data on
+the existing primitives; only ~4 functions are irreducible fixed code, and they already exist.**
+
+| Smash element | primitive | data / vocab | rollback tier |
+|---|---|---|---|
+| per-char gravity, fall speed, weight, air-speed, traction | body scalars (multipliers on `Env`) | data | content |
+| stage gravity, hazard-invert | `Env` globals (inherit cascade) | data | content +1 rolled-back scalar if a hazard writes |
+| walk/dash/run, aerial drift | `Diff::Vel`/`Steer` (input-sourced, capped) | data | content; vel is existing `Fighter.vel` |
+| jump, short-hop, fast-fall | edges (`on jump-intent → Vel`; down-flick → cap) | data | state+frame (tiny, exists) |
+| double/multi-jump | meter `jumps_used` (cap N, reset-on: land) | data | existing `Fighter` field |
+| hitstun | meter (drain, at-empty → actionable) | data | rolled-back (exists) |
+| hitlag freeze | `pause-when: hitlag` on meters+timelines | data | 1 flag (exists) |
+| shield / ledge / landing-lag | meter / anchor+edges / `on Contact(ground) → Goto` | data | exists / derived-transient |
+| fighter-vs-stage, plat pass-through | collision `mask`/`gate` | data | content |
+| hit/shield/grab/counter | RPS `interact()` + role picks | matrix=vocab, role=data | `HitGrid` |
+| knockback launch | `collide()` + override seam | generic=code, curve params=data | vel (exists) |
+
+**The irreducible 4** (fixed vocabulary, version-hashed, ALREADY WRITTEN): `knockback_units(bkb,kbg,pct,weight)`
+(moves/mod.rs:634), `di_deflect(angle, stick)`, `hitstun(knockback)`, `air_accel(vel_x, stick_x, accel, max)`
+(one shape for drift + traction). Plus generic `collide()` (exists) and a 2-line gravity integrator.
+Encoding Smash physics is NOT writing physics — the functions exist; it's exposing their *parameters* as
+authored data and letting timeline/meter/edge machinery drive the states between them.
+
+A fast-faller's fair, end to end:
+
+```
+move fair:
+  body scalars (char): gravity_mult 1.6, fall_max 3.4, weight 1.05, air_accel 0.08, air_max 1.4
+  root group:
+    track:    Timeline [ Steer{Stick, air_accel, air_max} ]        // drift while the move plays
+    children: Box{ 8..12, Capsule@local, Hit, Effect(Launch{angle 45, bkb 30, kbg 90}) } // → knockback_units
+              Box{ 0..20, Hurt }                                    // authored hurtbox (no armor = vulnerable)
+  edges:
+    on Contact(ground) → Goto(LandingLag{frames 12})               // aerial landing lag
+    on self.frame == 20 → Goto(Fall)
+  inherited: Env.gravity * gravity_mult, clamped at fall_max        // the fall
+  on down-flick → set vel.y = fall_max                             // fast-fall
+```
+
+Nothing there is new code. Net new rolled-back SimState for ALL of Smash physics ≈ zero beyond what
+`Fighter` already holds (vel/pos/percent/state/frame/shield/jumps) + `HitGrid` + optional `Env`/`mode`
+scalars. Smash physics = existing tiny state, driven by content, through 4 existing functions.
 
 ## 8. How to get there — empirically, not on paper
 
