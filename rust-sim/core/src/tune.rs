@@ -343,6 +343,14 @@ pub struct MatchTune {
     pub ledge_fall_eps: f32, // must be falling at least this fast (px/s) to snap a ledge
     pub hand_reach_x: f32,   // catching hand's forward reach from the feet (px)
     pub hand_rise: f32,      // catching hand's rise above the feet (px)
+    // Melee-shaped directional grab zone (plans/ledge-ship-fixes.md #1): a box hanging
+    // below+outboard of the lip, replacing the old hand-anchor circle. Feet-position gate, not
+    // hand-anchor -- the box shape alone carries the "never grab from above" fix.
+    pub ledge_ceil: f32,       // max feet-above-lip that still catches (rising-from-under sliver)
+    pub ledge_reach_down: f32, // zone depth below the lip (the hang-catch band)
+    pub ledge_reach_x: f32,    // outboard zone width
+    pub ledge_lip_bite: f32,   // inboard tolerance (turn-back-onto-edge)
+    pub ledge_min_len: f32,    // min ink segment length (px) to emit a grabbable lip
 }
 
 impl Default for MatchTune {
@@ -408,6 +416,14 @@ impl Default for MatchTune {
             ledge_fall_eps: 150.0,
             hand_reach_x: 35.0,
             hand_rise: 35.0,
+            // Melee-shaped directional grab zone (plans/ledge-ship-fixes.md #1): a box hanging
+            // below+outboard of the lip. `ledge_ceil` small so a body above the lip never
+            // catches (the turbo-glue fix); `ledge_reach_down` ~= the old y-window's +90 half.
+            ledge_ceil: 8.0,
+            ledge_reach_down: 90.0,
+            ledge_reach_x: 35.0,
+            ledge_lip_bite: 12.0,
+            ledge_min_len: 60.0,
         }
     }
 }
@@ -590,6 +606,11 @@ pub struct Tune {
     pub ledge_fall_eps: f32, // min fall speed to snap a ledge (px/s)
     pub hand_reach_x: f32,   // catching hand's forward reach from the feet (px)
     pub hand_rise: f32,      // catching hand's rise above the feet (px)
+    pub ledge_ceil: f32,       // max feet-above-lip that still catches (rising-from-under sliver)
+    pub ledge_reach_down: f32, // zone depth below the lip
+    pub ledge_reach_x: f32,    // outboard zone width
+    pub ledge_lip_bite: f32,   // inboard tolerance (turn-back-onto-edge)
+    pub ledge_min_len: f32,    // min ink segment length (px) to emit a grabbable lip
     /// The character rows this config can resolve, indexed by `Fighter::char_id`. Row 0 is the
     /// character the flat fields above are the resolved view of (what the panel edits live).
     pub roster: Roster,
@@ -749,6 +770,11 @@ impl Tune {
             ledge_fall_eps: m.ledge_fall_eps,
             hand_reach_x: m.hand_reach_x,
             hand_rise: m.hand_rise,
+            ledge_ceil: m.ledge_ceil,
+            ledge_reach_down: m.ledge_reach_down,
+            ledge_reach_x: m.ledge_reach_x,
+            ledge_lip_bite: m.ledge_lip_bite,
+            ledge_min_len: m.ledge_min_len,
             roster: [*spec; ROSTER_N],
         }
     }
@@ -808,6 +834,11 @@ impl Tune {
             ledge_fall_eps: self.ledge_fall_eps,
             hand_reach_x: self.hand_reach_x,
             hand_rise: self.hand_rise,
+            ledge_ceil: self.ledge_ceil,
+            ledge_reach_down: self.ledge_reach_down,
+            ledge_reach_x: self.ledge_reach_x,
+            ledge_lip_bite: self.ledge_lip_bite,
+            ledge_min_len: self.ledge_min_len,
         }
     }
 

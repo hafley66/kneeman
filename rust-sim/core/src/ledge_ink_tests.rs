@@ -198,3 +198,138 @@ fn stage_lip_snaps_hangs_and_climbs() {
     assert_eq!(fighter.ground_plat, 0, "standing on the main floor");
     assert_eq!(fighter.pos.x, FLOOR_RIGHT - 30.0, "planted just inside the lip");
 }
+
+// ── plans/ledge-ship-fixes.md #1: directional below+outboard grab zone ─────────────────────────────
+
+#[test]
+fn body_above_the_lip_falling_fast_does_not_grab_the_turbo_glue_regression() {
+    // Root cause (ledge-ship-fixes.md #0): the old catch had no Y gate at all, so a body ABOVE the
+    // lip, outboard in x, falling fast, caught INSTANTLY -- the "turbo glue." The directional box's
+    // ceiling term (`ledge_ceil`) rejects it while still above; only once it has fallen into the
+    // below+outboard band does it catch (the baseline behavior stays intact).
+    let tune = Tune::from_char(&CharData::KNEEMAN);
+    let (sim_state, _slot) = l_stroke_scene(&tune);
+    let mut sim_state = sim_state;
+    let fighter = &mut sim_state.fighters[0];
+    fighter.state = CharState::Air;
+    fighter.ground_plat = -1;
+    fighter.pos = Vector2::new(712.0, 120.0); // outboard in x, well ABOVE the lip (node 1 y=200)
+    fighter.vel = Vector2::new(0.0, 400.0); // already falling past ledge_fall_eps
+    let after_one = step(&sim_state, &[&IDLE, &IDLE], &tune);
+    assert_ne!(
+        after_one.fighters[0].state,
+        CharState::LedgeHold,
+        "must not grab on the very first frame while still 72px above the lip"
+    );
+    let mut current = after_one;
+    let mut ever_grabbed = false;
+    for _ in 0..30 {
+        current = step(&current, &[&IDLE, &IDLE], &tune);
+        if current.fighters[0].state == CharState::LedgeHold {
+            ever_grabbed = true;
+            break;
+        }
+    }
+    assert!(ever_grabbed, "sanity: falling outboard past the lip still eventually grabs it");
+}
+
+#[test]
+fn short_ink_segment_emits_no_lip_long_one_does() {
+    // plans/ledge-ship-fixes.md #2: a Ledge segment shorter than `ledge_min_len` is a scribble, not
+    // a real edge -- no lip, either endpoint. A long one still emits.
+    let tune = Tune::from_char(&CharData::KNEEMAN);
+    let mut sim_state = SimState::spawn();
+    sim_state.active = 1;
+    let half = tune.ledge_min_len * 0.5;
+    let short_top = 560.0 + half;
+    let short = [
+        Vector2::new(560.0, 200.0),
+        Vector2::new(short_top, 200.0),
+        Vector2::new(short_top, 320.0),
+    ];
+    sim_state.paths[0] = rehydrate_stroke(&short, 0, 0, &tune);
+    let lips = crate::body::LipSoup::collect(&sim_state.paths, &tune);
+    assert!(
+        !lips.lips().iter().any(|l| l.owner == 0),
+        "a Ledge segment under ledge_min_len must not emit a lip"
+    );
+
+    let double = tune.ledge_min_len * 2.0;
+    let long_top = 560.0 + double;
+    let long = [
+        Vector2::new(560.0, 200.0),
+        Vector2::new(long_top, 200.0),
+        Vector2::new(long_top, 320.0),
+    ];
+    sim_state.paths[0] = rehydrate_stroke(&long, 0, 0, &tune);
+    let lips = crate::body::LipSoup::collect(&sim_state.paths, &tune);
+    assert!(
+        lips.lips().iter().any(|l| l.owner == 0),
+        "a Ledge segment over ledge_min_len must emit a lip"
+    );
+}
+
+// ── plans/ledge-ship-fixes.md #4: down-edge-after-fastfall opt-out ──────────────────────────────────
+
+#[test]
+fn held_down_through_apex_still_grabs_the_ledge() {
+    // Holding down through the apex sets `fast_falling` (body/mod.rs) but produces NO
+    // `down_pressed` edge afterward -- ledges must still grab (held-down alone is not an opt-out).
+    let tune = Tune::from_char(&CharData::KNEEMAN);
+    let (mut sim_state, _slot) = l_stroke_scene(&tune);
+    let fighter = &mut sim_state.fighters[0];
+    fighter.state = CharState::Air;
+    fighter.ground_plat = -1;
+    fighter.pos = Vector2::new(712.0, 235.0);
+    fighter.vel = Vector2::new(0.0, 400.0);
+    fighter.fast_falling = true; // already fast-falling, as if held down through the apex
+    let mut current = sim_state;
+    let mut caught = false;
+    for _ in 0..10 {
+        current = step(&current, &[&IDLE, &IDLE], &tune); // IDLE never fires down_pressed
+        if current.fighters[0].state == CharState::LedgeHold {
+            caught = true;
+            break;
+        }
+    }
+    assert!(caught, "holding down through the apex must not opt out of the ledge grab");
+}
+
+#[test]
+fn repress_down_after_fastfall_skips_the_grab() {
+    // A release + fresh press of down WHILE ALREADY fast-falling is the opt-out edge: the fresh
+    // `down_pressed` this frame, combined with `fast_falling` already true, skips the snap attempt
+    // -- and the fast-fall speed itself carries the body straight through the rest of the catch
+    // band before the next frame (no fresh edge) gets another chance.
+    let tune = Tune::from_char(&CharData::KNEEMAN);
+    let (mut sim_state, _slot) = l_stroke_scene(&tune);
+    let fighter = &mut sim_state.fighters[0];
+    fighter.state = CharState::Air;
+    fighter.ground_plat = -1;
+    // deep in the catch band already (close to the far edge of `ledge_reach_down`), fast-falling:
+    // skipping just this one frame's attempt is enough for the fastfall speed to carry it out past
+    // the band before the next unskipped frame runs.
+    fighter.pos = Vector2::new(712.0, 200.0 + tune.ledge_reach_down - 5.0);
+    fighter.vel = Vector2::new(0.0, tune.fastfall);
+    fighter.fast_falling = true;
+    let repress = InputFrame {
+        down: true,
+        down_pressed: true,
+        aim_y: 1.0,
+        ..IDLE
+    };
+    let mut current = step(&sim_state, &[&repress, &IDLE], &tune);
+    assert_ne!(
+        current.fighters[0].state,
+        CharState::LedgeHold,
+        "the repress frame itself must not catch"
+    );
+    for _ in 0..10 {
+        current = step(&current, &[&IDLE, &IDLE], &tune);
+        assert_ne!(
+            current.fighters[0].state,
+            CharState::LedgeHold,
+            "opted out for this pass, must sail past rather than catch a frame later"
+        );
+    }
+}

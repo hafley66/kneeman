@@ -92,9 +92,11 @@ pub(crate) fn do_airdodge(n: &mut Fighter, aim: Vector2, t: &Tune) {
 }
 
 /// Where the catching hand reaches THIS frame: a constant up-forward offset from the feet
-/// (`pos`). `toward` is the reach direction (+1 right / -1 left -- the lip's inward face). A
-/// sampled hand bone replaces the constant offset later: THIS signature is the seam that
-/// survives, only the SOURCE of the offset changes, never the catch that reads it.
+/// (`pos`). `toward` is the reach direction (+1 right / -1 left -- the lip's inward face).
+/// UNUSED by the catch test since plans/ledge-ship-fixes.md #1 (the directional box reads feet
+/// position directly, no hand offset): kept as the seam a future sampled hand bone slots into
+/// for the VISUAL hand placement, so the signature survives even with no live caller today.
+#[allow(dead_code)]
 pub(crate) fn hand_anchor(n: &Fighter, toward: f32, t: &Tune) -> Vector2 {
     Vector2::new(n.pos.x + toward * t.hand_reach_x, n.pos.y - t.hand_rise)
 }
@@ -113,43 +115,59 @@ pub(crate) fn grab_ledge(n: &mut Fighter, t: &Tune, lip: &Lip) {
     n.state = CharState::LedgeHold;
 }
 
+/// Deliberate ledge-drop opt-out (plans/ledge-ship-fixes.md #4): fast-fall must be AVAILABLE
+/// (`fast_falling` already true) AND freshly RE-INITIATED after that (a fresh `down_pressed` edge,
+/// not held through the apex). Holding down through the apex sets `fast_falling` but produces no
+/// edge afterward, so ledges still grab; a release + repress while already fast-falling IS the
+/// edge, and the fast-fall speed itself carries the body past the catch band before the next
+/// (edge-less) frame gets another chance. No new state: reads two fields that already exist.
+pub(crate) fn ledge_drop_opt_out(n: &Fighter, i: &InputFrame) -> bool {
+    n.fast_falling && i.down_pressed
+}
+
 /// Ledge-snap eligibility + catch, shared by the plain-Air fall and the hitstun slide (directed
 /// 2026-07-04: hitstun does NOT gate a ledge catch -- launched past the lip still grabs it). The
-/// catch is a command grab the INK (or the stage) owns: the hand anchor tested against the lip
-/// projection's grab radius, over EVERY lip (ink + the two stage lips, stage first so they keep
-/// priority). Gates: falling fast enough, past the regrab lock, on the OUTBOARD side of the lip,
-/// not holding away. Returns whether it caught; the CALLER owns what catching means for its state
-/// (the hitstun slide consumes stun/tumble -- the override layer's "mechanic disposes" rule).
+/// catch is a command grab the INK (or the stage) owns: the fighter's FEET tested against a
+/// Melee-shaped zone hanging below+outboard of the lip (plans/ledge-ship-fixes.md #1 -- replaces
+/// the old X-only gate + hand-anchor circle; a body ABOVE the lip is never in the zone, closing
+/// the "grabs everything falling past from above" turbo-glue). Checked over EVERY lip (ink + the
+/// two stage lips, stage first so they keep priority) -- container lips (the hull's hatch flanks)
+/// flow through the SAME test as any other lip now (no `allow_container` special-case): a crew
+/// member dropping IN approaches a hatch lip from ABOVE (rejected by the ceiling gate) while a
+/// body rising from inside toward the hatch approaches from below/beside (admitted), so the
+/// directional zone alone separates entry from exit -- no flag needed (plans/ledge-domain.md).
+/// Gates: falling fast enough, past the regrab lock, not holding away, in the zone. Returns
+/// whether it caught; the CALLER owns what catching means for its state (the hitstun slide
+/// consumes stun/tumble -- the override layer's "mechanic disposes" rule).
 pub(crate) fn try_ledge_snap(
     n: &mut Fighter,
     t: &Tune,
     paths: &[InkPath; MAX_DRAWN],
     stick_x: f32,
-    allow_container: bool,
 ) -> bool {
     if n.vel.y <= t.ledge_fall_eps || n.regrab_lock != 0 {
         return false;
     }
-    for lip in crate::body::LipSoup::collect(paths).lips() {
-        // container lip (the hull's hatch flanks): grabbable ONLY from the launched/recovery catch.
-        // Its grab face points into the hatch throat, so a plain fall would intercept crew dropping
-        // in (regressed every ship-crew test). `allow_container` is true only in `hitstun_slide`
-        // ("the catch IS the recovery"), false in the plain-Air `integrate_collide` path.
-        if lip.container && !allow_container {
-            continue;
-        }
+    for lip in crate::body::LipSoup::collect(paths, t).lips() {
         // holding AWAY from the stage past the outward deadzone: bailing out, don't snap.
         if stick_x * lip.face < -0.5 {
             continue;
         }
-        // feet must be OUTBOARD of the lip (the non-floor side); never grab from on-stage/inside.
-        if (n.pos.x - lip.point.x) * lip.face > 0.0 {
-            continue;
+        // The directional box, feet-relative. `lip.face` points INWARD (toward where the floor
+        // continues), so `(lip.point - n.pos) * face` is POSITIVE when the feet sit OUTBOARD of
+        // the lip (the sign flip from the old inboard-positive test at this same site) -- outboard
+        // reads as a positive distance, matching the knob names below directly. +y is DOWN, so
+        // "below the lip" is a larger `pos.y`.
+        let dx = (lip.point.x - n.pos.x) * lip.face; // + outboard, - inboard
+        let dy = n.pos.y - lip.point.y; // + below the lip, - above it
+        if dx < -t.ledge_lip_bite || dx > t.ledge_reach_x {
+            continue; // too far inboard (past the turn-back tolerance), or beyond outboard reach
         }
-        if (hand_anchor(n, lip.face, t) - lip.point).length() <= t.ledge_grab_r {
-            grab_ledge(n, t, lip);
-            return true;
+        if dy < -t.ledge_ceil || dy > t.ledge_reach_down {
+            continue; // above the lip past the ceiling sliver, or below the hang depth
         }
+        grab_ledge(n, t, lip);
+        return true;
     }
     false
 }

@@ -29,22 +29,32 @@ terrain.
 
 | Knob | Value | Lives in | Should live in |
 |---|---|---|---|
-| ledge points | 2 stage lips + player ink lips | `body::lips::LipSoup` (derived per frame) | + baked fixtures once per-fixture opt-in lands |
-| `ledge_grab_r` | 66 px | Tune row (panel-tunable) | stays |
-| `hand_reach_x` | 35 px | Tune row (panel-tunable) | stays (source becomes a sampled bone) |
-| `hand_rise` | 35 px | Tune row (panel-tunable) | stays (source becomes a sampled bone) |
+| ledge points | 2 stage lips + player ink lips + the solid hull | `body::lips::LipSoup` (derived per frame) | stage lips fold into ink once stage-as-ink lands |
+| `ledge_grab_r` | 66 px | Tune row (panel-tunable) | UNUSED by the catch since 2026-07-06 (kept for a future corner-round) |
+| `hand_reach_x` | 35 px | Tune row (panel-tunable) | UNUSED since 2026-07-06 (`hand_anchor` has no live caller; kept as the future sampled-bone seam) |
+| `hand_rise` | 35 px | Tune row (panel-tunable) | UNUSED since 2026-07-06, same reason |
 | `ledge_fall_eps` | 150 px/s | Tune row (panel-tunable) | stays |
+| `ledge_ceil` | 8 px | Tune row (panel-tunable) | stays -- max feet-above-lip that still catches |
+| `ledge_reach_down` | 90 px | Tune row (panel-tunable) | stays -- zone depth below the lip |
+| `ledge_reach_x` | 35 px | Tune row (panel-tunable) | stays -- outboard zone width |
+| `ledge_lip_bite` | 12 px | Tune row (panel-tunable) | stays -- inboard tolerance (turn-back-onto-edge) |
+| `ledge_min_len` | 60 px | Tune row (panel-tunable) | stays -- min ink segment length to emit a lip |
 | `LEDGE_HANG_DY` | 44 px | stage/mod.rs const | derived from hand anchor |
 | `ledge_intang` | 30 f | Tune (panel-tunable) | stays |
 | `ledgejump_v`, `climb_frames`, `ledge_attack` | -- | Tune | stays |
 | regrab lock | frames | Fighter.regrab_lock + Tune | stays |
 
-The old `LEDGE_REACH_X` const + the `-20..+90` snap y-window are GONE: the catch is now
-`|hand_anchor(fighter, lip.face) - lip_point| <= ledge_grab_r`, where `hand_anchor` is a
-constant up-forward offset (`hand_reach_x`, `hand_rise`) from the feet. The stage-lip defaults
-(reach 35 + rise 35 center the hand in the former window; radius 66 covers its corners) keep
-the old feel. Hang position + the moving-lip re-pin both key off `Fighter.ledge_ink` /
-`ledge_node` (appended at the struct's END, positional bincode; spawn inits -1/0).
+2026-07-06 correction (plans/ledge-ship-fixes.md #1): the hand-anchor circle above is GONE,
+replaced by a Melee-shaped BOX hanging below+outboard of the lip, tested against the fighter's
+FEET position directly (`n.pos`), not the hand anchor -- `hand_anchor`/`hand_reach_x`/`hand_rise`
+have no live caller as of this change (kept as the seam a future sampled hand bone slots into for
+the VISUAL hand, never read by the catch test itself). The box: outboard distance
+`dx = (lip.point.x - n.pos.x) * lip.face` (positive = outboard, given `lip.face` points INWARD)
+must fall in `[-ledge_lip_bite, ledge_reach_x]`; vertical `dy = n.pos.y - lip.point.y` (+y is DOWN,
+so positive = below the lip) must fall in `[-ledge_ceil, ledge_reach_down]`. A body above the lip
+past `ledge_ceil` is OUT of the zone regardless of x -- the turbo-glue fix (ledge-ship-fixes.md
+§0). Hang position + the moving-lip re-pin still key off `Fighter.ledge_ink` / `ledge_node`
+(appended at the struct's END, positional bincode; spawn inits -1/0).
 
 ## Planned direction (directed 2026-07-05: "ledges are ink command grabs")
 
@@ -70,12 +80,45 @@ the stroke:
    changes) tested against the lip point's grab radius. Hang pin derives from the same
    anchor so the visual hand and the mechanical grab cannot disagree. ECB stays the
    terrain collision body (Smash's own split: ECB for terrain, grab boxes for ledges).
+   SUPERSEDED 2026-07-06 for the catch TEST itself: the circle turned out to have no Y
+   gate (the turbo-glue bug), so the catch is now the below+outboard BOX on the feet
+   position directly (see the knobs table note above); `hand_anchor` survives only as a
+   dormant seam for the visual hand, not read by the mechanical catch.
 4. **Moving ledges ride**: a hang on the flying hull re-pins to the lip each frame via
    `path_surface_vel` (the moving-body trap: no absolute-space freezes -- same fix class
    as the wall cling and grounded ride).
 
 ## Changelog (newest first)
 
+- 2026-07-06: directional grab zone + hatch exit fixed (plans/ledge-ship-fixes.md rows 1-4,
+  ship-containment.md commit 1/5). Root cause (root-cause turbo-glue, ledge-domain root
+  playtest): the hand-anchor circle had NO Y gate at all, so a body ABOVE a lip, outboard,
+  falling fast, caught instantly. Replaced with a Melee-shaped box hanging below+outboard of
+  the lip, tested on the fighter's FEET position (`n.pos`), not `hand_anchor` -- see the knobs
+  table's 2026-07-06 note for the exact dx/dy formulas and sign convention (outboard is
+  POSITIVE, a deliberate flip from the old inboard-positive gate at the same call site, chosen
+  so the sign matches the `ledge_reach_x`/`ledge_lip_bite` knob names directly).
+  `hand_anchor`/`hand_reach_x`/`hand_rise` are now dead weight in the mechanical catch (kept,
+  `#[allow(dead_code)]`, as the seam a future sampled hand bone slots into for the VISUAL hand
+  only). Five new Tune rows, appended at the struct end (`ledge_ceil`, `ledge_reach_down`,
+  `ledge_reach_x`, `ledge_lip_bite`, `ledge_min_len`), defaults chosen so STAGE0's two lips keep
+  their old feel. `emit_path_lips` gates on `ledge_min_len` (a segment shorter than this emits no
+  lip at all, either endpoint) -- `LipSoup::collect` now takes `&Tune` for it (one call site).
+  `Lip.container` and `try_ledge_snap`'s `allow_container` bool are DELETED: a hull hatch lip now
+  flows through the SAME directional test as any other lip, so entry (falling in from ABOVE, dy
+  past `-ledge_ceil`) and exit (rising up from inside, already below/beside the lip) separate on
+  geometry alone -- fixes "i dont get ledge grab out of the ship" without any launch-state
+  special case. Deliberate-drop opt-out (`physics::ledge_drop_opt_out`, no new Fighter fields):
+  `n.fast_falling && i.down_pressed` skips one frame's snap attempt; combined with the fast-fall
+  speed already being much faster than one catch-band crossing, a release+repress while already
+  fast-falling reliably sails a body past a ledge it would otherwise have caught, while holding
+  down through the apex (no fresh edge) still grabs normally. Tests: `hull_gate_tests` (rewrote
+  the two hatch-lip fixtures -- entry must start genuinely ABOVE the lip now, exit starts
+  below/beside it, since geometry rather than hitstun state decides) + 5 new `ledge_ink_tests`
+  (turbo-glue regression, short/long segment lip gate, held-down-still-grabs,
+  repress-skips-the-grab). Full suite: `smash_core` 279/279, `smash_net` 17/18 (the pre-existing
+  `synctest_runs_deterministic` wall-tech failure, confirmed identical on clean main, untouched).
+  Directed.
 - 2026-07-05: ship-hull playtest round -- YELLOW hatch lips grabbable + PURPLE equator one-way.
   (1) The deferred per-fixture lip opt-in landed: `LipSoup::collect` now emits lips for the
   container hull (the only SOLID baked stroke -- pillar/mover are soft, so `owner < 0 && props.solid`

@@ -10,8 +10,8 @@ use crate::body::{
 use crate::geo;
 use crate::{
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, ink_floor_y_near,
-    is_special, move_toward, nearest_pickup, out_of_zone, respawn, run_special, sign,
-    try_ledge_snap, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame,
+    is_special, ledge_drop_opt_out, move_toward, nearest_pickup, out_of_zone, respawn, run_special,
+    sign, try_ledge_snap, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame,
     Item, Lane, ThrowDir, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H,
     ECB_HALF_W, GROUND_Y, KNOCKDOWN_LOCK, MAX_DRAWN, MAX_ITEMS,
     MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
@@ -466,9 +466,9 @@ fn hitstun_slide(
         None => {
             // hitstun does not gate a ledge catch: launched past the lip still snaps, and
             // the catch IS the recovery -- this mechanic consumes the stun (override layer).
-            // `allow_container = true`: a launched body grabs the hull's yellow hatch rim here
-            // (the recovery), where the plain-fall path below must not (crew drop-in).
-            if try_ledge_snap(&mut n, t, paths, sgn, true) {
+            // The directional zone (plans/ledge-ship-fixes.md #1/#3) is what keeps this from
+            // catching a plain crew drop through the hull's hatch: approaching from above rejects.
+            if try_ledge_snap(&mut n, t, paths, sgn) {
                 n.hitstun = 0;
                 n.tumble = false;
                 n.wall_hit = 0;
@@ -1233,11 +1233,10 @@ fn integrate_collide(
     if airborne(n.state) {
         n.pos += n.vel * DT;
 
-        // ledge snap: only while actually falling, off the side, in the lip's y-window (main stage).
-        // `allow_container = false`: a plain fall must NOT grab the hull's hatch lips -- crew drop
-        // straight through the opening; only the launched/recovery catch (hitstun_slide) grabs them.
-        if n.state == CharState::Air {
-            try_ledge_snap(n, t, paths, sgn, false);
+        // ledge snap: falling, in the lip's directional zone, minus the deliberate-drop opt-out
+        // (physics::ledge_drop_opt_out, plans/ledge-ship-fixes.md #4).
+        if n.state == CharState::Air && !ledge_drop_opt_out(n, i) {
+            try_ledge_snap(n, t, paths, sgn);
         }
 
         // landing: crossed a floor surf from above while descending — platforms and drawn

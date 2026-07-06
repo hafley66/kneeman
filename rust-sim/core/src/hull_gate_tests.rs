@@ -96,28 +96,32 @@ fn outside_launch_still_blocked_by_the_equator() {
     );
 }
 
-// ── Task 2: yellow hatch lips grabbable by a launched fighter ─────────────────────────────────────
+// ── Task 2: yellow hatch lips grabbable, directional (plans/ledge-ship-fixes.md #1/#3) ─────────────
+//
+// The `allow_container` special case is gone: a container (hull hatch) lip flows through the SAME
+// directional below+outboard box as any other lip. Entry and exit are separated by GEOMETRY, not
+// launch state: a body above the lip (dropping in) is rejected by the ceiling gate; a body already
+// below/beside it (rising up through the throat toward the opening) is admitted.
 
-/// Feet just outboard (left) of the right hatch lip (world ~(-95,229)), falling: the hand anchor
-/// (`pos + (hand_reach_x, -hand_rise)`) lands within `ledge_grab_r` of the tip within a few frames.
-fn near_the_right_hatch_lip(s: &mut SimState) {
-    s.fighters[0].pos = Vector2::new(-130.0, 232.0);
-    s.fighters[0].vel = Vector2::new(0.0, 300.0);
+/// Below the right hatch lip (world ~(-95,229)), inside the throat, already in the catch band --
+/// the position a body rising up out of the hull toward the opening passes through.
+fn below_the_right_hatch_lip(s: &mut SimState) {
+    s.fighters[0].pos = Vector2::new(-95.0, 273.0);
+    s.fighters[0].vel = Vector2::new(0.0, 300.0); // falling fast enough to satisfy ledge_fall_eps
     s.fighters[0].state = CharState::Air;
     s.fighters[0].ground_ink = -1;
     s.fighters[0].ground_plat = -1;
 }
 
 #[test]
-fn launched_fighter_grabs_the_yellow_hatch_lip() {
-    // A launched (hitstun) body arcing onto the hull's hatch rim catches the yellow lip -- the
-    // "catch is the recovery" path. The lip rides the hull (ledge_ink = SHIP_SLOT), so a flying
-    // hull would carry the hang.
+fn rising_from_inside_grabs_the_yellow_hatch_lip() {
+    // The user's exact complaint (ledge-ship-fixes.md #3): "i dont get ledge grab out of the
+    // ship" -- a fighter approaching the hatch lip from below/inside on the ORDINARY plain-Air
+    // path (no hitstun, no `allow_container` flag) now grabs the exit. The lip rides the hull
+    // (ledge_ink = SHIP_SLOT), so a flying hull would carry the hang.
     let t = tune();
     let mut s = SimState::spawn();
-    near_the_right_hatch_lip(&mut s);
-    s.fighters[0].hitstun = 40;
-    s.fighters[0].tumble = true;
+    below_the_right_hatch_lip(&mut s);
     park_second(&mut s);
     let mut caught = false;
     for _ in 0..20 {
@@ -129,7 +133,7 @@ fn launched_fighter_grabs_the_yellow_hatch_lip() {
     }
     assert!(
         caught,
-        "launched body must grab the yellow hatch lip, state={:?} pos={:?}",
+        "a plain (non-launched) body rising toward the hatch must grab the yellow lip, state={:?} pos={:?}",
         s.fighters[0].state, s.fighters[0].pos
     );
     assert_eq!(
@@ -140,14 +144,18 @@ fn launched_fighter_grabs_the_yellow_hatch_lip() {
 
 #[test]
 fn plain_crew_drop_falls_through_the_hatch_never_grabs() {
-    // The disambiguation that preserves the container: a NON-launched fighter (plain Air fall,
-    // hitstun 0) at the same hatch spot is NOT caught by the hull lip -- it falls straight in, so
-    // crew drop-in is untouched. Only the launched/recovery catch grabs a container lip.
+    // The disambiguation that preserves the container: a fighter dropped in dead-center over the
+    // hatch gap, well ABOVE both flank lips, must fall straight through into the bowl -- the
+    // ceiling gate (`dy < -ledge_ceil`) rejects every hatch lip while the body is still above it.
     let t = tune();
     let mut s = SimState::spawn();
-    near_the_right_hatch_lip(&mut s);
+    s.fighters[0].pos = Vector2::new(SHIP_HOME.x, SHIP_HOME.y - SHIP_R - 40.0);
+    s.fighters[0].vel = Vector2::new(0.0, 300.0);
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
     park_second(&mut s);
-    for _ in 0..30 {
+    for _ in 0..60 {
         s = step(&s, &[&IDLE, &IDLE], &t);
         assert_ne!(
             s.fighters[0].state,
