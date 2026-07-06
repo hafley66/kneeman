@@ -559,6 +559,39 @@ edges only.
 
 ## 15. Row status changelog (newest first)
 
+- **2026-07-06, row 10 commit 3 (recompute hoist).** The phase split (rows 2/4) left
+  `tunes: [Tune; MAX_PLAYERS]` rebuilt via `core::array::from_fn(|p| t.for_char(n.fighters
+  [p].char_id))` in four phases (`Fsm`, `Actuate`, `StrikeInk`, `Combat`) and `np` rebuilt
+  in six (`Tick`, `Fsm`, `Actuate`, `StrikeInk`, `Combat`, `Ink`) -- the old inline `step()`
+  computed each once. Both now live on `StepCx`, computed ONCE in `step()` from the
+  frame-start state `s` before the pipeline runs: confirmed `char_id` and `active` are
+  untouched by every phase within a tick (the only writer of `char_id` is spawn/respawn,
+  which preserves it, per step.rs's pre-existing doc; no phase in `Tick..Ink` touches
+  `active`), so a snapshot taken before `Tick` even runs is bit-identical to what each
+  phase would have recomputed for itself -- confirmed, did not stop.
+  Trap found live: `StepCx.tunes` as `[Tune; MAX_PLAYERS]` BY VALUE (the plan's literal
+  suggestion, "Copy, riding by reference or value as fits") compiles clean but overflows
+  the stack -- `Tune` is ~19KB (`AttackData`/`ItemConfig`/`Roster` nested fields), so the
+  4-wide array is ~76KB, and `StepCx` (now ~76KB) gets copied at that size through every
+  level of the `Then` chain's nested `A::reduce`/`B::reduce` calls (6 levels for 7 phases);
+  an unoptimized debug build doesn't collapse `#[inline(always)]` into one frame the way
+  release does, and `mover_tests::mover_pos_is_pure_and_two_runs_from_one_snapshot_agree`
+  (100 sequential `step()` calls) hit a real `SIGABRT` stack overflow under `cargo test`'s
+  default per-test thread stack. Fixed by carrying `tunes: &'a [Tune; MAX_PLAYERS]` instead
+  -- `step()` builds the array once in its own frame, every phase borrows it, `StepCx`
+  stays a handful of pointers regardless of pipeline depth. Also removed the now-dead
+  `let inputs = cx.inputs;` locals in `Actuate`/`StrikeInk` (unused once `np` no longer
+  derives from `inputs.len()` there).
+  Gate: 4p SyncTest green (`synctest_runs_deterministic_for_4_players`), plus the existing
+  golden/roundtrip determinism suite (`simstate_bincode_roundtrip_resumes_identically`,
+  `fixture_survives_serialize_roundtrip_and_replays_identically`,
+  `replay_is_deterministic_across_runs`, `pure_replay_matches_the_ggrs_handler`) all green
+  -- no corpus checksum moved. Final recompute count: `tunes` 1x (in `step()`), `np` 1x (in
+  `step()`). `dl --check` exit 0; `cargo test -p smash_core -p smash_net` green (294 core
+  tests) except the pre-existing single-player `synctest_runs_deterministic` wall-tech
+  failure at `body/mod.rs:667`, reproduced byte-identical on clean main before this row and
+  untouched by it (this commit never writes to `body/mod.rs` or `physics.rs`).
+
 - **2026-07-06, row 10 commit 2 (Zoom + its first real consumer).** `Zoom<LensZ, Inner,
   Outer>` lands in `slice.rs`, mirroring the `Each`/`Then` doc + test shape. Section 6's
   sketch (`Zoom<LensZ, Inner>`, two type params) does not compile as written -- `Outer`

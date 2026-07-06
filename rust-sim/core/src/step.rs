@@ -7,7 +7,15 @@
 //! The only transcription change is `s.fighters[p].char_id` -> `n.fighters[p].char_id` when
 //! rebuilding the per-fighter `tunes` snapshot inside a phase: `char_id` is written only at
 //! spawn and preserved across respawn (fighter.rs:332), so it is frame-stable and the two
-//! reads are bit-identical. Recomputed per phase because the snapshot is a local, not shared.
+//! reads are bit-identical.
+//!
+//! Recompute hoist (core-rx-refactor.md row 10 commit 3): `tunes` and `np` used to be
+//! rebuilt as a phase-local in every phase that needed them (4x for `tunes`: Fsm, Actuate,
+//! StrikeInk, Combat; 6x for `np`: Tick, Fsm, Actuate, StrikeInk, Combat, Ink). Both now
+//! live on `StepCx`, computed ONCE in `step()` before the pipeline runs, from the
+//! frame-start state `s` (bit-identical to any phase's own read: `char_id` and `active`
+//! are untouched by every earlier phase in the same tick, so a snapshot taken before `Tick`
+//! even runs equals what each phase would have recomputed for itself).
 //!
 //! Per-phase iteration semantics (recorded for Phase B):
 //! | phase  | semantics                        | why                                        |
@@ -29,12 +37,24 @@ use crate::{
     Vector2, ZoneMode, ZoneRect, MAX_DRAWN, MAX_ITEMS, MAX_PLAYERS,
 };
 
-/// Shared per-tick context for every step phase: the frame's inputs and the match tune.
-/// Per-fighter tune rows and the ink/hurtbox snapshots are rebuilt as phase locals.
+/// Shared per-tick context for every step phase: the frame's inputs, the match tune, the
+/// per-fighter resolved `tunes` snapshot, and `np` (active fighters this tick) -- the last
+/// two computed ONCE in `step()`, not rebuilt per phase (row 10 commit 3). `tunes` rides
+/// as a REFERENCE, not by value: `Tune` is ~19KB (`AttackData`/`ItemConfig`/`Roster` fields),
+/// so `[Tune; MAX_PLAYERS]` is ~76KB -- embedded by value, `StepCx` would get copied at
+/// that size through every level of the `Then` chain's nested calls (unoptimized debug
+/// builds don't collapse `#[inline(always)]` into one frame), which blew the test-thread
+/// stack in practice. A reference keeps `StepCx` a handful of pointers regardless of how
+/// deep the pipeline nests, and `step()` computes the array exactly once in ITS OWN frame,
+/// which is the same "once per tick" guarantee either way. The ink/hurtbox snapshots stay
+/// phase locals: they change WITHIN a tick (ink integrates in `Ink`), so hoisting them
+/// would not be the bit-identical refactor `tunes`/`np` are.
 #[derive(Copy, Clone)]
 pub struct StepCx<'a> {
     pub inputs: &'a [&'a InputFrame],
     pub tune: &'a Tune,
+    pub tunes: &'a [Tune; MAX_PLAYERS],
+    pub np: usize,
 }
 
 /// One frame's emitted actions, produced by `Fsm` and consumed by `Actuate` (the Output channel).
@@ -91,11 +111,10 @@ slice! {
             // rollback re-simulation can't drift it.
             stage::fixtures::drive_mover(n);
             maybe_spawn_item(n, t);
-            let np = (n.active as usize).min(inputs.len());
             // helm: who's piloting the parked ship this frame (c-stick aims, attack thrusts -- only the
             // fighter SEATED at the station, `Fighter.station >= 0`; plans/lovers-ship.md "v3
             // simplification"). Runs before the FSM phase so the exhaust below sees this frame's steering.
-            steer_from_riders(n, np, inputs);
+            steer_from_riders(n, cx.np, inputs);
         }
     }
 }
@@ -109,11 +128,11 @@ slice! {
             let inputs = cx.inputs;
             let t = cx.tune;
             // Per-fighter view of the config: physics + moveset resolve through each fighter's `char_id`
-            // (its `CharSpec` roster row); the match knobs are shared. `char_id` is sim state and can only
-            // change on respawn (which preserves it), so a frame-start snapshot stays valid all frame. With
-            // every fighter on the same row this array is `t` repeated -- the old single-`Tune` behavior.
-            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
-            let np = (n.active as usize).min(inputs.len());
+            // (its `CharSpec` roster row); the match knobs are shared. With every fighter on the same
+            // row this array is `t` repeated -- the old single-`Tune` behavior. Hoisted onto `StepCx`
+            // (computed once in `step()`, not rebuilt here) -- row 10 commit 3.
+            let tunes = cx.tunes;
+            let np = cx.np;
 
             // Phase 1: the input is never mutated. All FSMs run BEFORE any actuation so no fighter's
             // advance sees another's already-applied effect (preserves the old two-then-two ordering).
@@ -142,7 +161,7 @@ slice! {
             // sees the same frame-start `bodies`/`items`/`paths`, self slot `None`d per slot.
             let each_cx = FsmEachCx {
                 inputs,
-                tunes: &tunes,
+                tunes,
                 items: &items,
                 paths: &paths,
                 bodies: &bodies,
@@ -165,10 +184,8 @@ slice! {
     pub Actuate for SimState {
         context: StepCx<'a>, event: Acts, output: (),
         reduce(n, acts, cx, _fx) {
-            let inputs = cx.inputs;
-            let t = cx.tune;
-            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
-            let np = (n.active as usize).min(inputs.len());
+            let tunes = cx.tunes; // hoisted onto StepCx, computed once in step() (row 10 commit 3)
+            let np = cx.np;
             // Phase 2: actuate in handle order.
             for p in 0..np {
                 apply_act(n, p, acts[p], &tunes[p]);
@@ -183,10 +200,8 @@ slice! {
     pub StrikeInk for SimState {
         context: StepCx<'a>, event: (), output: (),
         reduce(n, _ev, cx, _fx) {
-            let inputs = cx.inputs;
-            let t = cx.tune;
-            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
-            let np = (n.active as usize).min(inputs.len());
+            let tunes = cx.tunes; // hoisted onto StepCx, computed once in step() (row 10 commit 3)
+            let np = cx.np;
             // Melee strikes ink: each hitbox sweeps the drawn strokes ON ITS FIRST ACTIVE FRAME only —
             // ink has no per-victim re-hit grid, so the start frame is the one-hit-per-box-per-swing gate.
             // Runs before the fighter pass so this tick's fresh hitlag can't freeze `frame` at `start`
@@ -236,8 +251,8 @@ slice! {
         reduce(n, _ev, cx, _fx) {
             let inputs = cx.inputs;
             let t = cx.tune;
-            let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(n.fighters[p].char_id));
-            let np = (n.active as usize).min(inputs.len());
+            let tunes = cx.tunes; // hoisted onto StepCx, computed once in step() (row 10 commit 3)
+            let np = cx.np;
             // Phase 3: pairwise combat + grabs over every ordered (attacker, victim) pair. The victim's
             // stick this frame feeds trajectory DI, so each call passes the defender's aim. `pair_mut`
             // borrows the two distinct fighters at once (generalizes the old hand split).
@@ -253,7 +268,7 @@ slice! {
             }
             // Items are strikeable bodies (Strikeable, plans/trait-math.md): after fighter-vs-fighter
             // combat, live hitboxes chip item hp + knock items back; a 0-hp item despawns.
-            items::hurt::item_strikes(n, np, &tunes);
+            items::hurt::item_strikes(n, np, tunes);
             for a in 0..np {
                 for b in 0..np {
                     if a == b {
@@ -298,7 +313,7 @@ slice! {
         reduce(n, _ev, cx, _fx) {
             let inputs = cx.inputs;
             let t = cx.tune;
-            let np = (n.active as usize).min(inputs.len());
+            let np = cx.np; // hoisted onto StepCx, computed once in step() (row 10 commit 3)
             let snap = n.paths; // frame-start ink snapshot: traveling paths stack onto STILL ink as-of-now
             for i in 0..stage::MAX_DRAWN {
                 let mut p = n.paths[i];

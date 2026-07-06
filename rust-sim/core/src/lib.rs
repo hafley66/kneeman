@@ -188,6 +188,17 @@ fn spawn_slot(p: usize, count: usize) -> (f32, f32) {
 /// both directions. Pure value-in/value-out — this is what ggrs calls (possibly N times per
 /// frame during rollback). `inputs[k]` drives `fighters[k]`.
 pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
+    // Recompute hoist (core-rx-refactor.md row 10 commit 3): `tunes` and `np` used to be
+    // rebuilt as a phase-local in every phase that needed them (4x and 6x respectively,
+    // see step.rs's module doc). Computed ONCE here, from the frame-start state `s`, before
+    // any phase runs -- `char_id` and `active` are untouched by every phase this same tick
+    // (`char_id` only changes at spawn/respawn, which preserves it), so this is bit-identical
+    // to what each phase would have recomputed for itself. `tunes` lives once in THIS frame
+    // (~19KB per `Tune` x MAX_PLAYERS) and rides the pipeline as a `&'_` on `StepCx`, not by
+    // value -- see StepCx's doc for why (a by-value copy through the `Then` chain's nested
+    // calls overflowed the test-thread stack in an unoptimized build).
+    let tunes: [Tune; MAX_PLAYERS] = core::array::from_fn(|p| t.for_char(s.fighters[p].char_id));
+    let np = (s.active as usize).min(inputs.len());
     let mut n = *s;
     // The pipeline is now `type Step = (Tick, Fsm, Actuate, StrikeInk, Combat, Items, Ink)`
     // (core/src/step.rs): order is a type, purity is `Effect = Never`. `step()` keeps its exact
@@ -195,7 +206,12 @@ pub fn step(s: &SimState, inputs: &[&InputFrame], t: &Tune) -> SimState {
     <step::Step as slice::Slice>::reduce(
         &mut n,
         (),
-        step::StepCx { inputs, tune: t },
+        step::StepCx {
+            inputs,
+            tune: t,
+            tunes: &tunes,
+            np,
+        },
         &mut |never: slice::Never| match never {},
     );
     n
