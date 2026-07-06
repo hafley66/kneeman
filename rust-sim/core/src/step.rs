@@ -22,8 +22,8 @@ use crate::{
     steer_from_riders, Act, FxKind, InputFrame, SimState, Tune, Vector2, ZoneMode, ZoneRect,
     MAX_PLAYERS,
 };
+use crate::fighters::{FighterCx, FighterSlice};
 use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
-use crate::za_warudo::reduce_next_state;
 use crate::{items, slice, stage, station};
 
 /// Shared per-tick context for every step phase: the frame's inputs and the match tune.
@@ -65,7 +65,7 @@ slice! {
     /// All FSMs run before any actuation (frame-start snapshots). lib.rs:197,209,216-242.
     pub Fsm for SimState {
         context: StepCx<'a>, event: (), output: Acts,
-        reduce(n, _ev, cx, _fx) {
+        reduce(n, _ev, cx, fx) {
             let inputs = cx.inputs;
             let t = cx.tune;
             // Per-fighter view of the config: physics + moveset resolve through each fighter's `char_id`
@@ -101,15 +101,14 @@ slice! {
                 let items = n.items; // read-only snapshot so the FSM decides pickup-vs-jab without borrowing
                 let mut foes = bodies;
                 foes[p] = None; // you can't footstool yourself
-                acts[p] = reduce_next_state(
-                    &mut n.fighters[p],
-                    &items,
-                    &paths,
-                    &foes,
-                    inputs[p],
-                    &tunes[p],
+                let fcx = FighterCx {
+                    items: &items,
+                    paths: &paths,
+                    foes,
+                    tune: &tunes[p],
                     zone,
-                );
+                };
+                acts[p] = FighterSlice::reduce(&mut n.fighters[p], *inputs[p], fcx, fx);
             }
             acts
         }

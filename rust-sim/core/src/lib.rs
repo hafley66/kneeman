@@ -10,6 +10,7 @@ pub use state::{Act, Action, CharState, Slot, ThrowDir};
 pub mod fighter; // one fighter as a plain value: the Fighter struct + its impl, plus respawn
 pub(crate) use fighter::respawn;
 pub use fighter::Fighter;
+pub mod fighters; // the fighter FSM as a Slice: FighterCx + FighterSlice (plans/core-rx-refactor.md section 3)
 pub mod fx; // cosmetic event ring: FxKind/Fx + push_fx
 pub(crate) use fx::push_fx;
 pub use fx::{Fx, FxKind, MAX_FX};
