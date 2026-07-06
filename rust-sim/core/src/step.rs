@@ -17,15 +17,16 @@
 //! | Items  | reads + writes on shared arrays  | descriptor channel arrives in Phase C      |
 
 use crate::acts::ApplyItemActs;
+use crate::body::path_surface_vel;
 use crate::fighters::{FighterCx, FighterSlice};
 use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
 use crate::slice::{Each, EachCx, Slice};
 use crate::{items, slice, stage, station};
 use crate::{
-    apply_act, attack_for, booster_blast, charge_mult, hitbox_center, hurtbox, ink_blast_zone,
-    ink_hits_fighters, pair_mut, push_fx, resolve_clank, resolve_combat, resolve_grab,
-    steer_from_riders, Act, FxKind, InkPath, InputFrame, Item, SimState, Tune, Vector2, ZoneMode,
-    ZoneRect, MAX_DRAWN, MAX_ITEMS, MAX_PLAYERS,
+    airborne, apply_act, attack_for, booster_blast, charge_mult, hitbox_center, hurtbox,
+    ink_blast_zone, ink_hits_fighters, pair_mut, push_fx, resolve_clank, resolve_combat,
+    resolve_grab, steer_from_riders, Act, FxKind, InkPath, InputFrame, Item, SimState, Tune,
+    Vector2, ZoneMode, ZoneRect, MAX_DRAWN, MAX_ITEMS, MAX_PLAYERS,
 };
 
 /// Shared per-tick context for every step phase: the frame's inputs and the match tune.
@@ -306,11 +307,84 @@ slice! {
             }
             stage::resolve_ink_billiard(n, t); // traveling↔ink impulse: momentum, spin, the un-lock chain
             station::repin_mounted(n); // hull pos/rot final: mounted consoles follow the flying ship
+            repin_ink_riders(n, &snap); // grounded/clinging riders re-pin to the same true delta (row 4)
             ink_hits_items(n, t); // flying ink pops bombs, ricochets bolts, shoves ground items
             ink_hits_fighters(n, np, t); // a flying piece is a live hazard — its maker included
             stage::prune_outside(n); // still ink that settled outside the blast zone dies
             stage::update_paths(n, inputs, t); // lay/extend/finalize drawn ink, decay old nodes
         }
+    }
+}
+
+/// Rider-follow re-pin (plans/ship-containment.md row 4, direction A). `Fsm` (several phases
+/// back now) carried each grounded/clinging rider by the ridden path's velocity as of the
+/// FRAME-START snapshot -- one linear add, applied once. Whatever `integrate_ink` +
+/// `resolve_ink_billiard` do to that same path for the rest of THIS tick (the hull's own
+/// zero-g gravity solve, a billiard impulse, the hard bounce off the invincible blast frame)
+/// is not reflected in that add; `repin_mounted` got this exact fix for the mounted CONSOLE
+/// (station.rs's doc), riders never did. `real_delta` is how far the ridden path ACTUALLY
+/// moved this tick end-to-end (`n.paths[slot].pos - snap[slot].pos`, `snap` being the same
+/// pre-integration snapshot this phase already took for the `integrate_ink` loop above);
+/// `stale_carry` is what the FSM already applied, read off that SAME snapshot
+/// (`path_surface_vel(&snap[slot])`).
+///
+/// The two ride mechanics apply that stale carry differently, so the correction is NOT
+/// symmetric across x/y:
+/// - Wall cling (`za_warudo.rs`'s `n.pos += wall_ride`) adds the full stale carry to BOTH axes
+///   directly, nothing overwrites it -- correct with `real_delta - stale_carry` on both.
+/// - Grounded-on-ink (`za_warudo.rs`'s ground branch) only ever ADDS the x carry; y is instead
+///   RE-DERIVED every tick from `ink_floor_y_near`'s stale (frame-start) geometry -- the ride
+///   carry never actually lands in y, it only widens the branch's own continuity gate
+///   (direction B). Since the hull never rotates (`spin_scale` 0, `rot` stays 0), that
+///   stale-geometry y is exactly "the surface's true CURRENT y at this x, minus this tick's own
+///   translation" -- so y's full catch-up is `real_delta.y` alone; subtracting `stale_carry.y`
+///   (never applied in the first place) would overcorrect. x still gets the same
+///   `real_delta.x - stale_carry.x` as the wall case.
+///
+/// Skips a rider whose ridden path died THIS tick (`prune_outside`/expiry): `InkPath::EMPTY`'s
+/// `pos` is the origin, not a position worth snapping to. Also skips a KINEMATIC baked fixture
+/// (the mover: `mass == 0`, so `traveling()` reads false even while `vel` is nonzero) --
+/// `drive_mover` writes its `pos` DIRECTLY from `SimState.tick` in the `Tick` phase, before the
+/// FSM even runs, so the FSM's carry already used THIS tick's true final position; there is no
+/// staleness to correct, and `real_delta` would read a spurious ZERO there (`integrate_ink`
+/// never touches a non-`traveling` path, so `n.paths[slot].pos == snap[slot].pos` always) against
+/// a genuinely nonzero `stale_carry`, which would cancel out the mover's legitimate carry instead
+/// of leaving it alone. `snap[slot].traveling()` is the same `mass > 0 && vel != 0` gate
+/// `integrate_ink` itself uses, so this pass only ever touches paths that phase can actually move.
+///
+/// Wall riding gates on `airborne(state) && wall_touch > 0`, not the bare `wall_ink` field:
+/// `wall_ink` is never reset on landing (fighter.rs's own doc calls it "meaningful while
+/// wall_touch > 0; stale otherwise"), so a grounded fighter can carry a stale wall slot index
+/// from an earlier airborne touch. Without the `airborne` gate this pass would apply BOTH the
+/// ground-ink correction (the branch actually riding this tick) and a leftover wall correction
+/// against whatever that stale index still points at -- double-application. `ground_ink >= 0`
+/// is checked first and is always exclusive with the wall branch below (a fighter is grounded
+/// XOR clinging, never both), so only one correction ever lands.
+fn repin_ink_riders(n: &mut SimState, snap: &[InkPath; MAX_DRAWN]) {
+    for p in 0..(n.active as usize) {
+        let f = n.fighters[p]; // Fighter is Copy: reads below never alias the write at the end
+        let grounded = f.ground_ink >= 0;
+        let slot = if grounded {
+            f.ground_ink as usize
+        } else if airborne(f.state) && f.wall_touch > 0 && f.wall_ink >= 0 {
+            f.wall_ink as usize
+        } else {
+            continue;
+        };
+        if !n.paths[slot].active() {
+            continue; // the ridden stroke died this same tick; no true delta to correct toward
+        }
+        if !snap[slot].traveling() {
+            continue; // a kinematic fixture (the mover): the FSM's carry was never stale
+        }
+        let real_delta = n.paths[slot].pos - snap[slot].pos;
+        let stale_carry = path_surface_vel(&snap[slot]);
+        let correction = if grounded {
+            Vector2::new(real_delta.x - stale_carry.x, real_delta.y)
+        } else {
+            real_delta - stale_carry
+        };
+        n.fighters[p].pos += correction;
     }
 }
 

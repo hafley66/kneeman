@@ -163,6 +163,63 @@ fn clinging_to_a_moving_wall_rides_its_translation() {
     );
 }
 
+#[test]
+fn clinging_fighter_catches_up_to_a_walls_hard_bounce_off_the_top_blast_wall() {
+    // plans/ship-containment.md row 4 direction A, the wall-cling branch: `cling_wall_vel`
+    // already carries BOTH axes directly (`n.pos += wall_ride`, za_warudo.rs ~907, no overwrite
+    // on either axis -- unlike the grounded-ink branch's y), so `real_delta - stale_carry` alone
+    // is the whole correction here, no ground-branch asymmetry needed. Rig: a BAKED (owner < 0,
+    // so it bounces off the invincible blast frame the same way the hull does) vertical wall,
+    // zero-g, centered EXACTLY on `BLAST_TOP` (-520) so a -4.9 px/frame upward drift crosses the
+    // wall this same tick and the bounce clamp cancels it back to net ZERO movement -- a clean,
+    // sharp assertion: the wall doesn't move at all end-to-end despite a nonzero velocity, and
+    // neither should a fighter clinging to it (pre-fix, the FSM's stale-snapshot carry would
+    // still drag the fighter by the raw -4.9, drifting it away from a wall that never actually
+    // moved).
+    let tune = Tune::from_char(&CharData::KNEEMAN);
+    let mut sim_state = SimState::spawn();
+    let slot = 0;
+    let points = [Vector2::new(600.0, -520.0), Vector2::new(600.0, -300.0)];
+    let mut wall = rehydrate_stroke(&points, 0, -1, &tune); // owner < 0: baked, bounces off blast
+    wall.props.gravity_scale = 0.0;
+    sim_state.paths[slot] = wall; // vel ZERO for now -- the priming step arms the cling first
+    assert_eq!(
+        sim_state.paths[slot].pos.y, -410.0,
+        "phase check: centroid sits at the span's midpoint"
+    );
+    let wall_x = sim_state.paths[slot].world_pt(0).x;
+    let fighter = &mut sim_state.fighters[0];
+    fighter.state = CharState::Air;
+    fighter.ground_plat = -1;
+    fighter.pos = Vector2::new(wall_x - ECB_HALF_W - 4.0, -410.0); // mid-span, left face
+    fighter.vel = Vector2::new(400.0, 0.0); // moving into the wall
+    let into = InputFrame { dir: 1.0, ..IDLE };
+    // Priming step: establishes `wall_touch`/`wall_ink` (armed only AFTER the FSM's own cling
+    // decision, so the very first contact frame never actually carries -- same reason
+    // `clinging_to_a_moving_wall_rides_its_translation` above primes before measuring drift).
+    let mut c = step(&sim_state, &[&into, &IDLE], &tune);
+    assert!(c.fighters[0].wall_touch > 0, "wall contact arms the window");
+    assert_eq!(c.fighters[0].wall_ink, slot as i8, "clings to the wall");
+    // NOW give the wall its bounce-triggering velocity and take the tick under test.
+    c.paths[slot].vel = Vector2::new(0.0, -4.9);
+    let before_wall_y = c.paths[slot].pos.y;
+    let before_crew_y = c.fighters[0].pos.y;
+    let c = step(&c, &[&into, &IDLE], &tune);
+    assert!(c.fighters[0].wall_touch > 0, "still clung through the bounce tick");
+    assert_eq!(c.fighters[0].wall_ink, slot as i8, "clings to the bouncing wall");
+    let wall_dy = c.paths[slot].pos.y - before_wall_y;
+    assert!(
+        wall_dy.abs() < 0.1,
+        "phase check: the bounce clamp (starting exactly at the boundary) cancels the wall's own \
+         net displacement to zero: {wall_dy}"
+    );
+    let crew_dy = c.fighters[0].pos.y - before_crew_y;
+    assert!(
+        crew_dy.abs() < 0.1,
+        "a clinging fighter must not drift off a wall that never actually moved: crew moved {crew_dy}"
+    );
+}
+
 // ── unpark the ship (plans/body-unify.md step 6): the ACTUAL hull, not a synthetic bar ──────────
 
 #[test]

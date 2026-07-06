@@ -90,6 +90,44 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-06: rider-follow re-pin landed (plans/ship-containment.md row 4/commit 4/5). Root cause:
+  step order runs every fighter's FSM (including the ground/wall ride-carry, za_warudo.rs's
+  `integrate_collide`) BEFORE `integrate_ink` + `resolve_ink_billiard` move the ridden ink path
+  THIS SAME TICK -- the carry reads a frame-start snapshot that's already one tick stale by the
+  time the path finishes moving. `repin_mounted` fixed exactly this lag for the mounted CONSOLE
+  item; riders got no equivalent. POST-MERGE SEAM CORRECTION: the rx refactor (core-rx-refactor.md)
+  dissolved the old inline `lib.rs` step pipeline into `core/src/step.rs`'s `Ink` phase (a ZST
+  `Slice`) before this row landed -- the plan's `lib.rs:326` line ref is stale; the actual seam is
+  `step.rs`'s `Ink` phase, right after `station::repin_mounted`. Two directions, both required:
+  (A) a new `step::repin_ink_riders` pass, reusing the `Ink` phase's own pre-integration `snap`
+  local, correcting each rider by `real_delta - stale_carry` (wall-cling, both axes -- matches
+  `n.pos += wall_ride`'s direct add) or, for the grounded-ink branch, `real_delta.x - stale_carry.x`
+  on x but the FULL `real_delta.y` on y with no subtraction (the branch's y is always RE-DERIVED
+  from stale geometry, never additive, so subtracting a carry that was never actually applied
+  would overcorrect -- found via an empirical diagnostic step-by-step trace, not derivable from
+  the doc comments alone). Also gated OFF a kinematic fixture (the mover: `mass == 0`, its `pos`
+  written straight from `SimState.tick` in the `Tick` phase, before the FSM even reads it -- no
+  staleness there, and the naive correction actively cancelled its legitimate carry, caught by
+  `mover_tests::idle_fighter_rides_the_mover_for_a_full_period` regressing). Gate:
+  `snap[slot].traveling()`, the same `mass > 0 && vel != 0` predicate `integrate_ink` itself uses.
+  (B) `za_warudo.rs`'s grounded-on-ink branch was x-only; now folds `carried_y = prev_y + ride.y`
+  into its own continuity gate (`INK_STEP_MAX`) and the fall-to-Air resting y, so a fast vertical
+  hull move reads as a ride, not a discontinuity. `wall_ink`-reset question (flagged unresolved
+  in the design note) resolved: never reset on landing (fighter.rs's own doc: "meaningful while
+  `wall_touch > 0`; stale otherwise") -- the re-pin gates wall correction on
+  `airborne(state) && wall_touch > 0`, current state rather than the raw field, so a grounded
+  fighter carrying a stale wall-slot index never double-applies a leftover correction alongside
+  the (mutually exclusive) ground-ink correction. FILE-BUDGET: `za_warudo.rs` (1670 ratchet cap)
+  and `ship_tests.rs` (900-line/30-fn defaults) were both at zero headroom; `za_warudo.rs` held
+  its line count via terser comments, `ship_tests.rs` bought headroom by moving the two new row-4
+  tests into a new sibling module, `rider_follow_tests.rs`. New tests (all confirmed failing
+  pre-fix by temporarily disabling the `repin_ink_riders` call, passing with it):
+  `rider_follow_tests::standing_crew_catches_up_to_the_hulls_hard_bounce_off_the_top_blast_wall`,
+  `rider_follow_tests::standing_crew_stays_planted_through_sustained_vertical_hull_drive`,
+  `surf_vel_tests::clinging_fighter_catches_up_to_a_walls_hard_bounce_off_the_top_blast_wall`. Full
+  suite: `smash_core` 289/289, `smash_net` 17/18 (the pre-existing `synctest_runs_deterministic`
+  wall-tech failure at `body/mod.rs:629`, confirmed byte-identical to clean main via `git stash`,
+  untouched); `synctest_runs_deterministic_for_4_players` green. Directed.
 - 2026-07-06: entry force-field fixed (plans/ship-containment.md commit 3/5). REPRO'd all four §2
   candidates before touching code (a scratch test module, deleted after): (a) container-lip
   ledge-snap -- already fixed by commit 1/5's directional grab zone, confirmed no regression;

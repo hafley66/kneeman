@@ -12,7 +12,7 @@ hatch. The one-way `OneWay{forward:false}` override at `body/mod.rs:172` is reti
 Map correction: the wall/floor sweeps live in `body/mod.rs` + `body/solid_ink.rs`, NOT
 `physics.rs`. `physics.rs` holds ledge-snap / drift kinematics.
 
-## Landed (2026-07-06): rows 1-3 done in main; rows 4-5 remain
+## Landed (2026-07-06): rows 1-4 done in main; row 5 remains
 
 Committed to main, green, SyncTest 4p deterministic, `dl --check` clean:
 - `6306782` — row 1 (+ ledge-ship-fixes rows 1-4): directional below+outboard grab zone,
@@ -23,6 +23,8 @@ Committed to main, green, SyncTest 4p deterministic, `dl --check` clean:
   requires GRAB (an attack press near the helm was hijacking to Occupy and freezing the
   fighter), and `booster_blast` now exempts contained crew (`ground_ink==SHIP_SLOT`) +
   the seated pilot (a resting body near the hull was launched when anyone thrust).
+- (this commit) — row 4: rider-follow re-pin. See plans/ledge-domain.md's changelog for the
+  full writeup; summary below.
 
 Signature ripples the refactor merge must reconcile: `try_ledge_snap(n,t,paths,sgn)`
 (dropped `allow_container`), `Lip` lost `container`, `emit_path_lips(.., min_len:f32, ..)`,
@@ -32,23 +34,52 @@ is now `SideGate::Solid`, `station::occupy_intent(f,items,t,grab)` (dropped `&In
 (`ledge_ceil/reach_down/reach_x/lip_bite/min_len`). `hand_anchor`/`hand_reach_x`/`hand_rise`
 now dormant (`#[allow(dead_code)]`).
 
-### Row 4 (rider-follow) — DESIGN READY, not implemented (research from the checkpoint)
-- Wall-cling ALREADY does both-axis carry (`za_warudo.rs:907`) — needs only direction A
-  (post-ink re-pin), NOT B. Only the grounded-on-ink branch (`za_warudo.rs:1314-1365`) is
-  x-only and needs B.
-- Direction A: a new pass after `integrate_ink`+`resolve_ink_billiard`, alongside
-  `repin_mounted` (`lib.rs:326`), correcting each fighter with `ground_ink>=0`/`wall_ink>=0`
-  by `real_delta - stale_carry` where `real_delta = paths[slot].pos - snap[slot].pos`,
-  `stale_carry = path_surface_vel(&snap[slot])`.
-- Direction B subtlety: the grounded branch's y is OVERWRITTEN by `ink_floor_y_near` on
-  success, so carried y only matters for the `INK_STEP_MAX` gate + the fall-to-Air resting y.
-  Use `carried_y = prev_y + ride.y` in both places.
-- UNRESOLVED before coding: is `wall_ink` reliably reset to -1 on landing? Gate the re-pin
-  on current `state`, not the raw field, to avoid double-applying a stale wall correction.
-- SyncTest is mandatory for this row (touches step order/follow math).
-- FILE-BUDGET HAZARD: `za_warudo.rs` is AT its ratchet cap (1670) and `body/mod.rs` AT the
-  900 budget after row 2's trims. Any addition needs an equal-or-greater trim/extraction
-  first, or `dl --check` blocks the commit.
+### Row 4 (rider-follow) — LANDED 2026-07-06
+
+Post-merge correction from the DESIGN READY checkpoint: the rx refactor dissolved the old
+inline `lib.rs` step pipeline into `core/src/step.rs`'s `Ink` phase (ZST `Slice` chain,
+plans/core-rx-refactor.md section 2); `repin_mounted` and the new re-pin both live there now,
+not at any `lib.rs` line number.
+
+- Direction A landed as `step::repin_ink_riders`, a new fn in `step.rs` (plenty of headroom
+  there: 320/900 lines before this row), called right after `station::repin_mounted` in the
+  `Ink` phase's `reduce`, reusing that phase's own pre-integration `snap` local. Correction is
+  `real_delta - stale_carry` for wall-cling (both axes, matches `n.pos += wall_ride`'s direct
+  add) but ASYMMETRIC for the grounded-ink branch: x gets the same subtraction, y does NOT --
+  the grounded branch's y is always RE-DERIVED from `ink_floor_y_near`'s stale geometry (never
+  additive), so the full `real_delta.y` is the whole catch-up, not `real_delta.y - stale_carry.y`
+  (that would overcorrect; caught by an empirical diagnostic run, not derived on paper alone).
+  Also gated OFF a kinematic fixture (the mover, `mass == 0`): `drive_mover` writes its `pos`
+  straight from `SimState.tick` in the `Tick` phase, before the FSM even runs, so there is no
+  staleness there and the naive correction was actively WRONG (subtracted the mover's legitimate
+  carry) -- caught by `mover_tests::idle_fighter_rides_the_mover_for_a_full_period` regressing.
+  Gate: `snap[slot].traveling()` (`mass > 0 && vel != 0`), the same predicate `integrate_ink`
+  itself uses to decide whether a path moves at all this phase.
+- Direction B landed in `za_warudo.rs`'s grounded-on-ink branch: `ride = path_surface_vel(&p)`
+  now carries `ride.x` (as before) AND folds `carried_y = prev_y + ride.y` into the branch's OWN
+  continuity gate and the fall-to-Air resting y -- extending the x-only carry to y so a fast
+  vertical hull move reads as a ride, not a discontinuity that drops the stander.
+- `wall_ink`-reset question resolved: it is NOT reset on landing (no assignment site clears it;
+  `fighter.rs`'s own doc calls it "meaningful while `wall_touch > 0`; stale otherwise"). The
+  re-pin gates wall correction on `airborne(state) && wall_touch > 0 && wall_ink >= 0` (current
+  state, not the bare field) so a grounded fighter carrying a stale wall-slot index from an
+  earlier airborne touch never double-applies a leftover wall correction.
+- FILE-BUDGET: both `za_warudo.rs` (1670 cap) and `ship_tests.rs` (900 default, 30-fn default)
+  were at zero headroom. `za_warudo.rs` stayed in budget by writing terser comments (net +0
+  lines for the direction-B diff). `ship_tests.rs` bought headroom by moving the two new pinned
+  tests into a new sibling module, `rider_follow_tests.rs`.
+- Pinned tests (new): `rider_follow_tests::standing_crew_catches_up_to_the_hulls_hard_bounce_off_the_top_blast_wall`
+  (direction A, grounded case: hull driven into the invincible blast frame for a one-tick hard
+  bounce; crew's y must track the hull's TRUE post-bounce delta, not the pre-bounce straight-line
+  one), `rider_follow_tests::standing_crew_stays_planted_through_sustained_vertical_hull_drive`
+  (the plan's literal gate: sustained vertical drive never drops the crew to `Air`), and
+  `surf_vel_tests::clinging_fighter_catches_up_to_a_walls_hard_bounce_off_the_top_blast_wall`
+  (direction A, wall-cling case, same bounce rig). All three fail on pre-fix code (confirmed by
+  temporarily disabling the `repin_ink_riders` call) and pass with the fix.
+- SyncTest: `synctest_runs_deterministic_for_4_players` green. The single-player
+  `synctest_runs_deterministic` fails identically to clean main (`body/mod.rs:629`, "y moved
+  85.59943 px" wall-tech assert) -- confirmed byte-identical before/after via `git stash`, not
+  moved by this row.
 
 Row 5 (hull-through-stage-ink layering) — untouched, own plan, design-first.
 

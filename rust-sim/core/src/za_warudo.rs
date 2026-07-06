@@ -1317,21 +1317,21 @@ fn integrate_collide(
         // from under us (no spanning segment), fall.
         let p = paths[n.ground_ink as usize];
         n.pos.x += n.vel.x * DT;
-        // ride carry: the surf-vel seam (`path_surface_vel`, plans/body-unify.md step 4)
-        // drags the stander along each frame -- a baked fixture (the mover, driven from the
-        // tick) or a live traveling/bouncing stroke, whichever moved it. Composes with the
-        // walk above; a still stroke's vel is ZERO so this is a no-op there.
-        n.pos.x += path_surface_vel(&p).x;
+        // ride carry (`path_surface_vel`, step 4); ZERO vel is a no-op. Both axes now (row 4 dir.
+        // B): `carried_y` feeds the gate + fall-y below; `step::repin_ink_riders` (dir. A) catches up.
+        let ride = path_surface_vel(&p);
+        n.pos.x += ride.x;
+        let carried_y = prev_y + ride.y;
         // soft ink drops through via the same tilt-window buffer as a soft platform.
         let dropped = drop_through(n, i, t, !p.props.solid);
         // The pin follows the floor we're ALREADY STANDING ON, not the highest Floor anywhere above
         // the new x: inside a closed hull stroke (the ship) the dome overhead and the bowl floor
         // underneath both span the same x, and `ink_floor_y_at` always hands back the dome. Anchor
-        // the lookup on `prev_y` (nearest-y-wins) so it tracks the standing face's curve; within one
-        // walk step (`INK_STEP_MAX`) that's a smooth follow, past it there's no continuous surface
-        // here — walked off an edge or over the cockpit opening — so fall instead of snapping.
-        match ink_floor_y_near(&p, n.pos.x, prev_y) {
-            Some(y) if !dropped && (y - prev_y).abs() <= INK_STEP_MAX => {
+        // the lookup on `carried_y` (nearest-y-wins) so it tracks the standing face's curve; within
+        // one walk step (`INK_STEP_MAX`) that's a smooth follow, past it there's no continuous
+        // surface here — walked off an edge or over the cockpit opening — so fall instead of snapping.
+        match ink_floor_y_near(&p, n.pos.x, carried_y) {
+            Some(y) if !dropped && (y - carried_y).abs() <= INK_STEP_MAX => {
                 n.pos.y = y;
                 n.vel.y = 0.0;
                 // Downslope slide: sample the surface just ahead/behind for its local tilt. Past
@@ -1355,9 +1355,9 @@ fn integrate_collide(
                 }
             }
             _ => {
-                // no floor under us, a discontinuity past one walk step (walked off the rim over the
-                // cockpit opening, or into a rise too steep to climb), or a drop-through: fall with
-                // normal gravity — into the bowl, or off the hull entirely.
+                // no floor under us, a discontinuity, or a drop-through: fall with normal gravity.
+                // `carried_y`, not stale `prev_y`, so a fast-rising hull doesn't teleport it back.
+                n.pos.y = carried_y;
                 n.state = CharState::Air;
                 n.ground_ink = -1;
                 n.coyote = t.coyote_frames as u8;
