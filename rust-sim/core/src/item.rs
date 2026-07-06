@@ -4,6 +4,7 @@
 
 use crate::body::{sweep_floors, FloorHit, Soup};
 use crate::combat::{blast_falloff, strike, Aim, Swing};
+use crate::items::act::{ItemAct, ItemActs};
 use crate::items::{behavior, floor};
 use crate::zone::item_zone_exempt;
 use crate::{
@@ -737,13 +738,21 @@ pub(crate) fn item_landing(it: &Item, pos: Vector2, vel: Vector2, soup: &Soup) -
 
 /// Post-step item physics: ground guns fall + rest, held guns follow their owner (dropping if the
 /// owner died/respawned), bolts fly + hit + expire.
-pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
+pub(crate) fn update_items(n: &mut SimState, t: &Tune) -> ItemActs {
     let np = (n.active as usize).min(MAX_PLAYERS);
     let soup = Soup::collect(&n.paths); // items sweep the same soup as fighters (body-bus)
 
     // Per-badge meter maintenance (ac_gas drain + wear::tick) moved to fighters::tick_badge_meters
     // (Phase C1): it reads/writes only the fighter, so items no longer own it. Called from the Items
     // phase just before this fn, preserving the exact pipeline point.
+
+    // Fighter effects (catch, badge attach) are emitted as ItemAct descriptors and applied AFTER
+    // this pass by acts::ApplyItemActs, so this fn never writes a fighter. `pending_claimed` shadows
+    // the deferred `holding`/`catch_win` catch write so a second thrown item this same pass cannot
+    // double-claim a fighter the way the old immediate write prevented (verified read-back: the
+    // catch gate at 789/788 is the only within-pass reader of those fields).
+    let mut acts = ItemActs::EMPTY;
+    let mut pending_claimed = [false; MAX_PLAYERS];
     for k in 0..MAX_ITEMS {
         let it = n.items[k];
         if !it.active() {
@@ -787,6 +796,7 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                         && f.frame < t.grab_startup + t.grab_active)
                         || f.catch_win > 0;
                     if f.holding < 0
+                        && !pending_claimed[fi] // an earlier item this pass already claimed this fighter
                         && f.invuln == 0
                         && !f.intangible
                         && f.hitstun == 0
@@ -802,9 +812,13 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                 n.items[k].thrown = false;
                 n.items[k].owner = fi as i8;
                 n.items[k].vel = Vector2::ZERO;
-                n.fighters[fi].holding = k as i8;
-                n.fighters[fi].pickup_hold = true; // same release-before-fire latch as a ground pickup
-                n.fighters[fi].catch_win = 0; // latch spent: one press can't catch twice
+                // the holding/pickup_hold/catch_win writes are deferred to ApplyItemActs; shadow the
+                // claim so a later thrown item this pass can't catch onto the same fighter.
+                acts.push(ItemAct::Caught {
+                    fighter: fi as i8,
+                    item: k as i8,
+                });
+                pending_claimed[fi] = true;
                 continue; // claimed: no damage, no ink billiard, no landing resolution this frame
             }
 
@@ -917,16 +931,20 @@ pub(crate) fn update_items(n: &mut SimState, t: &Tune) {
                     arm,
                     fx_at,
                 } => {
-                    behavior::attach_badge(n, fighter, badge);
-                    n.fighters[fighter].arm = arm;
-                    n.fighters[fighter].arm_cd = 0;
-                    n.fighters[fighter].qb_cd = 0;
+                    // fighter writes (badge/arm/arm_cd/qb_cd) deferred to ApplyItemActs; no within-pass
+                    // read-back on those fields, so the item write + fx stay inline here.
+                    acts.push(ItemAct::AttachBadge {
+                        fighter: fighter as i8,
+                        badge,
+                        arm,
+                    });
                     n.items[k] = Item::EMPTY;
                     push_fx(n, FxKind::Transform, fx_at);
                 }
             }
         }
     }
+    acts
 }
 
 /// Item's effective body radius when a flying ink line slams it (contact + impulse).

@@ -8,6 +8,7 @@
 //! `behavior::spec_for` / `behavior::dispatch_tick` (append-only) plus the `ItemKind`
 //! variant and a spawn-table/`MENU_ITEMS` row in `item.rs`. Hot loops stay verb-only.
 
+pub(crate) mod act; // ItemAct/ItemActs: item-tick fighter effects as deferred descriptors
 pub(crate) mod behavior;
 pub(crate) mod hurt; // items as strikeable bodies: PunchableFace for Item + the strike pass
 

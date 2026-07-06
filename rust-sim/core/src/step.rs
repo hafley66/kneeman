@@ -16,6 +16,7 @@
 //! | Combat | live, ordered pairs (port prio)  | `pair_mut` mutation mid-pass is the mechanic |
 //! | Items  | reads + writes on shared arrays  | descriptor channel arrives in Phase C      |
 
+use crate::acts::ApplyItemActs;
 use crate::fighters::{FighterCx, FighterSlice};
 use crate::item::{ink_hits_items, maybe_spawn_item, update_items};
 use crate::slice::{Each, EachCx, Slice};
@@ -277,10 +278,13 @@ slice! {
     /// Items: move bolts, follow held guns, resolve bolt hits. lib.rs:318.
     pub Items for SimState {
         context: StepCx<'a>, event: (), output: (),
-        reduce(n, _ev, cx, _fx) {
+        reduce(n, _ev, cx, fx) {
             let t = cx.tune;
             crate::fighters::tick_badge_meters(n); // Phase C1: meter maintenance, fighter-owned now
-            update_items(n, t);
+            // Phase C2: update_items emits fighter effects as an ItemActs batch instead of writing
+            // fighters inline; ApplyItemActs (in acts.rs) is the ONE place they land.
+            let item_acts = update_items(n, t);
+            <ApplyItemActs as Slice>::reduce(n, item_acts, (), fx);
         }
     }
 }
