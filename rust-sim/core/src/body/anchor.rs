@@ -7,11 +7,16 @@
 //! the PIN math (position slaving + the stale-host scrub) as one pure function so it stops
 //! being reimplemented per site.
 //!
-//! Scope of this landing: `step::repin_ink_riders` is the only migrated caller. The other
-//! three sites are follow-up work (architecture-debt.md #1) and are untouched here. The
-//! `release` predicate (when a rider stops being slaved) stays per-site by design -- release
-//! conditions differ enough across grab/station/ledge/ship that unifying them is not this
-//! primitive's job; only the pin geometry unifies.
+//! Scope so far: `step::repin_ink_riders` (ship-rider) and `station::stationed_step`
+//! (station-mount) are migrated. Grab-hold (`moves/throw.rs`) and ledge-hang
+//! (`physics::ledge_ride`) are still follow-up work (architecture-debt.md #1) and are
+//! untouched here. Station-mount has no incremental carry to correct -- it degenerates to a
+//! plain re-read-and-overwrite each tick (`pos_snapshot` is the rider's own current position,
+//! `carry_applied` is zero), which the general delta-correction formula collapses to exactly;
+//! see `station::stationed_step`'s doc for the algebra. The `release` predicate (when a rider
+//! stops being slaved) stays per-site by design -- release conditions differ enough across
+//! grab/station/ledge/ship that unifying them is not this primitive's job; only the pin
+//! geometry unifies.
 
 use crate::Vector2;
 

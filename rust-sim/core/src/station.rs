@@ -4,6 +4,7 @@
 //! per-frame lock the FSM early-returns into — so item.rs / stage / za_warudo carry only thin call
 //! sites (kept off .dl/lint-file-budget.dl's ratchet). Pure; re-exported at the crate root.
 
+use crate::body::anchor::{anchor_pin, AnchorHost};
 use crate::item::PICKUP_VERT_TOL;
 use crate::stage::{SHIP_R, SHIP_SLOT};
 use crate::{
@@ -137,6 +138,21 @@ pub(crate) fn occupy(n: &mut SimState, idx: usize, station: i8) {
 /// victim follows its grabber; the FSM is otherwise skipped. Jump releases (pop out the hatch); a
 /// launch (hitstun, from a strike this frame) also knocks the rider loose so the slide owns them next
 /// frame. Mutates `n` in place; the caller writes it back and returns `Act::None`.
+///
+/// Second migrated caller of `body::anchor::anchor_pin` (plans/architecture-debt.md #1; first was
+/// `step::repin_ink_riders`). Station-mount has no incremental carry to correct -- unlike the
+/// ship-rider case, this fighter isn't already partway-applied a stale surface velocity earlier
+/// in the tick, it's simply pinned outright to wherever `station_anchor` reads THIS tick (still
+/// one frame behind the hull's own ink integration, same as before this refactor: this runs in
+/// the FSM phase, before `integrate_ink`/`resolve_ink_billiard` finalize the hull's pos/rot for
+/// the tick -- see `seated_rider_tracks_the_flying_hull`). `anchor_pin`'s general shape (rider +
+/// (host's real delta - carry already applied)) collapses to a plain overwrite when the
+/// "snapshot" IS the rider's own current position and no carry was pre-applied: `host.pos_now -
+/// host.pos_snapshot` is then just `anchor - n.pos`, so `n.pos + (anchor - n.pos) - 0 == anchor`,
+/// byte-identical to the old direct assignment. `host.active` mirrors `station_anchor`'s `Option`
+/// (a despawned/out-of-range hull leaves the fighter's `pos` untouched, same as the old `if let
+/// Some`); `host.traveling` is unconditionally `true` -- there is no kinematic-fixture case to
+/// scrub here, every read is a fresh this-tick anchor, not a carried-forward stale one.
 pub(crate) fn stationed_step(
     n: &mut Fighter,
     i: &InputFrame,
@@ -153,9 +169,14 @@ pub(crate) fn stationed_step(
         }
         return;
     }
-    if let Some(anchor) = station_anchor(paths, n.station as usize) {
-        n.pos = anchor;
-    }
+    let anchor = station_anchor(paths, n.station as usize);
+    let host = AnchorHost {
+        pos_snapshot: n.pos,
+        pos_now: anchor.unwrap_or(n.pos), // unused when `active` is false; see doc above
+        active: anchor.is_some(),
+        traveling: true,
+    };
+    n.pos = anchor_pin(n.pos, host, Vector2::ZERO);
     n.vel = Vector2::ZERO;
     n.frame += 1;
 }
