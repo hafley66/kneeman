@@ -165,8 +165,12 @@ fn sweep_walls_blocks_catches_tunnel_and_shoves_overlap() {
     // already overlapping: shoved back toward the side we came from
     let h = sweep_walls(120.0, Vector2::new(101.0, 100.0), hw, hh, &surfs).unwrap();
     assert_eq!((h.x, h.nx), (108.0, 1.0));
-    // above the wall's span: no block
-    assert!(sweep_walls(80.0, Vector2::new(95.0, 10.0), hw, hh, &surfs).is_none());
+    // clear of the wall's span entirely (the OLD fixture here, pos.y=10.0, only looked clear
+    // by the retired center-only sample: with hh=20.0 its box was y in [-30, 10], which actually
+    // DIPS 10px into the wall's [0, 200] span -- the same shape as the 2026-07-07 stage-wall
+    // tunneling bug, just smaller. `sweep_walls` now gates on the box's full extent, so this
+    // fixture is moved to y=-50.0, whose box (y in [-90, -50]) is genuinely disjoint from [0, 200].
+    assert!(sweep_walls(80.0, Vector2::new(95.0, -50.0), hw, hh, &surfs).is_none());
 }
 
 // ── one-way ink (plans/body-unify.md step 5) ──────────────────────────────────────────────
