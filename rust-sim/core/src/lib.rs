@@ -277,3 +277,6 @@ mod wall_corner_tests;
 mod wings_wear_tests;
 #[cfg(test)]
 mod zone_tests;
+
+#[cfg(test)]
+mod state_budget_tests;
