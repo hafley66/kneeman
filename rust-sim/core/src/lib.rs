@@ -25,6 +25,7 @@ pub mod slice; // reducer trait + combinators: Slice/Never/Then/MapEffect (plans
 pub mod step; // the step pipeline as a Then chain of ZST phases (plans/core-rx-refactor.md section 2)
 pub mod stage; // all surfaces: static stage geometry + drawn ink paths
 pub use stage::*;
+pub mod arena; // shared-node pool + deterministic free-span allocator (plans/ink-storage-arena.md slice 4; not yet wired into SimState)
 pub mod zone; // the live/toggleable blast zone: ZoneRect + zone-maker ink AABB + item exemptions
 pub use zone::*;
 pub mod physics; // kinematics: DI, drift, dodge, ledge snap, math helpers
