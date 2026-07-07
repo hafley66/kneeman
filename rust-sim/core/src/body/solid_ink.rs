@@ -16,6 +16,7 @@
 
 use super::contact::{gate_admits, SideGate};
 use super::{touch_refresh, GatedFloorHit, Surf, SurfKind, SurfOwner};
+use crate::geo::{Geometry, Iso, NaiveGeom, Shape};
 use crate::{geo, Fighter, Tune, Vector2};
 
 /// Broadphase reject, cheap AABB-vs-AABB: skip a segment the fighter's one-frame swept box
@@ -64,17 +65,39 @@ const CONTACT_SLOP: f32 = 1.0;
 /// BROADPHASE: `segment_in_reach` (above) rejects a segment before any of the SAT math below
 /// runs -- most ink on a crowded stage is nowhere near any given fighter most frames.
 ///
-/// NARROWPHASE: project the box -- centered at `(pos.x, pos.y - half_h)`, the same "ECB center"
-/// point the old single-height sample used, now carrying its OWN half-extents instead of being
-/// sampled at that one height alone -- onto the segment's `gate_normal` axis via
+/// NARROWPHASE, normal axis: project the box -- centered at `(pos.x, pos.y - half_h)`, the same
+/// "ECB center" point the old single-height sample used, now carrying its OWN half-extents
+/// instead of being sampled at that one height alone -- onto the segment's `gate_normal` axis via
 /// `box_radius_along`. `entry` (the box's normal-axis position last frame) fixes which side is
 /// "outside" for this crossing; the box's LEADING edge on that side (`cur*side - normal_r`)
-/// going negative is the block condition. The same projection onto the segment's own TANGENT
-/// checks the box (again padded by its own tangential radius) overlaps the segment's bounded
-/// span -- this is what used to need a dedicated "joint" backstop: padding the overlap test by
-/// the box's own radius automatically catches a body straddling the shared vertex between two
-/// adjacent segments (or a Floor segment ending right where a Wall segment begins), no
-/// endpoint-disc special case needed, no matter how short either segment is.
+/// going negative (past `CONTACT_SLOP`) is the block condition. This one axis is never
+/// tunneling-prone on its own -- once the final position reads as past the line, it genuinely is,
+/// however far the box also travelled tangentially getting there -- so it stays a single-frame
+/// end-position test, and it is what gives a sustained push its "re-catch every frame" resting
+/// behavior (`CONTACT_SLOP`'s doc below).
+///
+/// NARROWPHASE, tangent axis: EITHER of two conditions, an `overlaps_now` OR an `swept_touch`.
+/// `overlaps_now` is the original single-frame test (`box_t` at `cur_center`, padded by the box's
+/// own tangential radius, against the segment's bounded span) -- still needed verbatim for a body
+/// that is ALREADY past the segment's exact zero-width line and continuing to press in (a
+/// sustained push into a wall, or a slow walk into a joint): its relevant corner started the
+/// frame already on the far side of the line, so a time-of-impact query has no "first contact" to
+/// find (contact predates this frame), yet the fighter must keep reading as blocked every frame
+/// (`CONTACT_SLOP`'s doc below, `wall_corner_tests::walking_at_walk_speed_into_a_short_wall_joint_
+/// stays_blocked`). `swept_touch` is `geo::NaiveGeom::cast_shapes` (`impl Geometry`, backend stays
+/// swappable for `ParryGeom` later), sweeping the fighter's actual ECB `Cuboid` from `prev_center`
+/// to `cur_center` against the segment's real, bounded `Shape::Segment`: did the box touch the
+/// ACTUAL segment (not an inflated capsule, not just its infinite line) at ANY point along the
+/// sweep? This is what `overlaps_now` alone cannot see: a FAST diagonal launch can cross squarely
+/// through a segment's interior mid-frame and still end up well past its endpoint (further than
+/// the tangential padding) by the time the frame ends -- an end-position-only test reads that as
+/// "clear of the span" and lets the fighter straight through
+/// (`tests::fast_diagonal_launch_past_the_walls_far_endpoint_still_blocks`, the ship-hull-clip
+/// playtest report). A swept cast has no such blind spot for a FRESH crossing: the box's own
+/// corners trace real line segments across the frame, and the query asks whether any of them
+/// crossed the segment's real, bounded extent, wherever that happens inside the frame. Neither
+/// test alone covers both shapes of the bug; the OR of the two does, with no endpoint-disc special
+/// case and no per-kind branch.
 ///
 /// PASSABLE vs IMPASSABLE: `OneWay` reuses `gate_admits` (unchanged semantics -- admits WITH the
 /// gate's oriented normal, blocks against it); `Solid` and `Soft` never admit here, matching
@@ -169,9 +192,7 @@ pub fn sweep_ink_containment(
             continue;
         }
         let normal = surf.gate_normal;
-        let tangent = normal.perp();
         let normal_r = box_radius_along(normal, half_w, half_h);
-        let tangent_r = box_radius_along(tangent, half_w, half_h);
 
         // which side is "outside": the box's normal-axis position as of LAST frame.
         let entry = (prev_center - surf.a).dot(normal);
@@ -181,14 +202,29 @@ pub fn sweep_ink_containment(
             continue; // the box's leading edge hasn't reached the line yet from this side
         }
 
-        // tangential span: does the box (padded by its own tangential radius) overlap the
-        // segment's bounded length? `tb` is the far endpoint projected onto `tangent` (the near
-        // endpoint, `surf.a`, is the origin of this whole projection, so it sits at 0).
+        // tangential span: EITHER the box's final position (padded by its own tangential
+        // radius, exactly the pre-cast check) already overlaps the segment's bounded length,
+        // OR the swept cast finds a genuine touch somewhere along this frame's motion (this
+        // fn's doc, "NARROWPHASE, tangent axis") -- catches a straddling-and-still-pushing box
+        // whose corners started the frame already past the segment's exact zero-width line (no
+        // fresh crossing for a TOI cast to find, since first contact predates this frame) as well
+        // as a fresh fast crossing that ends up past the span by the time the frame ends (no
+        // static overlap at the end, but a real crossing happened along the way).
+        let tangent = normal.perp();
+        let tangent_r = box_radius_along(tangent, half_w, half_h);
         let tb = (surf.b - surf.a).dot(tangent);
         let (lo, hi) = if tb >= 0.0 { (0.0, tb) } else { (tb, 0.0) };
         let box_t = (cur_center - surf.a).dot(tangent);
-        if box_t + tangent_r < lo || box_t - tangent_r > hi {
-            continue; // clear of the segment's own bounded span, even padded by the box
+        let overlaps_now = box_t + tangent_r >= lo && box_t - tangent_r <= hi;
+
+        let mover = (Iso::at(prev_center), Shape::Cuboid { half: Vector2::new(half_w, half_h) });
+        let seg_shape = (Iso::at(Vector2::ZERO), Shape::Segment { a: surf.a, b: surf.b });
+        let swept_touch = NaiveGeom
+            .cast_shapes(mover, cur_center - prev_center, seg_shape, Vector2::ZERO, 1.0)
+            .is_some();
+
+        if !overlaps_now && !swept_touch {
+            continue; // clear of the segment's own bounded span, at rest and along the sweep
         }
 
         if gate_admits(surf.gate, normal, mover_vel) {
@@ -421,6 +457,63 @@ mod tests {
             &[floor],
         );
         assert!(hit.is_none(), "resting flush on the floor is not a crossing: {hit:?}");
+    }
+
+    #[test]
+    fn fast_diagonal_launch_past_the_walls_far_endpoint_still_blocks() {
+        // Playtest report: "I clip through the ship hull" -- a fast diagonal launch (hitstun
+        // trajectory) crosses a Solid ink Wall/rim segment's line squarely through its INTERIOR
+        // mid-frame (the box's leading corner passes through (100, 25), well inside this wall's
+        // own 0..50 span, comfortably clear of either endpoint), but by the time the frame ENDS
+        // the box's center has carried on well past the segment's bottom endpoint (50) by more
+        // than the box's own half-height (70) -- past y=120. The old tangent-span check only
+        // ever asked "does the box's FINAL position (padded by its own tangential radius)
+        // overlap the segment's span", which reads this as `box_t - tangent_r > hi` (clear of
+        // the span) and lets the fighter straight through the hull, even though the swept path
+        // plainly crossed the real, bounded wall.
+        let s = wall_surf(100.0, 0.0, 50.0, SurfOwner::Ink(0), SideGate::Solid);
+        let hit = sweep_ink_containment(
+            Vector2::new(50.0, -11.0),  // prev feet: center (50, -81), well left of the face
+            Vector2::new(250.0, 589.0), // cur feet: center (250, 519), deep past the face AND
+            // more than a half-height past the wall's own bottom endpoint (50 + 70 = 120)
+            Vector2::new(200.0, 600.0),
+            38.0,
+            70.0,
+            -1,
+            &[s],
+        );
+        assert!(
+            hit.is_some(),
+            "a fast diagonal that crosses the wall's real interior mid-frame must block, even \
+             though it ends up past the segment's own endpoint by the time the frame ends"
+        );
+    }
+
+    #[test]
+    fn fast_diagonal_through_a_closed_two_segment_joint_still_blocks() {
+        // The closed-hull variant: two Wall segments sharing a joint at (100, 50) (the hull rim
+        // is exactly a chain of these), spanning y 0..100 together. Same shape as the single-
+        // segment repro above, but the box's leading corner crosses squarely through the joint's
+        // lower half (100, 75), inside segment #2's own 50..100 span with margin on both ends --
+        // yet the frame ends with the box's center at y=569, more than a half-height (70) past
+        // BOTH segments' far endpoints (100 + 70 = 170). Neither segment's old end-position-only
+        // tangent check would have caught this independently; the swept cast must.
+        let upper = wall_surf(100.0, 0.0, 50.0, SurfOwner::Ink(0), SideGate::Solid);
+        let lower = wall_surf(100.0, 50.0, 100.0, SurfOwner::Ink(0), SideGate::Solid);
+        let hit = sweep_ink_containment(
+            Vector2::new(50.0, 39.0),   // prev feet: center (50, -31), left of the face
+            Vector2::new(250.0, 639.0), // cur feet: center (250, 569), well past y=170
+            Vector2::new(200.0, 600.0),
+            38.0,
+            70.0,
+            -1,
+            &[upper, lower],
+        );
+        assert!(
+            hit.is_some(),
+            "a fast diagonal crossing squarely through a two-segment joint's real interior must \
+             block, even past both segments' padded tangential range by frame's end"
+        );
     }
 
     #[test]

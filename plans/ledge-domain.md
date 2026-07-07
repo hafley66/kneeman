@@ -90,6 +90,41 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-07: fast-diagonal ship-hull clip fixed (playtest: "I clip through the ship hull").
+  `sweep_ink_containment`'s tangential span check (`body/solid_ink.rs`, landed 83085cd) read only
+  the box's FINAL position (`cur_center`) at the frame's end, padded by its own tangential
+  radius, against a Solid-ink segment's bounded span. A fast diagonal (hitstun) launch can cross
+  squarely through a segment's real interior mid-frame and still end up well past that segment's
+  far endpoint by the time the frame ends -- an end-position-only sample reads that as "clear of
+  the span" and the fighter sails through the hull rim, even though the swept path plainly
+  crossed it. Pinned repro FIRST: `body::solid_ink::tests::fast_diagonal_launch_past_the_walls_
+  far_endpoint_still_blocks` (single Wall-kind Ink segment, corner crossing mid-span, final
+  position >half-height past the far endpoint) and its closed-hull sibling `fast_diagonal_
+  through_a_closed_two_segment_joint_still_blocks` (two adjoining Wall segments, same shape);
+  both confirmed failing (miss/leak) pre-fix.
+  Fixed by wiring the previously-dead `geo::Geometry`/`geo::NaiveGeom::cast_shapes` swept TOI
+  (`geo.rs`, until now called only from its own tests) into the tangent check: cast the fighter's
+  ECB `Shape::Cuboid` from `prev_center` to `cur_center` against the segment's real, bounded
+  `Shape::Segment`, `max_toi = 1.0`. A straight swap of the old end-position span test for the
+  cast alone regressed THREE existing policy tests (`solid_ink::tests::blocks_a_slow_approach_
+  into_a_solid_ink_wall`, `ship_contain_tests::slow_rise_from_inside_never_leaks_through_the_
+  overhead_rim`, `wall_corner_tests::walking_at_walk_speed_into_a_short_wall_joint_stays_blocked`)
+  -- root cause: a body already resting flush against a segment and continuing to press in has
+  its relevant corner ALREADY past the segment's exact zero-width line before the frame even
+  starts, so a pure time-of-impact cast (whose "first contact" search only fires on a genuinely
+  NEW crossing) finds nothing, even though the fighter must keep reading as blocked every frame
+  (the `CONTACT_SLOP` "sustained push re-catches" behavior). Reconciled by keeping the original
+  end-position span test verbatim as one arm and OR-ing the swept cast in as the second: either
+  the box already overlaps the span at rest, or the sweep found a fresh crossing -- so the old
+  hand-rolled tangent math was NOT deleted (a straight "replace the bespoke test with the cast"
+  is not policy-safe here), it was supplemented. Net effect: `geo::Geometry` now has one live,
+  non-test caller. The normal-axis crossing test (`entry`/`cur`/`CONTACT_SLOP`) is untouched --
+  it was never tunneling-prone on its own, since a single axis's final-position read is exact by
+  construction; only the tangential axis needed a swept backstop. Full scoped suite green across
+  every binary in `-p smash_core -p smash_net` (388 tests total, up from 386 pre-fix -- the 2
+  new repros), `smash_net::synctest_runs_deterministic` (both the single- and 4-player variants)
+  byte-identical pre/post, `dl --check` 0.
+
 - 2026-07-06: walk-speed joint tunneling fixed (playtest: "holding a direction into ink, the
   fighter slips straight through purple ink strokes and through the ship hull... nothing kept me
   in the ship hull while I held left into and out of it," at WALK speed, not just fast
