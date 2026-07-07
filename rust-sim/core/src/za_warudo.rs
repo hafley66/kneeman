@@ -434,6 +434,9 @@ fn hitstun_slide(
     zone: Option<ZoneRect>,
 ) {
     let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
+    // see `integrate_collide`'s own snapshot doc: `apply_wall_joints`' gate needs this frame's
+    // starting ink-ground state, and this fn never touches `ground_ink` itself.
+    let was_ground_ink = n.ground_ink >= 0;
     // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
     if n.tech_buf > 0 {
         n.tech_buf -= 1;
@@ -513,7 +516,7 @@ fn hitstun_slide(
     }
 
     // dome lateral + fast-diagonal fix (body::apply_lateral_backstops' doc)
-    apply_lateral_backstops(prev, &mut n, t, ECB_HALF_W, soup.surfs());
+    apply_lateral_backstops(prev, &mut n, t, ECB_HALF_W, ECB_HALF_H, was_ground_ink, soup.surfs());
     if n.wall_hit > 0 {
         n.wall_hit -= 1;
     }
@@ -1236,6 +1239,10 @@ fn integrate_collide(
     sgn: f32,
 ) {
     let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
+    // snapshot BEFORE the branches below can flip it: `apply_wall_joints`' gate needs "was this
+    // fighter riding ink THIS frame's start" to tell a genuine floor->wall walk-off (the bug it
+    // backstops) apart from an ordinary airborne/ledge body that was never on ink at all.
+    let was_ground_ink = n.ground_ink >= 0;
     let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
                              // for the continuity invariant below: "grounded" means a ground-pinning branch actually runs
                              // this call -- `ground_plat`/`ground_ink` alone can be stale (e.g. a fresh jump leaves them
@@ -1441,7 +1448,7 @@ fn integrate_collide(
         }
 
         // dome lateral + fast-diagonal fix (body::apply_lateral_backstops' doc)
-        apply_lateral_backstops(prev_pos, n, t, ECB_HALF_W, soup.surfs());
+        apply_lateral_backstops(prev_pos, n, t, ECB_HALF_W, ECB_HALF_H, was_ground_ink, soup.surfs());
     }
 
     // the auto-short-hop tag lives only for its one aerial; clear it the moment we touch down.

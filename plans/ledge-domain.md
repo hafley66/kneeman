@@ -90,6 +90,47 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-06: walk-speed joint tunneling fixed (playtest: "holding a direction into ink, the
+  fighter slips straight through purple ink strokes and through the ship hull... nothing kept me
+  in the ship hull while I held left into and out of it," at WALK speed, not just fast
+  diagonals). Root cause: `sweep_walls` (body/mod.rs) samples a Wall segment's own bounded
+  y-span at exactly ONE height per frame -- the ECB center, `pos.y - ECB_HALF_H` (70px above the
+  feet). A GROUNDED WALK holds that sampled height essentially constant while it approaches a
+  Floor-to-Wall JOINT (`ground_ink`'s own floor branch walks off the end of a Floor segment onto
+  ground with no spanning Floor/Wall at the new x, falls back to Air); if the Wall segment right
+  at that joint is shorter than ECB_HALF_H -- an entirely plausible shape for a hand-drawn zigzag
+  stroke (`min_seg` only floors segments at 10px) -- the sampled height never lands inside it, on
+  ANY frame, however slowly the body approaches. A DIFFERENT gap from the already-fixed
+  fast-diagonal dome-tunneling bug (`body::sweep_solid_ink_crossing`, §4 above): that backstop is
+  gated off below a body-width of displacement and so never engages at walk speed regardless.
+  Pinned repro FIRST (`wall_corner_tests::walking_at_walk_speed_into_a_short_wall_joint_stays_blocked`):
+  a fighter walking (real `dir` input, WALK_THRESH < mag < DASH_THRESH, through real `step`) into
+  a 40px-tall Wall segment joined to a Floor; confirmed failing pre-fix (sails through to x=687,
+  15px+ past the wall), confirmed passing post-fix (held at x<=642, the ECB-half-width-flush
+  resting spot). Also added `ship_contain_tests::walking_at_walk_speed_inside_the_bowl_stays_contained`
+  as a same-shape regression test against the REAL hull rim (passes both pre- and post-fix at the
+  hull's current 20-gon discretization -- its ~95px chords are all taller than ECB_HALF_H at the
+  tested approach, so it doesn't itself discriminate the bug, but the fix's `SurfOwner::Ink`-any,
+  Solid-or-Soft-gate scope covers the hull the same as any player stroke going forward).
+  Fixed by a new ungated (any-speed) capsule sweep, `body::solid_ink::sweep_wall_joints` +
+  `apply_wall_joints`, folded into `apply_lateral_backstops` as the third backstop: sweeps every
+  Wall-kind, `SurfOwner::Ink`-owned, fully-blocking (`Solid` OR `Soft` -- both always block per
+  `contact::gate_admits`, matching that an ordinary purple stroke is `Soft`-gated by default, not
+  `Solid`, and deserves the same joint coverage the hull's forced-`Solid` rim gets) segment's
+  endpoint discs, independent of `cy`. Two guards keep this from double-processing or
+  false-firing (both found via the full scoped suite, not guessed up front): (1) skips any
+  segment whose bounded y-span already contains this frame's `cy` sample -- `sweep_walls` already
+  owns that segment with its OWN richer reflect (tumble-kick/wall_bounce), and re-processing it
+  here with the plain surf-restitution reflect zeroed out a correct bounce
+  (`geo_wiring_tests::tumbling_body_bounces_off_wall`); (2) only runs when the fighter was
+  actually riding `ground_ink` at the frame's START (a new `was_ground_ink` snapshot threaded
+  through both za_warudo.rs call sites, taken before their FSM branches can flip it) -- without
+  this, an ordinary airborne body falling toward a ledge from well above, or climbing off a ledge
+  hang onto the main stage, could pass within a body-width of some Wall segment's endpoint and
+  false-positive (`foundations_tests`' ledge-climb/-roll and `ledge_ink_tests`' turbo-glue
+  regression all start from a non-ink-grounded state; all four caught this during the fix and are
+  green again). Full scoped suite (299 core + 58 net) green, `dl --check` 0.
+
 - 2026-07-06: row 4 (rider-follow re-pin) rewired onto the new `anchor` primitive
   (plans/architecture-debt.md #1, plans/move-language.md "the third noun"). `step::repin_ink_riders`
   used to inline its own real-delta/stale-carry/correction math; that math is now

@@ -272,6 +272,8 @@ mod teleport_tests;
 #[cfg(test)]
 mod tetris_drop_tests;
 #[cfg(test)]
+mod wall_corner_tests;
+#[cfg(test)]
 mod wings_wear_tests;
 #[cfg(test)]
 mod zone_tests;

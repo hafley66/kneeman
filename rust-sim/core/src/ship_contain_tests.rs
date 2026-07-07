@@ -405,3 +405,34 @@ fn contained_body_passes_a_foreign_ink_wall_and_still_meets_the_true_hull_rim() 
          (capped at/near the foreign wall means the wrong surf caught it, no owner precedence)",
     );
 }
+
+// ── 2026-07-06 playtest: walk-speed joint tunneling ───────────────────────────────────────────────
+//
+// Report: "holding a direction (left/right) into ink, the fighter slips straight through purple
+// ink strokes and through the ship hull... nothing kept me in the ship hull while I held left
+// into and out of it." Happens at WALK speed, not the fast diagonal the row above already fixed.
+// Root cause: `sweep_walls` samples a Wall segment's own bounded y-span at ONE height per frame
+// (the ECB center); a GROUNDED WALK holds that sampled height essentially constant while crossing
+// a Floor-to-Wall JOINT on the hull's own discretized rim, and can miss it regardless of speed.
+// Fixed by `body::solid_ink::sweep_wall_joints`, an ungated (any-speed) capsule sweep over every
+// Wall-kind, fully-blocking (`Solid`/`Soft`) segment -- the endpoint discs cover the joint the
+// single-height sample misses.
+
+#[test]
+fn walking_at_walk_speed_inside_the_bowl_stays_contained() {
+    let (mut s, t) = crewed(); // settled on the bowl floor, same fixture as the tests above
+    // WALK_THRESH (0.25) < 0.35 < DASH_THRESH (0.5): a sustained analog press, walk speed only --
+    // no dash, no aerial drift, the exact "held a direction" shape from the report.
+    let hold_left = InputFrame { dir: -0.35, ..IDLE };
+    for frame in 0..300 {
+        s = step(&s, &[&hold_left, &IDLE], &t);
+        let f = &s.fighters[0];
+        let dist = (f.pos - SHIP_HOME).length();
+        assert!(
+            dist < SHIP_R + 20.0,
+            "walking into the hull's own rim at WALK speed must stay contained (frame {frame}): \
+             dist={dist} pos={:?}",
+            f.pos
+        );
+    }
+}
