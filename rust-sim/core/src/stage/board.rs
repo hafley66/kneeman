@@ -24,7 +24,7 @@ pub(crate) fn claim_stroke_slot(paths: &[InkPath; MAX_DRAWN]) -> Option<usize> {
             .iter()
             .enumerate()
             .filter(|(_, path)| evictable(path) && (path.props.stroke_life < 0) == permanent)
-            .min_by_key(|(_, path)| path.born[0])
+            .min_by_key(|(_, path)| path.node_born(0))
             .map(|(slot, _)| slot)
     };
     oldest_where(false).or_else(|| oldest_where(true))
@@ -41,7 +41,8 @@ mod tests {
         let mut path = InkPath::EMPTY;
         path.pts[0] = Vector2::new(0.0, 0.0);
         path.pts[1] = Vector2::new(50.0, 0.0);
-        path.born = [tick; crate::stage::MAX_PATH_PTS];
+        path.stroke_born = tick;
+        path.born_off = [0; crate::stage::MAX_PATH_PTS];
         path.len = 2;
         path.props = props;
         path.owner = 0;

@@ -415,7 +415,6 @@ pub fn tool_sample(
 #[derive(Copy, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InkPath {
     pub pts: [Vector2; MAX_PATH_PTS], // node offsets from `pos` (world = pts[i] + pos), 0..len
-    pub born: [u64; MAX_PATH_PTS],    // global tick each node was laid (per-node expiry)
     pub class: [SegClass; MAX_PATH_PTS], // class of the segment STARTING at node i (i<len-1 valid)
     pub len: u8,                      // live node count
     pub kind: ToolKind,
@@ -435,12 +434,16 @@ pub struct InkPath {
     pub anchor: i8, // fighter idx the mid-draw path rides (-1 = free; pens draw free at pos ZERO)
     pub anchor_dir: Vector2, // unit dir from the drawer to the anchor point, fixed at A-press;
                     // release fires the finished shape along it (TODO: slingshot-by-swipe)
+    // ── birth ticks, base + per-node offset (was one fat `[u64; MAX_PATH_PTS]`) ──
+    pub stroke_born: u64, // this stroke's base tick; NOT rebased when trim_front drops node 0 (the
+    // remaining offsets stay correct against the unchanged base — see `node_born`)
+    pub born_off: [u16; MAX_PATH_PTS], // node i's tick = stroke_born + born_off[i]; u16 covers
+                                        // 65_535 frames (~18 min @60fps), well past any stroke_life
 }
 
 impl InkPath {
     pub const EMPTY: Self = Self {
         pts: [Vector2::ZERO; MAX_PATH_PTS],
-        born: [0; MAX_PATH_PTS],
         class: [SegClass::None; MAX_PATH_PTS],
         len: 0,
         kind: ToolKind::TrailPen,
@@ -457,10 +460,19 @@ impl InkPath {
         omega: 0.0,
         anchor: -1,
         anchor_dir: Vector2::ZERO,
+        stroke_born: 0,
+        born_off: [0; MAX_PATH_PTS],
     };
 
     pub fn active(&self) -> bool {
         self.len > 0
+    }
+
+    /// Absolute tick node `i` was laid: the stroke's base tick plus its stored offset.
+    /// The only way to read a node's birth tick — `born_off` alone is relative and meaningless.
+    #[inline]
+    pub fn node_born(&self, i: usize) -> u64 {
+        self.stroke_born + self.born_off[i] as u64
     }
 
     /// World-space node `i`. The ONLY way to read a node as world coords. `rot` spins the local
@@ -536,11 +548,22 @@ impl InkPath {
         }
         let n = self.len as usize;
         self.pts[n] = p - self.pos;
-        self.born[n] = tick;
+        if n == 0 {
+            // first live node: it defines this stroke's base tick, offset zero by definition.
+            self.stroke_born = tick;
+            self.born_off[n] = 0;
+        } else {
+            // safe: strokes are bounded by stroke_life (u16 frames ~= 18 min @60fps); baked
+            // stage strokes never reach this per-node lay path (drawn once, then owner < 0).
+            self.born_off[n] = (tick - self.stroke_born) as u16;
+        }
         self.len += 1;
     }
 
     /// Drop the `k` oldest nodes (front), shifting the rest down. Keeps indexing trivial.
+    /// `stroke_born` is deliberately NOT rebased even though node 0 (its offset-zero anchor)
+    /// may be among the dropped: the remaining offsets are still correct against the old base,
+    /// and rebasing would mean rewriting every remaining offset for no benefit.
     pub(crate) fn trim_front(&mut self, k: usize) {
         let k = k.min(self.len as usize);
         if k == 0 {
@@ -549,7 +572,7 @@ impl InkPath {
         let live = self.len as usize - k;
         for i in 0..live {
             self.pts[i] = self.pts[i + k];
-            self.born[i] = self.born[i + k];
+            self.born_off[i] = self.born_off[i + k];
         }
         self.len = live as u8;
     }
@@ -873,7 +896,7 @@ pub(crate) fn update_paths(n: &mut SimState, inputs: &[&InputFrame], t: &Tune) {
         if !p.active() || p.owner < 0 || p.drawing || p.props.stroke_life < 0 {
             continue; // stroke_life < 0 = the never-expires sentinel (tetris pen, later: baked stage)
         }
-        let newest = p.born[p.len as usize - 1];
+        let newest = p.node_born(p.len as usize - 1);
         if tick.saturating_sub(newest) > p.props.stroke_life as u64 {
             *p = InkPath::EMPTY;
         }

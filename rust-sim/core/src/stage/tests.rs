@@ -571,7 +571,7 @@ fn full_board_evicts_the_oldest_stroke_and_a_dry_fire_keeps_ammo() {
     // every path slot taken by a settled player stroke; slot 5 is the OLDEST (smallest born)
     for i in 0..MAX_DRAWN {
         let mut p = body_at(Vector2::new(200.0 + 40.0 * i as f32, 400.0));
-        p.born[0] = if i == 5 { 1 } else { 100 + i as u64 };
+        p.stroke_born = if i == 5 { 1 } else { 100 + i as u64 };
         n.paths[i] = p;
     }
     let gas = n.items[k].gas;

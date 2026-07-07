@@ -287,7 +287,7 @@ pub fn checksum(s: &SimState) -> u128 {
         for i in 0..p.len as usize {
             fold(p.pts[i].x.to_bits() as u64);
             fold(p.pts[i].y.to_bits() as u64);
-            fold(p.born[i]);
+            fold(p.node_born(i));
             fold(p.class[i] as u64);
         }
         fold(p.props.stroke_life as u64);

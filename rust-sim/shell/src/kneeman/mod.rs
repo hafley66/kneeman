@@ -1270,7 +1270,8 @@ impl KneeMan {
             // seconds until it exits, as a small superscript box above its highest node. Baked stage
             // strokes (owner < 0) are permanent and get no tag. Drawn in this ink pass = background z.
             if !p.drawing && p.owner >= 0 {
-                let remaining = p.props.stroke_life - s.tick.saturating_sub(p.born[n - 1]) as i64;
+                let remaining =
+                    p.props.stroke_life - s.tick.saturating_sub(p.node_born(n - 1)) as i64;
                 if remaining > 0 {
                     let top = (0..n)
                         .map(|k| p.world_pt(k))
