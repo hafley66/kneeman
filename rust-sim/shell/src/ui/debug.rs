@@ -68,6 +68,8 @@ pub struct DebugUi {
     pad_hold_secs: f64,
     pad_repeats_fired: u32,
     save_label: String, // text field in the Saves window; the label a manual save writes under
+    ui_scale: Mutable<f32>, // client-local UI scale (bigger = bigger UI), persisted to user://; the
+    // manual override on top of the auto counter-scale so tiny/huge UI is always a slider-drag away
 }
 
 #[godot_api]
@@ -93,6 +95,7 @@ impl INode for DebugUi {
             pad_hold_secs: 0.0,
             pad_repeats_fired: 0,
             save_label: String::from("save 1"),
+            ui_scale: Mutable::new(crate::identity::load_ui_scale()),
         }
     }
 
@@ -217,7 +220,11 @@ impl INode for DebugUi {
             // whole UI ships at half size; native uses the engine backing scale. See
             // `net::device_pixel_ratio`.
             let dpr = crate::net::device_pixel_ratio();
-            ctx.set_pixels_per_point(crate::ui::scale::counter_scale_ppp(stretch, dpr));
+            // Manual override: `ui_scale` is user-facing "bigger = bigger UI", but higher ppp renders
+            // SMALLER here (canvas_items double-scale, see scale.rs), so divide. A slider away from
+            // correct on any platform, regardless of the auto counter-scale.
+            let ppp = crate::ui::scale::counter_scale_ppp(stretch, dpr) / self.ui_scale.get().max(0.1);
+            ctx.set_pixels_per_point(ppp);
         }
         // grab the shared BehaviorSubjects (cheap clones of the same cells)
         let (
@@ -401,6 +408,7 @@ impl INode for DebugUi {
             &identity_cell,
             &charsel_cell,
             self.camera.clone(),
+            &self.ui_scale,
             &mut self.tab,
             &self.server_status,
             &mut want_status,
@@ -676,6 +684,7 @@ fn draw_panel(
     identity_cell: &Mutable<Identity>,
     charsel_cell: &Mutable<[i64; 2]>,
     camera: Option<Gd<Camera2D>>,
+    ui_scale_cell: &Mutable<f32>,
     tab: &mut Tab,
     server_status: &Mutable<String>,
     want_status: &mut bool,
@@ -729,9 +738,17 @@ fn draw_panel(
             buffer_card(ui, &s.fighters[0], &t);
         });
 
-        if let Some(mut cam) = camera {
-            egui::CollapsingHeader::new("view scale").default_open(false).show(ui, |ui| {
-                dark::card(ui, |ui| {
+        egui::CollapsingHeader::new("view scale").default_open(false).show(ui, |ui| {
+            dark::card(ui, |ui| {
+                let mut ui_scale = ui_scale_cell.get();
+                if ui
+                    .add(egui::Slider::new(&mut ui_scale, 0.4..=4.0).text("UI scale"))
+                    .changed()
+                {
+                    ui_scale_cell.set(ui_scale);
+                    crate::identity::save_ui_scale(ui_scale);
+                }
+                if let Some(mut cam) = camera {
                     let mut z = cam.get_zoom().x;
                     if ui
                         .add(egui::Slider::new(&mut z, 0.4..=2.5).text("camera zoom"))
@@ -739,9 +756,9 @@ fn draw_panel(
                     {
                         cam.set_zoom(Vector2::new(z, z));
                     }
-                });
+                }
             });
-        }
+        });
         }
         Tab::Feel => {
         let mut c = false;

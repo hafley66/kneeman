@@ -92,6 +92,32 @@ pub(crate) fn save_identity(id: &Identity) {
     cfg.save(IDENTITY_PATH);
 }
 
+/// Client-local UI scale (bigger = bigger egui UI). Cosmetic + per-device, so it lives in the same
+/// `user://` config as identity, NOT in `Tune` (which is netplay-hashed). Applied INVERSELY to the
+/// egui `pixels_per_point` counter-scale in `ui/debug.rs` (higher ppp = smaller UI there), so a bad
+/// auto-detect on any platform is always a slider-drag from correct. Default + clamp are generous.
+pub(crate) fn load_ui_scale() -> f32 {
+    let mut cfg = godot::classes::ConfigFile::new_gd();
+    if cfg.load(IDENTITY_PATH) != godot::global::Error::OK {
+        return 1.0;
+    }
+    cfg.get_value("display", "ui_scale")
+        .try_to::<f64>()
+        .map(|v| (v as f32).clamp(0.4, 4.0))
+        .unwrap_or(1.0)
+}
+
+pub(crate) fn save_ui_scale(scale: f32) {
+    let mut cfg = godot::classes::ConfigFile::new_gd();
+    let _ = cfg.load(IDENTITY_PATH); // keep name/color/font/char keys already on disk
+    cfg.set_value(
+        "display",
+        "ui_scale",
+        &(scale.clamp(0.4, 4.0) as f64).to_variant(),
+    );
+    cfg.save(IDENTITY_PATH);
+}
+
 /// Saved roster picks (both hotseat slots), same file as the identity. Raw MENU values —
 /// `sync_charsel` clamps against the live roster, so a stale index from a shrunk roster
 /// just clamps instead of breaking the load.
