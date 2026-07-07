@@ -187,6 +187,38 @@ fn lucas_is_selectable_and_falls_floatier_than_kneeman() {
 }
 
 #[test]
+fn lucas_double_jump_apex_stays_bounded() {
+    // Regression: Lucas's airjump_v (3.60) once EXCEEDED his own fullhop_v (3.55) on 0.11 gravity,
+    // so a standing fullhop+double-jump cleared ~232 units and flew off the top blast zone ("double
+    // jump himself to death"). `airjump_v` resets vel.y (za_warudo.rs), so the max standing ceiling
+    // is fullhop_apex + dj_apex. Pin both invariants on the resolved (pixel-unit) physics:
+    //   (1) the double jump apex must NOT exceed his own full hop apex, and
+    //   (2) his total standing ceiling must stay within a floaty margin of KNEEMAN's -- not 1.6x it.
+    let t = Tune::default();
+    let apex = |v: f32, g: f32| (v * v) / (2.0 * g.abs()); // v^2/(2g); resolved v is negative (up)
+
+    let lucas = t.for_char(5);
+    let knee = t.for_char(0);
+    let lucas_fh = apex(lucas.fullhop_v, lucas.gravity);
+    let lucas_dj = apex(lucas.airjump_v, lucas.gravity);
+    let knee_ceiling = apex(knee.fullhop_v, knee.gravity) + apex(knee.airjump_v, knee.gravity);
+    let lucas_ceiling = lucas_fh + lucas_dj;
+
+    assert!(
+        lucas_dj <= lucas_fh,
+        "Lucas's double jump apex ({lucas_dj:.1}) must not exceed his full hop apex ({lucas_fh:.1})"
+    );
+    assert!(
+        lucas_ceiling < knee_ceiling * 1.25,
+        "Lucas's fullhop+DJ ceiling ({lucas_ceiling:.1}) must stay near KNEEMAN's ({knee_ceiling:.1}), not fly off the top"
+    );
+    assert!(
+        lucas_ceiling > knee_ceiling,
+        "...but still floatier than KNEEMAN (his identity): {lucas_ceiling:.1} > {knee_ceiling:.1}"
+    );
+}
+
+#[test]
 fn lucas_ftilt_connects_as_a_disjoint_normal() {
     // A normal actually connects through `step`: Lucas's ftilt (a disjoint stick sweep, off.x
     // 96.0 -- past the DUMMY_R 48 hurtbox radius) armed and stepped into a standing victim.

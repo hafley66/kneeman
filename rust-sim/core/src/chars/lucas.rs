@@ -39,10 +39,18 @@ pub const fn spec() -> CharSpec {
             run_max: 2.05,
             ground_accel: 0.11,
             ground_friction: 0.20,
-            fullhop_v: 3.55,
-            shorthop_v: 1.70,
-            // strong air game: airjump + air control raised past KNEEMAN's 3.30/1.40/1.60/0.22.
-            airjump_v: 3.60,
+            // Jump velocities are LOWER than KNEEMAN's, but the low gravity (0.11 vs 0.17) makes
+            // each apex TALLER: apex is v^2/(2*gravity). fullhop apex 3.05^2/0.11 = 84.6 vs
+            // KNEEMAN's 3.68^2/0.17 = 79.7 -- floatier by feel, same ballpark height.
+            fullhop_v: 3.05,
+            shorthop_v: 1.50,
+            // Strong air game via air CONTROL (airjump_h/air_speed/air_accel past KNEEMAN's
+            // 1.40/1.60/0.22), NOT a big pop. airjump_v is deliberately BELOW fullhop_v (PM double
+            // jumps don't exceed the full hop): DJ apex 2.75^2/0.11 = 68.8, under his own fullhop
+            // 84.6 and just over KNEEMAN's DJ 64.1. The old 3.60 gave a 117.8 DJ apex on 0.11 gravity
+            // -- a standing fullhop+DJ cleared 232 units and flew off the top blast zone ("double
+            // jump himself to death"). New standing ceiling 84.6+68.8 = 153, ~1.07x KNEEMAN's 143.8.
+            airjump_v: 2.75,
             airjump_h: 1.70,
             jump_h_init: 1.00,
             jump_h_max: 2.30,
@@ -55,7 +63,7 @@ pub const fn spec() -> CharSpec {
             roll_speed: 1.7,
             airdodge_speed: 3.0,
             airdodge_drag: 0.15,
-            ledgejump_v: 2.60,
+            ledgejump_v: 2.30, // 2.30^2/0.11 = 48.1 apex; the old 2.60 gave 61.5, another top-blast risk
             jumpsquat: 4,
             landing_lag: 5,
             dash_window: 12,
