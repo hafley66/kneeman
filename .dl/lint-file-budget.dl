@@ -41,7 +41,7 @@ budget_default(900).
 rel budget_allow(path: file, cap: int).
 budget_allow("rust-sim/core/src/za_warudo.rs", 1670).
 budget_allow("rust-sim/core/src/item.rs", 1120).
-budget_allow("rust-sim/core/src/stage/mod.rs", 1480).
+budget_allow("rust-sim/core/src/stage/mod.rs", 1390).
 budget_allow("rust-sim/shell/src/kneeman/mod.rs", 1750).
 budget_allow("rust-sim/shell/src/ui/debug.rs", 1300).
 
