@@ -4,7 +4,7 @@
 //! every fighter is re-derived, then the world moves again. ZA WARUDO.
 
 use crate::body::{
-    apply_lateral_backstops, assert_grounded_continuity, on_real_floor, path_surface_vel,
+    apply_ink_containment, assert_grounded_continuity, on_real_floor, path_surface_vel,
     set_ground, sweep_floors, sweep_walls, touch_refresh, Soup,
 };
 use crate::geo;
@@ -434,9 +434,6 @@ fn hitstun_slide(
     zone: Option<ZoneRect>,
 ) {
     let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
-    // see `integrate_collide`'s own snapshot doc: `apply_wall_joints`' gate needs this frame's
-    // starting ink-ground state, and this fn never touches `ground_ink` itself.
-    let was_ground_ink = n.ground_ink >= 0;
     // tech buffer: a shield press during hitstun arms a tech for `tech_window` frames.
     if n.tech_buf > 0 {
         n.tech_buf -= 1;
@@ -515,8 +512,8 @@ fn hitstun_slide(
         }
     }
 
-    // dome lateral + fast-diagonal fix (body::apply_lateral_backstops' doc)
-    apply_lateral_backstops(prev, &mut n, t, ECB_HALF_W, ECB_HALF_H, was_ground_ink, soup.surfs());
+    // ink containment: box-vs-segment SAT resolver (body::apply_ink_containment's doc)
+    apply_ink_containment(prev, &mut n, t, ECB_HALF_W, ECB_HALF_H, soup.surfs());
     if n.wall_hit > 0 {
         n.wall_hit -= 1;
     }
@@ -1239,10 +1236,6 @@ fn integrate_collide(
     sgn: f32,
 ) {
     let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
-    // snapshot BEFORE the branches below can flip it: `apply_wall_joints`' gate needs "was this
-    // fighter riding ink THIS frame's start" to tell a genuine floor->wall walk-off (the bug it
-    // backstops) apart from an ordinary airborne/ledge body that was never on ink at all.
-    let was_ground_ink = n.ground_ink >= 0;
     let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
                              // for the continuity invariant below: "grounded" means a ground-pinning branch actually runs
                              // this call -- `ground_plat`/`ground_ink` alone can be stale (e.g. a fresh jump leaves them
@@ -1447,8 +1440,15 @@ fn integrate_collide(
             touch_refresh(n, t);
         }
 
-        // dome lateral + fast-diagonal fix (body::apply_lateral_backstops' doc)
-        apply_lateral_backstops(prev_pos, n, t, ECB_HALF_W, ECB_HALF_H, was_ground_ink, soup.surfs());
+        // ink containment: box-vs-segment SAT resolver (body::apply_ink_containment's doc) --
+        // skipped for the one-off getup teleport (`climbed_onto_stage_this_frame`'s doc): `sweep_
+        // walls` above samples an exact per-frame height with no padding, so the stale pre-teleport
+        // `prev_pos` never false-positives it, but this resolver's tangent-padded crossing test can
+        // graze a nearby Ink wall (the wall pillar, 2026-07-06 ledge-roll regression) that the real
+        // continuous motion never came near.
+        if !climbed_onto_stage_this_frame(n.state) {
+            apply_ink_containment(prev_pos, n, t, ECB_HALF_W, ECB_HALF_H, soup.surfs());
+        }
     }
 
     // the auto-short-hop tag lives only for its one aerial; clear it the moment we touch down.
@@ -1475,6 +1475,18 @@ fn integrate_collide(
 
 fn is_ledge(st: CharState) -> bool {
     matches!(st, CharState::LedgeHold | CharState::LedgeClimb)
+}
+
+/// True for the two ledge-getup states whose OWN FSM arm calls `climb_onto_stage` the same
+/// frame it transitions in (`LedgeHold`'s shield-held and attack branches): a one-off position
+/// teleport (hang below the lip -> planted on the stage), not a real continuous sweep. Distinct
+/// from `is_ledge` (LedgeHold/LedgeClimb, the multi-frame hang and climb) on purpose: `LedgeRoll`/
+/// `LedgeAttack` dispatch through the ordinary grounded/special movement arms afterward, so
+/// widening `is_ledge` itself would misroute their actuation, not just skip a sweep -- this is a
+/// narrower, call-site-only exclusion for the lateral ink resolver (2026-07-06 ledge-roll
+/// regression, `apply_ink_containment`'s doc).
+fn climbed_onto_stage_this_frame(st: CharState) -> bool {
+    matches!(st, CharState::LedgeRoll | CharState::LedgeAttack)
 }
 
 /// Smash charge: while the attack button stays down on the smash's FIRST frame, bank a charge

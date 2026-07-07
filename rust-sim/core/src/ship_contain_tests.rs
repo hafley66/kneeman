@@ -436,3 +436,53 @@ fn walking_at_walk_speed_inside_the_bowl_stays_contained() {
         );
     }
 }
+
+#[test]
+fn slow_rise_from_inside_never_leaks_through_the_overhead_rim() {
+    // 2026-07-06 playtest, the SECOND report (plans/ship-containment.md): "still slipping through
+    // the purple inner line at the top of the hull, from inside, on a slow rise near apex." The
+    // original Part A/B fix only caught a WHOLE-DISPLACEMENT sweep past a body-width, or a body
+    // riding `ground_ink` that just released it -- an airborne body climbing slowly toward the
+    // hull's own near-top rim has near-zero per-frame displacement (the retired circle sweep's
+    // size gate never fired) and never rides `ground_ink` at all (the retired joint sweep's FSM
+    // gate never fired either): nothing caught it. `sweep_ink_containment` is unconditional on
+    // both, so this must hold now.
+    //
+    // Segment 0 of the baked hull (x in [-95.44, -10.14], y in [229, 272], `SegClass::Ledge` --
+    // one of the hatch-flank lips, but `Randall for InkPath`'s `SegClass::Floor | SegClass::Ledge`
+    // arm emits a Floor-kind Ink Surf for it same as any shoulder segment) is the real hatch-
+    // adjacent rim, NOT the hatch gap itself (the open hole spans roughly x in [-284.56, -95.44]
+    // at this height) -- x=-70 sits mid-span, clear of both the gap and the next segment's own
+    // junction.
+    let t = tune();
+    let mut s = SimState::spawn();
+    // y=340 starts comfortably inside the hull's own bounding circle (dist ~162 from SHIP_HOME,
+    // well under SHIP_R=306) but already within this segment's own ECB-box SAT reach (its normal
+    // is diagonal, so the box's relevant reach along it is bigger than the segment's raw pixel
+    // height alone) -- exactly the near-apex approach the report describes, not a distant flight
+    // in. Gravity alone would arc a single upward kick back down long before reaching the rim, so
+    // each frame re-asserts a small, steady rise (`vel.y=-120`, 2px/frame) -- a sustained slow
+    // float, not a one-off launch, isolating the resolver from unrelated fall-arc physics. The
+    // resolver catches and rests it well before the rim (see the loop's own assert bound), then
+    // the sustained rise re-approaches and re-catches -- repeatedly contained, never through.
+    s.fighters[0].pos = Vector2::new(-70.0, 340.0);
+    s.fighters[0].vel = Vector2::new(0.0, -120.0);
+    s.fighters[0].state = CharState::Air;
+    s.fighters[0].ground_ink = -1;
+    s.fighters[0].ground_plat = -1;
+    s.fighters[1].pos = Vector2::new(900.0, GROUND_Y);
+    s.fighters[1].state = CharState::Stand;
+    s.fighters[1].ground_plat = 0;
+    for frame in 0..120 {
+        s = step(&s, &[&IDLE, &IDLE], &t);
+        s.fighters[0].vel.y = -120.0; // hold the slow, steady rise against gravity's pull
+        let f = &s.fighters[0];
+        assert!(
+            (f.pos - SHIP_HOME).length() < SHIP_R + 20.0,
+            "a slow rise from inside must never leak through the overhead rim (frame {frame}): \
+             pos={:?} dist={}",
+            f.pos,
+            (f.pos - SHIP_HOME).length()
+        );
+    }
+}

@@ -27,20 +27,16 @@ use contact::{gate_admits, segment_gate_normal, SideGate};
 /// `crate::body::anchor::{anchor_pin, AnchorHost}`.
 pub mod anchor;
 
-/// Whole-displacement swept crossing for solid ink (the fast-diagonal dome tunneling fix), split
-/// into its own file to keep this one under the R5 file-line budget (.dl/lint-file-budget.dl).
+/// Ink lateral containment: the box-vs-segment SAT resolver (2026-07-06 playtest, second pass),
+/// split into its own file to keep this one under the R5 file-line budget
+/// (.dl/lint-file-budget.dl).
 mod solid_ink;
-pub use solid_ink::{apply_lateral_backstops, apply_solid_ink_crossing, sweep_solid_ink_crossing};
+pub use solid_ink::{apply_ink_containment, sweep_ink_containment};
 
 /// Lip projection: the grabbable ledge points derived per frame (ledges are ink command grabs).
 /// Its own file -- the ledge catch is a distinct surface read, not a Surf sweep.
 pub mod lips;
 pub(crate) use lips::{lip_world, Lip, LipSoup};
-
-/// Lateral gate sweep tests (dome-shoulder tunneling bug), split into their own file to keep
-/// this one under the R5 file-line budget (.dl/lint-file-budget.dl).
-#[cfg(test)]
-mod gate_tests;
 
 /// Who a surface belongs to: who to stand on, what to credit the contact to.
 /// `Item`/`Fighter` are reserved, not emitted yet — an ECB is a surface that became
@@ -483,6 +479,7 @@ pub fn sweep_walls(
     None
 }
 
+#[derive(Debug)]
 pub struct GatedFloorHit {
     pub pos: Vector2,
     /// The gate normal at the catching segment -- caller kills `vel`'s component along it.
@@ -491,78 +488,12 @@ pub struct GatedFloorHit {
     pub restitution: f32, // the catching surf's own restitution -- the caller's reflect e
 }
 
-/// Lateral swept crossing for GATED and SOLID-INK Floor segments (the dome-shoulder tunneling
-/// bug): `sweep_floors` only catches a DOWNWARD landing crossing; `sweep_walls` only watches
-/// Wall-classified segments. A sloped Floor segment has NO lateral collision anywhere else, so
-/// a launched body from the side tunnels straight through it.
-///
-/// CRITICAL FENCE: swept here are `SideGate::OneWay` segments (any owner) and `Solid` Floor
-/// segments OWNED BY INK (`SurfOwner::Ink` -- the hull's container rim, a player's solid sloped
-/// stroke). `Soft` (every ordinary blue platform stroke) and Platform-owned rows (the main
-/// stage, whose lateral entry the stage walls already guard, and whose flat tops the ledge
-/// machinery crosses on purpose) are skipped before the test runs, so this fn changes nothing
-/// for them. A `Solid` catch never consults `gate_admits` -- solid blocks both directions.
-///
-/// The mover's one-frame displacement is swept as a CIRCLE of radius `body_r` (`geo::
-/// ray_vs_capsule`, the same primitive landings ride on), not a bare line: a fast diagonal launch
-/// can cut the convex corner between two adjacent segments without crossing either one's exact
-/// bounded span -- the capsule's endpoint discs catch a body-width crossing at a shared vertex.
-/// Admitted (`gate_admits` with the mover's velocity) passes through untouched. Denied clamps
-/// `pos` flush onto the segment's line along its gate normal and hands that normal back.
-pub fn sweep_gated_floor_lateral(
-    prev_pos: Vector2,
-    pos: Vector2,
-    mover_vel: Vector2,
-    body_r: f32,
-    surfs: &[Surf],
-) -> Option<GatedFloorHit> {
-    let disp = pos - prev_pos;
-    for s in surfs {
-        let swept = match s.gate {
-            SideGate::OneWay { .. } => true,
-            SideGate::Solid => matches!(s.owner, SurfOwner::Ink(_)),
-            SideGate::Soft => false,
-        };
-        if s.kind != SurfKind::Floor || !swept {
-            continue;
-        }
-        if geo::ray_vs_capsule(prev_pos, disp, s.a, s.b, body_r, 1.0).is_none() {
-            continue; // this frame's displacement (with body width) never reaches the segment
-        }
-        // `prev_pos` needs a full body-width of clearance from the line -- a mover that just
-        // left this exact segment (one frame after `ground_ink` released it) still sits within
-        // `body_r` of it for a few frames, and that's not a genuine approach to block.
-        if (prev_pos - s.a).dot(s.gate_normal).abs() < body_r {
-            continue;
-        }
-        if gate_admits(s.gate, s.gate_normal, mover_vel) {
-            continue; // admitted: pass through untouched (Solid never admits -- blocks both ways)
-        }
-        let penetration = (pos - s.a).dot(s.gate_normal);
-        return Some(GatedFloorHit {
-            pos: pos - s.gate_normal * penetration,
-            normal: s.gate_normal,
-            owner: s.owner,
-            restitution: s.restitution,
-        });
-    }
-    None
-}
-
-/// One-line call-site wrapper for `sweep_gated_floor_lateral`: writes back pos/vel and refreshes
-/// air resources on a denied crossing, no-op otherwise. Skipped while pinned to an ink floor --
-/// that walk already tracks the surface via `ink_floor_y_near`, and this straight-line sweep
-/// false-positives at a segment vertex right after `ground_ink` releases (see gate_tests.rs).
-/// Keeps both za_warudo.rs call sites (integrate_collide, hitstun_slide) call-site-only.
-pub fn apply_gated_floor_lateral(prev_pos: Vector2, n: &mut Fighter, t: &Tune, body_r: f32, surfs: &[Surf]) {
-    if n.ground_ink < 0 {
-        if let Some(g) = sweep_gated_floor_lateral(prev_pos, n.pos, n.vel, body_r, surfs) {
-            n.pos = g.pos;
-            n.vel = geo::reflect(n.vel, g.normal, g.restitution);
-            touch_refresh(n, t);
-        }
-    }
-}
+// The dome-shoulder / fast-diagonal / walk-speed-joint tunneling bugs this file used to fix with
+// three separate point/circle-sample sweeps (`sweep_gated_floor_lateral`, `sweep_solid_ink_
+// crossing`, `sweep_wall_joints`) are now ONE box-vs-segment SAT resolver,
+// `solid_ink::sweep_ink_containment` (2026-07-06 playtest, second pass) -- see that file's module
+// doc for the history and `apply_ink_containment` for the one-line call-site wrapper both
+// za_warudo.rs collision sites use.
 
 /// THE resource-refresh site (body-bus rule): ANY surface touch resets air resources.
 /// Floors, walls, ink, and ledge grabs all route through here — wall-ladder climbing
