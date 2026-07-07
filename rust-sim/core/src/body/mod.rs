@@ -11,6 +11,7 @@ use crate::stage::{
     InkPath, Platform, SegClass, FLOOR_LEFT, FLOOR_RIGHT, GROUND_Y, MAX_DRAWN, PLATFORMS,
     SHIP_SLOT, STAGE_BOTTOM,
 };
+use crate::geo::{Geometry, Iso, NaiveGeom, Shape}; // `NaiveGeom::cast_shapes` (sweep_walls' swept arm)
 use crate::{geo, Badge, Fighter, InputFrame, Tune, Vector2, DT, FPS, WALK_THRESH};
 
 /// Contact generation (plans/body-unify.md step 1) + materials (step 2): the one
@@ -427,9 +428,47 @@ pub struct WallHit {
 
 /// Swept horizontal ECB block against every Wall surf (generalized from the old
 /// ink_wall_block; the stage's side faces are just two more rows now). For the wall
-/// spanning the ECB's center height, returns the corrected feet-x (leading side vert
+/// spanning the ECB's contact height, returns the corrected feet-x (leading side vert
 /// pinned flush) and the outward normal. The prev_x sweep catches tunneling; the
 /// overlap case shoves out toward whichever side the body came from.
+///
+/// 2026-07-07 playtest ("a strong hit launched me INTO the stage and I fell through the
+/// bottom"): the main stage's own side faces (`Soup::collect`'s `FLOOR_LEFT`/`FLOOR_RIGHT` rows)
+/// are only as tall as the ECB itself (`GROUND_Y..STAGE_BOTTOM`, 140px). The old gate tested
+/// ONLY the ECB's center height (`cy = pos.y - half_h`) against the wall's own bounded y-span --
+/// a body whose FEET sit just below the lip has `cy` ABOVE the wall's top, outside its span on
+/// every frame, however hard it's hit, even though the box's lower half plainly overlaps the
+/// wall (the ink-rim counterpart of this exact bug, fixed in 83085cd via
+/// `sweep_ink_containment`'s box-vs-segment SAT resolver -- Platform-owned rows still ride this
+/// fn, so it needs its own upgrade). Extends the 79ebb5f ship-hull pattern here as an OR of two
+/// arms, same shape as `sweep_ink_containment`'s (`solid_ink.rs`) static-overlap-OR-swept-cast
+/// resolver:
+///
+/// STATIC ARM (kept hand-rolled, NOT routed through `geo::Geometry::contact`): gates on the
+/// ECB's full feet-to-head EXTENT against the wall's span (`ecb_top`/`ecb_bot`, replacing the
+/// single `cy` sample), then samples x at the extent-clamped height (a no-op for a vertical
+/// stage wall; for a sloped Wall row it picks the nearest point on the segment's own bounded
+/// run). `geo::Geometry::contact` was tried first: it decomposes the Cuboid into its 4 boundary
+/// edges and finds the closest POINT pair against the segment's core, which is the wrong
+/// primitive here -- it hands back an unsigned separation with no memory of which side `prev_x`
+/// approached from, while this fn's whole contract (`WallHit.x`/`nx`) is directional: the SAME
+/// wx can resolve to `wx - half_w` (approaching from the left) or `wx + half_w` (from the
+/// right), and only the `prev_x`-vs-`wx` history below (unchanged since before this fix)
+/// disambiguates that. A closest-point query can't supply the entry side `contact()` never
+/// tracked, so the hand-rolled extent test stays -- it is the "static" arm here for the same
+/// reason `sweep_ink_containment`'s own tangent-overlap test stays hand-rolled next to its
+/// `cast_shapes` arm (that file's doc, "NARROWPHASE, tangent axis").
+///
+/// SWEPT ARM (routed through `geo::Geometry`/`NaiveGeom::cast_shapes`, the seam 79ebb5f wired):
+/// backstops the static extent test for the one case a same-frame position sample can't see --
+/// a body whose CURRENT extent has already carried past the wall's span this frame (fast enough
+/// that the STATIC test above reads "clear," same shape as the fast-diagonal ship-hull clip
+/// that fn closed) but whose swept path from `prev_x` to `pos.x` (at the current height, this
+/// fn's only known y -- `sweep_walls` is never given `prev_y`) genuinely crossed the segment's
+/// real bounded extent along the way. Cast the ECB `Cuboid` from `(prev_x, cy)` over that
+/// horizontal displacement against the wall's own `Shape::Segment`; a hit widens the gate the
+/// same way the static extent overlap does, so every candidate/one-way/shove-out branch below
+/// -- unchanged -- runs off the SAME `wx` either arm computes.
 pub fn sweep_walls(
     prev_x: f32,
     pos: Vector2,
@@ -438,19 +477,51 @@ pub fn sweep_walls(
     surfs: &[Surf],
 ) -> Option<WallHit> {
     let cy = pos.y - half_h; // ECB center height
+    let ecb_top = pos.y - 2.0 * half_h; // head -- the box's top edge
+    let ecb_bot = pos.y; // feet -- the box's bottom edge
     for s in surfs {
         if s.kind != SurfKind::Wall {
             continue;
         }
-        if cy < s.a.y || cy > s.b.y {
+        // PRECONDITION, both arms: a body's feet must have genuinely SUNK below ground level --
+        // strictly, `ecb_bot > s.a.y`, not `>=` -- before either arm below ever engages. A body
+        // standing flush on the main floor has `ecb_bot == GROUND_Y == s.a.y` EXACTLY every
+        // ordinary frame (that's what "resting on the floor" means), same for a WALKING grounded
+        // body approaching a stage edge; `>=` would let either arm fire for them (the static test
+        // trivially, the swept cast at the shared corner point where the box's flush bottom edge
+        // touches the wall's own top endpoint), clamping a grounded fighter at `wx -/+ half_w`
+        // well short of the platform's own edge-clamp (the real mechanism that already bounds
+        // grounded walking, za_warudo.rs) -- a real behavior change this fn must not introduce.
+        // Only the below-the-lip launch this fn exists for -- feet strictly below `GROUND_Y` --
+        // ever reaches the extent/swept tests at all.
+        if ecb_bot <= s.a.y {
+            continue;
+        }
+        // STATIC ARM: full extent overlap, not just the center sample -- `s.a.y <= s.b.y` by the
+        // Wall-kind emission convention (Surf::kind's doc), so this is a plain interval-overlap test.
+        let extent_overlaps = ecb_top <= s.b.y;
+        // SWEPT ARM: does the box's horizontal motion this frame (prev_x -> pos.x, held at the
+        // current center height `cy` -- this fn is never given `prev_y`) cross the wall's real
+        // bounded segment anywhere along the way, even though the static test above says the box's
+        // final extent already cleared it? Mirrors `sweep_ink_containment`'s `swept_touch` arm
+        // one-for-one (this fn's doc, "SWEPT ARM").
+        let swept_touches = !extent_overlaps && {
+            let mover = (Iso::at(Vector2::new(prev_x, cy)), Shape::Cuboid { half: Vector2::new(half_w, half_h) });
+            let wall = (Iso::at(Vector2::ZERO), Shape::Segment { a: s.a, b: s.b });
+            NaiveGeom.cast_shapes(mover, Vector2::new(pos.x - prev_x, 0.0), wall, Vector2::ZERO, 1.0).is_some()
+        };
+        if !extent_overlaps && !swept_touches {
             continue;
         }
         let span = s.b.y - s.a.y;
-        // Wall kind guarantees dy dominates, so x(y) along the segment is single-valued.
+        // Wall kind guarantees dy dominates, so x(y) along the segment is single-valued. Clamp
+        // the sample height into the wall's own span: `cy` can sit outside it (the whole point
+        // of the extent gate above) while the box still genuinely overlaps the wall.
+        let sample_y = cy.clamp(s.a.y, s.b.y);
         let wx = if span < 1e-3 {
             s.a.x.min(s.b.x)
         } else {
-            s.a.x + (s.b.x - s.a.x) * (cy - s.a.y) / span
+            s.a.x + (s.b.x - s.a.x) * (sample_y - s.a.y) / span
         };
         // Candidate block + its outward normal, found first; the one-way filter below reads
         // `nx` to derive the crossing's travel direction (`-nx`, toward the wall) before

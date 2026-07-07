@@ -90,6 +90,41 @@ the stroke:
 
 ## Changelog (newest first)
 
+- 2026-07-07: main-stage side-wall tunneling fixed (playtest: "a strong hit launched me INTO the
+  stage and I fell through the bottom"). Root cause: `sweep_walls` (body/mod.rs) -- the ONE fn
+  Platform-owned rows still ride, since 83085cd routed Ink rows through `sweep_ink_containment`
+  instead -- sampled a Wall segment's own bounded y-span at a SINGLE height (`cy = pos.y -
+  ECB_HALF_H`), not the ECB's full feet-to-head extent. The main stage's side faces
+  (`Soup::collect`'s `FLOOR_LEFT`/`FLOOR_RIGHT` rows) span exactly `GROUND_Y..STAGE_BOTTOM`
+  (140px, the ECB's own height): a body whose FEET sit just below the lip has `cy` ABOVE the
+  wall's top, missed on every frame however hard it's hit; `combat.rs` sets the full launch
+  velocity in one shot, so the next tick's one large step lands the body past the wall's face
+  with no floor to catch it either -- straight through the stage to the blast zone. Extends the
+  79ebb5f ship-hull pattern (an OR of a static-overlap arm and a `geo::NaiveGeom::cast_shapes`
+  swept arm) onto `sweep_walls`: the static arm stays hand-rolled (widened to the ECB's full
+  extent, STRICT on the bottom edge -- `ecb_bot > s.a.y`, not `>=`, so a body resting flush at
+  `GROUND_Y` exactly, or walking the platform's edge, never engages the wall gate at all, same as
+  before this fix); `geo::Geometry::contact` was tried and rejected for this arm (closest-point
+  queries have no memory of which side `prev_x` approached from, and `WallHit`'s `x`/`nx` output
+  is directional). The swept arm genuinely routes through `geo::NaiveGeom::cast_shapes`, backstop
+  for a future sloped/segmented Platform wall (today's two rows are vertical and constant-x, so
+  the static arm alone already covers the reported bug; the swept arm is architectural parity
+  with `sweep_ink_containment`, not load-bearing for this specific repro).
+  Pinned repro FIRST (`wall_corner_tests::strong_launch_into_the_{left,right}_stage_wall_below_
+  the_lip_stays_blocked`): feet 30px below the lip, ~4500 px/s inward launch, hitstun+tumble;
+  confirmed failing pre-fix (tunnels into the stage interior with no block at all), confirmed
+  both variants land flush outside the wall post-fix. LEDGE WRINKLE: widening the extent gate
+  also caught the stage's own side wall during ledge getup (the `LedgeRoll`/`LedgeAttack`/
+  `LedgeClimb`-into-`Stand` one-off `climb_onto_stage` teleport plants the fighter just inside
+  the lip, stale `prev_pos`) -- regressed `ledge_ink_tests::stage_lip_snaps_hangs_and_climbs` +
+  both `foundations_tests` ledge-getup tests. Fixed by widening `climbed_onto_stage_this_frame`
+  (za_warudo.rs) to also recognize the `LedgeClimb -> Stand` transition (needs the pre-transition
+  state now, threaded into `integrate_collide` as a new `prev_state` param) and applying the same
+  exclusion to the `sweep_walls` call site that `apply_ink_containment` already had. Full scoped
+  suite green (304 smash_core lib tests, up from 302, + 58 integration unchanged), both
+  `smash_net::synctest_runs_deterministic` variants pass on this worktree's base and stay green
+  post-fix, `dl --check` clean.
+
 - 2026-07-06: walk-speed joint tunneling fixed (playtest: "holding a direction into ink, the
   fighter slips straight through purple ink strokes and through the ship hull... nothing kept me
   in the ship hull while I held left into and out of it," at WALK speed, not just fast

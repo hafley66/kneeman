@@ -387,7 +387,7 @@ pub(crate) fn reduce_next_state(
     let force_reset = transition(&mut n, i, t, r.sgn, r.mag, atk, grab_now, wall_ride, paths);
 
     // ── integrate + collide ─────────────────────────────────────────────────
-    integrate_collide(&mut n, f.pos, paths, i, t, r.sgn);
+    integrate_collide(&mut n, f.pos, paths, i, t, r.sgn, prev);
 
     // blast zone -> respawn. `zone` None = ZoneMode::Off; a zone_exempt char never KOs here.
     if zone.is_some_and(|z| !t.zone_exempt && out_of_zone(n.pos, &z)) {
@@ -1234,6 +1234,7 @@ fn integrate_collide(
     i: &InputFrame,
     t: &Tune,
     sgn: f32,
+    prev_state: CharState, // pre-transition state (`climbed_onto_stage_this_frame`'s doc)
 ) {
     let soup = Soup::collect_scoped(paths, n.pos); // scoped to the hull's own ink if contained
     let prev_y = prev_pos.y; // feet-y before this frame's motion (for platform crossing tests)
@@ -1423,7 +1424,12 @@ fn integrate_collide(
     // Skipped while hanging a ledge. Touching a wall REFRESHES air resources (body-bus any-surf
     // rule): wall contact is a save, climbing your own ink is play.
     if !is_ledge(n.state) {
-        if let Some(w) = sweep_walls(prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H, soup.surfs()) {
+        // one-off getup teleport: `prev_pos` is a stale sweep origin this plant frame. Both
+        // sweeps below now read the full ECB extent, not a sampled point (2026-07-07 fix) --
+        // `sweep_walls` needs the same exclusion `apply_ink_containment` already had.
+        let climbed = climbed_onto_stage_this_frame(prev_state, n.state);
+        let wall = sweep_walls(prev_pos.x, n.pos, ECB_HALF_W, ECB_HALF_H, soup.surfs()).filter(|_| !climbed);
+        if let Some(w) = wall {
             n.pos.x = w.x;
             if airborne(n.state) {
                 // arm the walljump window; hugging the wall keeps re-arming it each frame.
@@ -1440,13 +1446,8 @@ fn integrate_collide(
             touch_refresh(n, t);
         }
 
-        // ink containment: box-vs-segment SAT resolver (body::apply_ink_containment's doc) --
-        // skipped for the one-off getup teleport (`climbed_onto_stage_this_frame`'s doc): `sweep_
-        // walls` above samples an exact per-frame height with no padding, so the stale pre-teleport
-        // `prev_pos` never false-positives it, but this resolver's tangent-padded crossing test can
-        // graze a nearby Ink wall (the wall pillar, 2026-07-06 ledge-roll regression) that the real
-        // continuous motion never came near.
-        if !climbed_onto_stage_this_frame(n.state) {
+        // ink containment: box-vs-segment SAT resolver (body::apply_ink_containment's doc).
+        if !climbed {
             apply_ink_containment(prev_pos, n, t, ECB_HALF_W, ECB_HALF_H, soup.surfs());
         }
     }
@@ -1477,16 +1478,16 @@ fn is_ledge(st: CharState) -> bool {
     matches!(st, CharState::LedgeHold | CharState::LedgeClimb)
 }
 
-/// True for the two ledge-getup states whose OWN FSM arm calls `climb_onto_stage` the same
-/// frame it transitions in (`LedgeHold`'s shield-held and attack branches): a one-off position
-/// teleport (hang below the lip -> planted on the stage), not a real continuous sweep. Distinct
-/// from `is_ledge` (LedgeHold/LedgeClimb, the multi-frame hang and climb) on purpose: `LedgeRoll`/
-/// `LedgeAttack` dispatch through the ordinary grounded/special movement arms afterward, so
-/// widening `is_ledge` itself would misroute their actuation, not just skip a sweep -- this is a
-/// narrower, call-site-only exclusion for the lateral ink resolver (2026-07-06 ledge-roll
-/// regression, `apply_ink_containment`'s doc).
-fn climbed_onto_stage_this_frame(st: CharState) -> bool {
-    matches!(st, CharState::LedgeRoll | CharState::LedgeAttack)
+/// True on the ONE frame `climb_onto_stage`'s position teleport just ran, not real continuous
+/// motion: `LedgeHold` -> `LedgeRoll`/`LedgeAttack` (cur alone tells it, teleport ran before
+/// `n.state` flipped), or `LedgeClimb` -> `Stand` (`cur == Stand` alone is too common; `prev ==
+/// LedgeClimb` pins the one frame). Distinct from `is_ledge` on purpose: all three cur states
+/// dispatch through ordinary movement arms afterward, so widening `is_ledge` would misroute their
+/// actuation, not just skip a sweep (2026-07-06 ledge-roll regression, `apply_ink_containment`'s
+/// doc; 2026-07-07 fix widened `sweep_walls` onto the same exclusion).
+fn climbed_onto_stage_this_frame(prev: CharState, cur: CharState) -> bool {
+    matches!(cur, CharState::LedgeRoll | CharState::LedgeAttack)
+        || (prev == CharState::LedgeClimb && cur == CharState::Stand)
 }
 
 /// Smash charge: while the attack button stays down on the smash's FIRST frame, bank a charge
