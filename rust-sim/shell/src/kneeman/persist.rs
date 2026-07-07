@@ -52,7 +52,7 @@ impl KneeMan {
             };
             let stroke = self
                 .tune
-                .get()
+                .get_cloned()
                 .strokes
                 .presets
                 .iter()

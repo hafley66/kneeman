@@ -55,7 +55,7 @@ fn panel_match_edits_carry_into_other_rows() {
     // A match-global panel edit reaches every fighter, including ones on a non-zero roster row
     // (they re-resolve against the live match knobs).
     let mut t = Tune::default();
-    t.roster[1].phys.gravity = 0.4; // make row 1 distinct so for_char(1) re-resolves
+    std::sync::Arc::make_mut(&mut t.roster)[1].phys.gravity = 0.4; // make row 1 distinct so for_char(1) re-resolves
     t.knockback_mult = 9.0; // panel edits a match knob on the flat view
     assert_eq!(
         t.for_char(1).knockback_mult,
@@ -72,7 +72,7 @@ fn roster_row_drives_distinct_resolution() {
     let mut heavy = CharSpec::KNEEMAN;
     heavy.phys.gravity = 0.40; // a floatier/heavier feel than KNEEMAN's 0.17
     heavy.weight = 200.0;
-    t.roster[1] = heavy;
+    std::sync::Arc::make_mut(&mut t.roster)[1] = heavy;
 
     assert_eq!(t.for_char(0).gravity, acc(0.17), "row 0 unchanged");
     assert_eq!(
@@ -87,10 +87,12 @@ fn roster_row_drives_distinct_resolution() {
 
 #[test]
 fn char_id_indexing_clamps_out_of_range() {
-    // A menu pick past the sim roster resolves the last row instead of panicking.
+    // A menu pick past the shell art slots (chars::ART_SLOT_ROW) maps to row 0 (baseline) instead
+    // of panicking -- and NOT to the last distinct kit (Lucas), which is the alignment bug this
+    // guards against: an out-of-range slot must resolve plain physics, never a floaty outlier.
     let t = Tune::default();
     let big = t.for_char(200);
-    assert_eq!(big.gravity, t.for_char((ROSTER_N - 1) as u8).gravity);
+    assert_eq!(big.gravity, t.for_char(0).gravity, "out-of-range slot = baseline row 0");
 }
 
 #[test]
@@ -101,7 +103,7 @@ fn heavier_roster_row_falls_faster_through_step() {
     let mut t = Tune::default();
     let mut fast = CharSpec::KNEEMAN;
     fast.phys.gravity = 0.34; // 2x KNEEMAN
-    t.roster[1] = fast;
+    std::sync::Arc::make_mut(&mut t.roster)[1] = fast;
 
     let mut s = SimState::spawn_n(2);
     for f in s.fighters.iter_mut() {
@@ -152,14 +154,13 @@ const IDLE: InputFrame = InputFrame {
 
 #[test]
 fn lucas_is_selectable_and_falls_floatier_than_kneeman() {
-    // char_id 2 selects Lucas's roster row (ROSTER_N bumped 2 -> 3 landing this row); a menu pick
-    // of 2 resolves Lucas's own CharSpec, not a clamp to the last row.
+    // char_id 5 selects Lucas's roster row (the `lucas` shell art slot; the roster is aligned to the
+    // shell art order, see chars/mod.rs). A menu pick of 5 resolves Lucas's own floaty CharSpec.
     let t = Tune::default();
-    assert_eq!(ROSTER_N, 3, "the roster grew by exactly one row for Lucas");
     assert_ne!(
-        t.for_char(2).gravity,
+        t.for_char(5).gravity,
         t.for_char(0).gravity,
-        "row 2 resolves Lucas's own physics, not KNEEMAN's"
+        "Lucas's row (5) resolves his own physics, not KNEEMAN's"
     );
 
     let mut s = SimState::spawn_n(2);
@@ -171,7 +172,7 @@ fn lucas_is_selectable_and_falls_floatier_than_kneeman() {
         f.fast_falling = false;
     }
     s.fighters[0].char_id = 0; // KNEEMAN
-    s.fighters[1].char_id = 2; // Lucas
+    s.fighters[1].char_id = 5; // Lucas
 
     let mut cur = s;
     for _ in 0..10 {
@@ -190,9 +191,9 @@ fn lucas_ftilt_connects_as_a_disjoint_normal() {
     // A normal actually connects through `step`: Lucas's ftilt (a disjoint stick sweep, off.x
     // 96.0 -- past the DUMMY_R 48 hurtbox radius) armed and stepped into a standing victim.
     let t = Tune::default();
-    let lucas = t.for_char(2);
+    let lucas = t.for_char(5);
     let mut s = SimState::spawn();
-    s.fighters[0].char_id = 2;
+    s.fighters[0].char_id = 5;
     s.fighters[0].state = CharState::Ftilt;
     s.fighters[0].frame = lucas.ftilt.boxes[0].start; // the active frame lands this step
     s.fighters[0].pos = Vector2::new(600.0, GROUND_Y);
@@ -235,11 +236,11 @@ fn lucas_tether_grab_reaches_farther_than_kneeman() {
     // KNEEMAN's (100 + 48 + 36 = up to 184px).
     let t = Tune::default();
     assert!(
-        t.for_char(2).grab_range > t.for_char(0).grab_range * 2.0,
+        t.for_char(5).grab_range > t.for_char(0).grab_range * 2.0,
         "Lucas's grab_range more than doubles KNEEMAN's"
     );
 
-    let s = grab_fixture(&t, 2, 250.0);
+    let s = grab_fixture(&t, 5, 250.0);
     let c = step(&s, &[&IDLE, &IDLE], &t);
     assert_eq!(
         c.fighters[0].grab_link, 1,

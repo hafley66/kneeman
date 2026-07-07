@@ -351,7 +351,7 @@ fn host_broadcast(k: &mut KneeMan) {
     }
     let mut d = VarDictionary::new();
     d.set("kind", "tune");
-    d.set("tune", crate::net::encode_tune(&k.tune.get()));
+    d.set("tune", crate::net::encode_tune(&k.tune.get_cloned()));
     if let Some(mut ws) = k.ws.clone() {
         ws.send_text(&rtc::to_json(&d));
     }
@@ -521,7 +521,7 @@ pub(super) fn begin_session(k: &mut KneeMan) {
                     state.fighters[remote].char_id = pc.min(cap) as u8;
                 }
             }
-            let game = SmashGame::from_state(state, k.tune.get());
+            let game = SmashGame::from_state(state, k.tune.get_cloned());
             k.net = Some(Box::new(GgrsNetplay::new(session, game, local_handle)));
             k.state.set(state);
             k.local_handle = local_handle;
@@ -611,7 +611,7 @@ fn begin_mesh_session(k: &mut KneeMan) {
                     .min(cap);
                 state.fighters[h].char_id = pick as u8;
             }
-            let game = SmashGame::from_state(state, k.tune.get());
+            let game = SmashGame::from_state(state, k.tune.get_cloned());
             k.net = Some(Box::new(GgrsNetplay::new(session, game, local)));
             k.state.set(state);
             crate::analytics::log(

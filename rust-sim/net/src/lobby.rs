@@ -292,7 +292,9 @@ impl Lobby {
                 out.push(Effect::Send(Signal::Resume { seed }));
             }
             // Always ship the ruleset so the guest's reducer runs identical physics (the desync fix).
-            out.push(Effect::Send(Signal::Tune { tune: self.tune }));
+            out.push(Effect::Send(Signal::Tune {
+                tune: self.tune.clone(),
+            }));
             // create_offer -> (async in real life) the SDP offer we relay.
             out.push(Effect::Send(Signal::Offer {
                 sdp: "offer".into(),
@@ -327,7 +329,7 @@ impl Lobby {
         }
         out.push(Effect::BeginSession {
             seed,
-            tune: self.tune,
+            tune: self.tune.clone(),
             role,
         });
     }

@@ -306,7 +306,7 @@ impl KneeMan {
         let frame = Self::sample_input(self.state.get().tick);
         self.last_aim = sim::Vector2::new(frame.cx, frame.cy);
         let p2 = crate::controls::poll_p2();
-        let mut next = sim::step(&self.state.get(), &[&frame, &p2], &self.tune.get()); // pure scan
+        let mut next = sim::step(&self.state.get(), &[&frame, &p2], &self.tune.get_cloned()); // pure scan
         self.poll_spawn_keys(&mut next); // number keys 1..0 force-spawn test items (local play only)
         self.state.set(next);
         self.base_mut().set_position(gv(next.fighters[0].pos));
@@ -320,7 +320,7 @@ impl KneeMan {
     /// stage (rising-edge, so one press = one spawn). Local play only — it mutates state outside the
     /// rollback loop, so it is deliberately not wired into the netplay path.
     pub(super) fn poll_spawn_keys(&mut self, s: &mut SimState) {
-        let tune = self.tune.get();
+        let tune = self.tune.get_cloned();
         for i in crate::controls::number_key_edges(&mut self.spawn_prev) {
             if let Some(card) = sim::MENU_ITEMS.get(i) {
                 sim::spawn_kind(s, card.kind, card.tool, card.stroke, &tune);

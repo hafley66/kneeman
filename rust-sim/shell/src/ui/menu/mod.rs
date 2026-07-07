@@ -88,7 +88,7 @@ pub fn menu<T: Theme>(
         });
 
     let state = cells.state.get();
-    let tune = cells.tune.get();
+    let tune = cells.tune.get_cloned();
     let net = cells.net.get();
     let identity = cells.identity.get_cloned();
     let cx = MenuCtx {

@@ -232,7 +232,7 @@ fn guest_adopts_host_tune_before_session_start() {
         "test setup: tunes must differ"
     );
 
-    let mut h = Harness::new(host_tune, custom);
+    let mut h = Harness::new(host_tune.clone(), custom);
     h.push(
         0,
         Event::Matchmake {

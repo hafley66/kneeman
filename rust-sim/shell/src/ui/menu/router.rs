@@ -334,7 +334,7 @@ impl Router {
                 }
             }
             Intent::SetZoneMode(mode) => {
-                let mut tv = cells.tune.get();
+                let mut tv = cells.tune.get_cloned();
                 tv.zone_mode = mode;
                 cells.tune.set(tv);
             }
@@ -509,7 +509,7 @@ mod tests {
 
 fn spawn_item(cells: &MenuCells, kind: ItemKind, tool: ToolKind, stroke: StrokeId) {
     let mut s = cells.state.get();
-    sim::spawn_kind(&mut s, kind, tool, stroke, &cells.tune.get());
+    sim::spawn_kind(&mut s, kind, tool, stroke, &cells.tune.get_cloned());
     cells.state.set(s);
 }
 

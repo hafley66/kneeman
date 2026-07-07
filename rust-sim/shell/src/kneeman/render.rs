@@ -342,7 +342,7 @@ impl KneeMan {
         if a.get_animation() != clip {
             a.play_ex().name(&clip).done(); // only restart when the clip actually changes
         }
-        sync_attack_frame(&mut a, f, &self.tune.get());
+        sync_attack_frame(&mut a, f, &self.tune.get_cloned());
         a.set_flip_h(f.facing < 0.0); // frog faces right by default
         a.set_rotation(wall_tilt(f));
         a.set_scale(Vector2::splat(self.base_scale[idx] * impact_pop(f))); // squash-pop on a connect

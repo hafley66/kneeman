@@ -294,7 +294,7 @@ impl INode2D for KneeMan {
         // re-append what's already in the log.
         {
             let mut s = self.state.get();
-            let t = self.tune.get();
+            let t = self.tune.get_cloned();
             let mut slot = 0usize;
             for (id, st) in w.strokes.iter() {
                 while slot < sim::MAX_DRAWN && s.paths[slot].active() {
@@ -665,7 +665,7 @@ impl INode2D for KneeMan {
     /// converted to this node's local space (the node sits at the player position).
     fn draw(&mut self) {
         let s = self.state.get();
-        let t = self.tune.get();
+        let t = self.tune.get_cloned();
         let active = s.active as usize;
         let origin = self.base().get_position();
 

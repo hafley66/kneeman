@@ -679,7 +679,7 @@ fn draw_panel(
     want_status: &mut bool,
 ) {
     let s = state_cell.get();
-    let mut t = tune_cell.get();
+    let mut t = tune_cell.get_cloned();
 
     egui::Window::new("KneeMan  ·  our stuff")
         .default_size(egui::vec2(300.0, 440.0))

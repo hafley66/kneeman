@@ -9,7 +9,7 @@ edition = "2021"
 # so the deterministic core stays C-free unless a consumer actually persists.
 [dependencies]
 glam = { version = "0.30", features = ["serde"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] } # `rc`: (de)serialize Arc<[CharSpec]> (shared roster)
 bincode = "1.3" # canonical (deterministic, positional) encoder — world hashing AND storage
 blake3 = "1"    # 32-byte content hashes: WorldId, AssetId, EventId
 rusqlite = { version = "0.32", features = ["bundled"], optional = true } # SqliteStore, gated by `storage`

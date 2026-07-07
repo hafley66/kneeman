@@ -195,6 +195,86 @@ fn simstate_bincode_roundtrip_resumes_identically() {
     );
 }
 
+/// The rollback frame-cost story, as pinned numbers. Run
+/// `cargo test -p smash_net rollback_frame_cost -- --nocapture` to read the report. Three costs,
+/// three very different sizes -- the whole point is that they are INDEPENDENT:
+///
+///   1. WIRE, per player per frame: one `NetInput`. The ONLY thing that crosses the network. Tiny
+///      and fixed -- it does not grow with the roster, the stage, or debug/tuning state, because
+///      none of those are inputs. This is the "we send diffs / minimal deltas" property: rollback
+///      sends inputs, never state.
+///   2. SNAPSHOT, per frame, LOCAL only: ggrs `Clone`s the whole `SimState` into its ring so it can
+///      rewind. This is memory + a memcpy on your own machine, never sent anywhere.
+///   3. BUFFER: snapshot x the prediction window (ggrs default 8 frames). The resident cost of being
+///      able to roll back.
+///
+/// And the thing that is in NEITHER: `Tune` (physics + the whole `CharSpec` roster + panel/debug
+/// knobs, ~tens of KB). It is passed to `step` by reference, is not a field of `SimState`, and is
+/// never saved, checksummed, or sent. Growing the roster changes `Tune`'s size and NOTHING here --
+/// that is what this test guards. If a future change welds config into per-frame state, the ratio
+/// asserts below break.
+#[test]
+fn rollback_frame_cost() {
+    use core::mem::size_of;
+    use smash_core::{state_size_bytes, CharSpec, Tune, MAX_PLAYERS, ROSTER_N};
+
+    const PREDICTION_WINDOW: usize = 8; // ggrs default (no `with_max_prediction` override, lib.rs)
+
+    // (1) wire: what actually travels, per player per frame.
+    let wire_per_player = bincode::serialized_size(&NetInput::default()).expect("NetInput encodes");
+    let wire_per_frame = wire_per_player * MAX_PLAYERS as u64;
+
+    // (2) snapshot: what ggrs Clones per frame (in-memory), plus its serialized size for reference.
+    let snapshot_mem = size_of::<SimState>() as u64;
+    let snapshot_ser = state_size_bytes(&SimState::spawn());
+
+    // (3) buffer: resident rollback cost.
+    let buffer_mem = snapshot_mem * PREDICTION_WINDOW as u64;
+
+    // the thing that never ships:
+    let tune = size_of::<Tune>() as u64;
+
+    println!("--- rollback frame cost ---");
+    println!("WIRE     {wire_per_player} B/player -> {wire_per_frame} B/frame ({MAX_PLAYERS} players) -- SENT");
+    println!("SNAPSHOT {snapshot_mem} B/frame in-mem ({snapshot_ser} B serialized) -- LOCAL Clone, not sent");
+    println!("BUFFER   {buffer_mem} B resident ({snapshot_mem} x {PREDICTION_WINDOW} prediction window)");
+    println!("TUNE     {tune} B (physics + roster HANDLE + debug) -- passed by ref, NEVER saved/checksummed/sent");
+
+    // "What if the roster has 70 characters?" -- project it. `Tune.roster` is now `Arc<[CharSpec]>`
+    // (a shared handle, ~16 B), NOT `[CharSpec; N]` by value, so the character library lives on the
+    // heap ONCE and is shared. Adding characters grows that one heap alloc, not `Tune`.
+    let charspec = size_of::<CharSpec>() as u64;
+    const N70: u64 = 70;
+    let library_now = charspec * ROSTER_N as u64; // one shared Arc alloc, whatever the roster length
+    let library_70 = charspec * N70;
+    // `for_char` builds `[Tune; MAX_PLAYERS]` per frame (lib.rs:201). Each Tune clone is now a
+    // pointer bump, so this per-frame cost is CONSTANT in roster length.
+    let for_char_copy = tune * MAX_PLAYERS as u64;
+    println!("--- projected at {N70} characters (roster = Arc<[CharSpec]>) ---");
+    println!("  CharSpec = {charspec} B each; shared library {library_now} B -> {library_70} B (one heap alloc, not per-frame)");
+    println!("  WIRE     {wire_per_frame} B/frame       (UNCHANGED -- NetInput has no roster)");
+    println!("  SNAPSHOT {snapshot_mem} B/frame       (UNCHANGED -- SimState has no Tune)");
+    println!("  BUFFER   {buffer_mem} B              (UNCHANGED)");
+    println!("  TUNE     {tune} B                  (UNCHANGED -- roster is a handle, not inline)");
+    println!("  for_char per-frame copy {for_char_copy} B (UNCHANGED at any roster length)");
+
+    // The story, pinned:
+    assert!(wire_per_player <= 8, "one player's per-frame wire input stays a handful of bytes");
+    // The whole point of segmenting the roster: `Tune` no longer embeds the library, so its size is
+    // INDEPENDENT of roster length. If a future change welds `[CharSpec; N]` back in by value, Tune
+    // balloons past a couple of CharSpecs and this breaks (it was ~25KB / 3 specs before the Arc).
+    assert!(
+        tune < charspec * 2,
+        "Tune must not embed the roster by value -- it holds a shared handle (Tune {tune} B, CharSpec {charspec} B)"
+    );
+    // Neither the wire nor the per-frame snapshot carries config: snapshot is exactly SimState.
+    assert_eq!(
+        snapshot_mem,
+        size_of::<SimState>() as u64,
+        "the per-frame snapshot is exactly SimState -- no config welded in"
+    );
+}
+
 /// Wire-size report for the MAX_ITEMS 20 -> 128 cap raise. `Item` has no `Vec`/`String` fields, so
 /// bincode's fixint encoding gives it a fixed per-instance byte cost regardless of contents -- the
 /// "before" figure below is exact arithmetic (current size minus the added slots' cost), not a

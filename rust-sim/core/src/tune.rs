@@ -365,15 +365,23 @@ impl Default for MatchTune {
     }
 }
 
-/// Roster length: the built-in character rows a match config carries (Knee Man, Falcon, Lucas
-/// today -- plans/swordsman-lucas.md row 7 bumped this 2 -> 3). `char_id` indexes it, clamped.
-/// Kept small so the roster stays cheap in the handshake payload; grows when tier-1 file loading
-/// lands (plans/mod-api.md).
+/// Roster length: the number of DISTINCT physics kits (Knee Man, Falcon, Lucas today). This is not
+/// the shell roster length -- `Tune` embeds `[CharSpec; ROSTER_N]` and is copied by value per fighter
+/// every `step`, so padding it with duplicate kits per art slot is expensive (it once overflowed the
+/// test stack). Instead a `char_id` (a SHELL art slot) is mapped onto one of these rows by
+/// `art_slot_row` before indexing -- see `chars::ART_SLOT_ROW`. Grows only when a genuinely new kit
+/// lands (plans/mod-api.md tier-1 file loading), never per art slot.
 pub const ROSTER_N: usize = 3;
 
 /// The per-character mod rows a `Tune` carries. Both peers verify identical rosters over the
 /// handshake hash (plans/mod-api.md): a mod that changes a `CharSpec` changes this.
-pub type Roster = [CharSpec; ROSTER_N];
+/// The character library, a SHARED handle. `Tune` used to embed `[CharSpec; ROSTER_N]` by value, so
+/// every per-fighter `for_char` copy (every frame, `lib.rs`) dragged the whole roster -- ~1.65 MB/frame
+/// projected at 70 characters, which overflows the stack. `Arc<[CharSpec]>` makes a `Tune` clone a
+/// pointer bump instead, so the library can be any length at flat per-frame cost. Cloning a `Tune`
+/// shares the same rows (rollback/`for_char` never mutate them); the tuning panel / tests that DO edit
+/// a row use `Arc::make_mut` to copy-on-write. `ROSTER_N` is now just the built-in count.
+pub type Roster = std::sync::Arc<[CharSpec]>;
 
 /// Live "feel" config in PIXEL SPACE: the flat view a single fighter resolves to (every number the
 /// FSM / physics / combat reads), the `roster` of character rows it can resolve, and the match
@@ -381,7 +389,8 @@ pub type Roster = [CharSpec; ROSTER_N];
 /// follow that fighter's `CharSpec` row while the match knobs stay shared. This is the ggrs `Config`
 /// + handshake payload + egui-panel edit target; the flat char fields are roster row 0's resolved
 /// view and stay panel-editable.
-#[derive(Copy, Clone, Serialize, Deserialize)]
+// NOT Copy: `roster: Arc<[CharSpec]>` is a shared handle (see `Roster`). `Clone` is a pointer bump.
+#[derive(Clone, Serialize, Deserialize)]
 // sprefa:paths -- elects this struct for `.dl/gen-tune-paths.dl` (generates core/src/tune_paths.rs)
 pub struct Tune {
     pub gravity: f32,
@@ -714,7 +723,7 @@ impl Tune {
             ledge_reach_x: m.ledge_reach_x,
             ledge_lip_bite: m.ledge_lip_bite,
             ledge_min_len: m.ledge_min_len,
-            roster: [*spec; ROSTER_N],
+            roster: std::sync::Arc::from([*spec; ROSTER_N]),
         }
     }
 
@@ -781,27 +790,27 @@ impl Tune {
         }
     }
 
-    /// The per-fighter view: physics + moveset from character `char_id`'s roster row, the match
-    /// knobs shared. Row 0 is the flat view itself (so the panel keeps live-editing that character);
-    /// any other row re-resolves its `CharSpec` against this config's live match knobs. `char_id` is
-    /// clamped to the roster, so an out-of-range menu pick resolves the last row (never panics).
-    /// With every row on the same spec this returns a byte-identical view for every fighter.
+    /// The per-fighter view: physics + moveset for shell art slot `char_id`, the match knobs shared.
+    /// `char_id` is a shell art slot, mapped onto a distinct-kit row by `chars::art_slot_row` (see
+    /// `chars::ART_SLOT_ROW`); an out-of-range slot maps to row 0 (never panics). Row 0 is the flat
+    /// view itself (so the panel keeps live-editing that character); any other row re-resolves its
+    /// `CharSpec` against this config's live match knobs.
     pub fn for_char(&self, char_id: u8) -> Tune {
-        let idx = (char_id as usize).min(ROSTER_N - 1);
+        let idx = crate::chars::art_slot_row(char_id);
         if idx == 0 {
-            return *self;
+            return self.clone();
         }
         let mut t = Tune::resolve(&self.roster[idx], &self.match_tune());
-        t.roster = self.roster;
+        t.roster = self.roster.clone(); // Arc bump, not a roster copy
         t
     }
 
     /// A single character's weight (the KB formula's `w`) straight off its roster row, no full
     /// re-resolve. Row 0 reads the flat field (the panel-editable view); other rows read the
     /// `CharSpec` directly. Lets the strike ritual charge the victim's own weight from whatever
-    /// config it was handed. `char_id` clamps to the roster.
+    /// config it was handed. `char_id` (a shell art slot) maps onto a row via `chars::art_slot_row`.
     pub fn weight_of(&self, char_id: u8) -> f32 {
-        let idx = (char_id as usize).min(ROSTER_N - 1);
+        let idx = crate::chars::art_slot_row(char_id);
         if idx == 0 {
             self.weight
         } else {
@@ -825,7 +834,7 @@ impl Default for Tune {
     fn default() -> Self {
         let roster = crate::chars::roster();
         let mut t = Self::resolve(&roster[0], &MatchTune::default());
-        t.roster = roster;
+        t.roster = std::sync::Arc::from(roster);
         t
     }
 }
