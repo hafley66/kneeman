@@ -143,6 +143,7 @@ pub(crate) fn clip_for(f: &Fighter) -> &'static str {
         Knockdown => "crouch",      // floored: low pose
         Getup => "crouch",          // rising
         TechInPlace => "tech",      // braced recovery
+        TechWall => "tech",         // wall tech: braced/stuck against the wall (intangible)
         TechRoll => "roll_forward", // rolling across the ground
 
         SpecialN => "nspecial",

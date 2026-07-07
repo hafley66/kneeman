@@ -60,6 +60,10 @@ pub enum CharState {
     GetupAttack, // rising swing off the floor: front then back hit (intangible startup)
     Rebound,     // clank recoil: the cancelled move staggers back, unactionable briefly
     ShieldBreak, // shield shattered: long dizzy, fully punishable; hp restores when it ends
+    // APPENDED (bincode positional -- keep last): wall tech. A tumbling body that techs a WALL is
+    // NOT on a floor, so it gets its own AIRBORNE intangible state instead of borrowing the grounded
+    // `TechInPlace` (which snapped the fighter to the floor -- the wall-tech teleport, debt #4).
+    TechWall,
 }
 
 /// The "next action" a fighter's state machine emits each frame: a pure descriptor of an effect it
@@ -123,6 +127,7 @@ pub(crate) fn airborne(st: CharState) -> bool {
             | CharState::Uair
             | CharState::Dair
             | CharState::Helpless
+            | CharState::TechWall // wall tech: stuck to the wall in the air, not on a floor
     )
 }
 

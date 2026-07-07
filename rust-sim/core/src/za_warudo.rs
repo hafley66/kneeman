@@ -10,9 +10,10 @@ use crate::body::{
 use crate::geo;
 use crate::{
     aerial_for, air_drift, airborne, attack_for, do_airdodge, dodge_aim, ink_floor_y_near,
-    is_special, ledge_drop_opt_out, move_toward, nearest_pickup, out_of_zone, respawn, run_special,
-    sign, try_ledge_snap, try_special, Act, Action, Badge, CharState, Fighter, InkPath, InputFrame,
-    Item, Lane, ThrowDir, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H,
+    is_special, item_throw_dir, ledge_drop_opt_out, move_toward, nearest_pickup, out_of_zone,
+    respawn, run_special, sign, throw_dir_from, try_ledge_snap, try_special, Act, Action, Badge,
+    CharState, Fighter, InkPath, InputFrame,
+    Item, Lane, Tune, Vector2, ZoneRect, DASH_THRESH, DT, DUMMY_FRICTION, ECB_HALF_H,
     ECB_HALF_W, GROUND_Y, KNOCKDOWN_LOCK, MAX_DRAWN, MAX_ITEMS,
     MAX_PLAYERS, PLATFORMS, STOP_EPS, WALK_THRESH, WALL_TILT_FRAMES,
 };
@@ -405,6 +406,7 @@ pub(crate) fn reduce_next_state(
     n.intangible = match n.state {
         CharState::SpotDodge | CharState::Roll | CharState::AirDodge => true,
         CharState::TechInPlace | CharState::TechRoll => true, // teching is fully intangible
+        CharState::TechWall => true,                          // wall tech: intangible while stuck
         CharState::LedgeRoll => true,                         // ledge roll = a tech roll's safety
         CharState::Getup => n.frame < t.tech_intang,          // getup i-frames taper off
         CharState::LedgeHold => n.frame < t.ledge_intang,
@@ -495,7 +497,7 @@ fn hitstun_slide(
                 n.vel = Vector2::ZERO;
                 n.intangible = true;
                 n.frame = 0;
-                n.state = CharState::TechInPlace;
+                n.state = CharState::TechWall; // airborne wall tech, NOT the grounded floor-tech
                 *f = n;
                 return;
             }
@@ -1116,6 +1118,14 @@ fn transition(
                 n.state = CharState::Stand;
             }
         }
+        CharState::TechWall => {
+            // wall tech: stuck to the wall, intangible, frozen in place (vel zeroed at entry, no
+            // gravity applied here). The wall sweep re-arms the walljump window each frame, so a jump
+            // press escapes; otherwise fall once the tech i-frames expire.
+            if n.frame >= t.tech_intang {
+                n.state = CharState::Air;
+            }
+        }
         CharState::TechRoll => {
             // roll across the ground (intangible), then settle to neutral.
             if n.frame >= t.techroll_frames {
@@ -1500,36 +1510,6 @@ fn footstool_target(n: &Fighter, foes: &[Option<(Vector2, f32)>; MAX_PLAYERS]) -
 /// Throw direction from the stick at the grab press: up / down / forward / back. `None` = a neutral
 /// grab, which stays the soft toss (Act::Drop). aim_y is +down (matches the throw/DI convention).
 /// Map a raw 2D flick to a throw direction by its dominant axis (screen y is down).
-fn throw_dir_from(v: Vector2, facing: f32) -> ThrowDir {
-    if v.y.abs() > v.x.abs() {
-        if v.y < 0.0 {
-            ThrowDir::Up
-        } else {
-            ThrowDir::Down
-        }
-    } else if sign(v.x) == facing {
-        ThrowDir::Forward
-    } else {
-        ThrowDir::Back
-    }
-}
-
-fn item_throw_dir(i: &InputFrame, facing: f32) -> Option<ThrowDir> {
-    if i.aim_y <= -0.4 {
-        Some(ThrowDir::Up)
-    } else if i.aim_y >= 0.4 {
-        Some(ThrowDir::Down)
-    } else if i.dir.abs() >= 0.4 {
-        if sign(i.dir) == facing {
-            Some(ThrowDir::Forward)
-        } else {
-            Some(ThrowDir::Back)
-        }
-    } else {
-        None // neutral: gentle toss
-    }
-}
-
 /// Jump / shield are available from every actionable ground state; factor them out.
 /// Jump comes from the buffer so a slightly-early press still fires.
 fn try_ground_action(n: &mut Fighter, i: &InputFrame, atk: bool, grab: bool, t: &Tune) -> bool {

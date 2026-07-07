@@ -2,8 +2,8 @@
 //! and the throw release. Cross-fighter, so `resolve_grab` owns the held pair. Re-exported through `moves`.
 
 use crate::{
-    hurtbox, sign, strike, Aim, CharState, Fighter, InputFrame, SpecialKind, Swing, Tune, Vector2,
-    ECB_HALF_H, HITLAG_PER_DMG,
+    hurtbox, sign, strike, Aim, CharState, Fighter, InputFrame, SpecialKind, Swing, ThrowDir, Tune,
+    Vector2, ECB_HALF_H, HITLAG_PER_DMG,
 };
 use serde::{Deserialize, Serialize};
 
@@ -311,4 +311,37 @@ pub(crate) fn resolve_grab(
         }
     }
     None
+}
+
+/// Directional throw pick from a stick vector (grab release): the vertical axis dominates when it's
+/// bigger, else forward/back by facing. Throw-domain helper (moved out of za_warudo for its budget).
+pub(crate) fn throw_dir_from(v: Vector2, facing: f32) -> ThrowDir {
+    if v.y.abs() > v.x.abs() {
+        if v.y < 0.0 {
+            ThrowDir::Up
+        } else {
+            ThrowDir::Down
+        }
+    } else if sign(v.x) == facing {
+        ThrowDir::Forward
+    } else {
+        ThrowDir::Back
+    }
+}
+
+/// Item-throw direction from raw input (held-item toss): deadzoned so a neutral stick is a gentle toss.
+pub(crate) fn item_throw_dir(i: &InputFrame, facing: f32) -> Option<ThrowDir> {
+    if i.aim_y <= -0.4 {
+        Some(ThrowDir::Up)
+    } else if i.aim_y >= 0.4 {
+        Some(ThrowDir::Down)
+    } else if i.dir.abs() >= 0.4 {
+        if sign(i.dir) == facing {
+            Some(ThrowDir::Forward)
+        } else {
+            Some(ThrowDir::Back)
+        }
+    } else {
+        None // neutral: gentle toss
+    }
 }

@@ -296,6 +296,7 @@ impl Fighter {
             CharState::Knockdown => "KNOCKDOWN",
             CharState::Getup => "GETUP",
             CharState::TechInPlace => "TECH",
+            CharState::TechWall => "TECH_WALL",
             CharState::TechRoll => "TECH_ROLL",
             CharState::SpecialN => "SPECIAL_N",
             CharState::SpecialS => "SPECIAL_S",
