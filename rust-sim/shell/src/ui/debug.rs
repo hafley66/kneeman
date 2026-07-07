@@ -212,9 +212,11 @@ impl INode for DebugUi {
             );
             // `get_size` is PHYSICAL px, so `stretch` silently includes the display's hiDPI
             // scale; hand it back so a point lands at one LOGICAL px (see scale.rs's doc --
-            // the retina "menu so tiny" bug). `screen_get_scale` is devicePixelRatio on web,
-            // the backing scale on macOS, 1.0 where unsupported.
-            let dpr = godot::classes::DisplayServer::singleton().screen_get_scale();
+            // the retina "menu so tiny" bug). On web `screen_get_scale` returns 1.0 (gdext never
+            // wires in the browser dpr), so read `window.devicePixelRatio` directly there or the
+            // whole UI ships at half size; native uses the engine backing scale. See
+            // `net::device_pixel_ratio`.
+            let dpr = crate::net::device_pixel_ratio();
             ctx.set_pixels_per_point(crate::ui::scale::counter_scale_ppp(stretch, dpr));
         }
         // grab the shared BehaviorSubjects (cheap clones of the same cells)

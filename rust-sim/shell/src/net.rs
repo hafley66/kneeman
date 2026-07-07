@@ -118,6 +118,27 @@ pub(crate) fn page_origin() -> Option<String> {
     }
 }
 
+/// The display's devicePixelRatio (logical->physical px). On web, gdext's
+/// `DisplayServer::screen_get_scale()` returns 1.0 -- it never wires the browser's
+/// `devicePixelRatio` in -- yet under `html/canvas_resize_policy=2` `Window::get_size()` IS physical
+/// px (dpr-inflated). So `ui::scale::counter_scale_ppp` divides by a dpr-inflated stretch with dpr=1
+/// and lands every point at 1/dpr logical size: the post-deploy "tiny UI" on a retina browser, the
+/// same half-size mechanism `ui/scale.rs` already documents for native retina. Read
+/// `window.devicePixelRatio` straight from JS instead; native falls back to the engine backing scale
+/// (`screen_get_scale`), which is correct off the web.
+pub(crate) fn device_pixel_ratio() -> f32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let dpr = js_eval("window.devicePixelRatio")
+            .try_to::<f64>()
+            .unwrap_or(0.0) as f32;
+        if dpr > 0.0 {
+            return dpr;
+        }
+    }
+    godot::classes::DisplayServer::singleton().screen_get_scale()
+}
+
 /// Run the push subscribe flow (fires the browser permission prompt on first use).
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn push_enable() {
