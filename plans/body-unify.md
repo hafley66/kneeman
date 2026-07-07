@@ -20,12 +20,49 @@ explicit override, never a fork inside the core.
 89d6879, and the earlier hull commits) advanced steps 2/5/6: the hull is a SOLID + bounce
 container (restitution > 0 hulls rebound off the invincible stage, not hardcoded LOCK),
 `SideGate::Solid` both-ways, and the ship is unparked / flying zero-g. Step 4 (surf.vel rider
-inherit) is partly done via the row-4 rider re-pin (`step::repin_ink_riders`). PENDING
+inherit) landed via 42072a87 + the row-4 rider re-pin (`step::repin_ink_riders`) -- see the
+2026-07-07 audit below, it is DONE, not partial. PENDING
 frontier: step 3 (free items join the solve) and step 7 (fracture pass — per-joint impulse vs
 `break_impulse`, destructible tetrominoes + hull-ramming integrity; the first new SimState
 field of the arc). Note: the "solver proposes, mechanic disposes" override IS the same shape
 as the rx refactor's FighterSlice (generic pipeline + bespoke override) and move-language.md's
 RPS `interact()` table (the combat-contact override seam).
+
+## Step 4 audit (2026-07-07, directed by a "collapse the moving-surface seam" task)
+
+Dispatched to close what looked like a live redundancy: `Surf.vel` (the landing-frame rider
+inherit) documented as dead (every emitter hardcoding ZERO) alongside `path_surface_vel` +
+`cling_wall_vel` (the continuous ride/cling carry) as the only live path. That description was
+stale by the time this landed -- `git blame` on `body/mod.rs`'s `Randall for InkPath` shows
+42072a87 (2026-07-04) already wired `let vel = path_surface_vel(self) * FPS;` onto every Ink
+Floor row, and `n.vel += hit.vel`/`h.vel` (za_warudo.rs, 3 landing sites) already reads it. Two
+tests already pin the landing-frame gap and were GREEN on this task's base, not red:
+`landing_on_a_traveling_stroke_inherits_its_velocity` (surf_vel_tests.rs, a live mass>0 stroke)
+and `landing_on_the_mover_inherits_its_velocity` (mover_tests.rs, the kinematic triangle-wave
+fixture). No new test was needed -- writing one to fail first would have meant reverting
+already-shipped, already-tested behavior just to re-discover it.
+
+What genuinely remained: the `Surf.vel` field doc comment (body/mod.rs) still claimed "every
+emitter writes ZERO ... dormant", which was simply wrong and is exactly the confusion that
+made this look like an open redundancy. Fixed in place: the doc now says Ink Floor rows carry
+`path_surface_vel(self) * FPS` and explains why the two READ sites (soup emission for landing,
+direct `paths[slot]` index for the frame-to-frame ride/cling/repin carry) are not competing
+sources -- both trace to the same `InkPath.vel`, `path_surface_vel` is the one accessor either
+side calls, and routing the continuous-carry sites through a Soup lookup instead of their
+existing O(1) slot index would trade that for a re-scan with no behavior change and nothing
+actually deduplicated (there was never a second independent number, only a second CALL SITE of
+the same pure function). `path_surface_vel` has 3 non-emitter call sites today (za_warudo.rs's
+ride carry, `cling_wall_vel`'s wall-cling wrapper, `step::repin_ink_riders`'s stale-carry
+correction) plus the emitter itself; each needs the value at a different point in `step()`'s
+phase pipeline (Fsm-phase carry vs. the post-Ink-phase repin correction), so collapsing to a
+single caller would need to smuggle the Soup itself across phases for no gain.
+
+Verified clean before touching anything (baseline-first, per the skill's own trap list):
+`cargo test -p smash_core -p smash_net` -- 302 + 58 passed, 0 failed, including both
+`smash_net::synctest_runs_deterministic` and `synctest_runs_deterministic_for_4_players`
+green (this base does NOT reproduce the skill's noted wall-tech continuity baseline failure --
+it has evidently since been fixed upstream of this worktree). `dl --check` exit 0. This
+commit's only functional surface is the doc-comment fix above plus this changelog entry.
 
 ## The bespoke inventory (what exists, each its own dialect)
 

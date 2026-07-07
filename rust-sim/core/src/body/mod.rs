@@ -66,7 +66,14 @@ pub struct Surf {
     /// walls block regardless (a steep run of a soft stroke still walls you).
     pub solid: bool,
     /// Surface velocity (px/s): a rider standing on it inherits this at landing (the
-    /// Randall hook). Every emitter writes ZERO today — dormant until a moving
+    /// Randall hook, `sweep_floors`' `FloorHit.vel` -> `n.vel += hit.vel` at every landing
+    /// site in za_warudo.rs). NOT an independent number from the continuous-carry seam below
+    /// (`path_surface_vel`) -- an Ink Floor row is emitted as `path_surface_vel(self) * FPS`
+    /// (this file's `Randall for InkPath`), so the landing-frame inherit and the frame-to-frame
+    /// ride/cling carry both trace to the SAME `InkPath.vel`, just read through two call sites
+    /// (soup emission vs. direct `paths[slot]` index) because the ride/cling/repin sites already
+    /// know their exact ink slot and a Soup re-scan to fetch the identical number would only add
+    /// cost, not remove a redundancy. Platform/stage rows stay ZERO -- dormant until a moving
     /// platform exists.
     pub vel: Vector2,
     pub kind: SurfKind,
