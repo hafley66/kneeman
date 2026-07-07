@@ -382,7 +382,7 @@ slice! {
 fn repin_ink_riders(n: &mut SimState, snap: &[InkPath; MAX_DRAWN]) {
     for p in 0..(n.active as usize) {
         let f = n.fighters[p]; // Fighter is Copy: reads below never alias the write at the end
-        let grounded = f.ground_ink >= 0;
+        let grounded = f.on_ink();
         let slot = if grounded {
             f.ground_ink as usize
         } else if airborne(f.state) && f.wall_touch > 0 && f.wall_ink >= 0 {

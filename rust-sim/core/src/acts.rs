@@ -143,7 +143,7 @@ fn footstool(n: &mut SimState, idx: usize, victim: usize, t: &Tune) {
     }
     fa.vel.y = t.footstool_v;
     fa.fast_falling = false;
-    if fv.ground_plat < 0 && fv.ground_ink < 0 {
+    if !fv.grounded() && !fv.on_ink() {
         fv.vel.y = fv.vel.y.max(t.footstool_spike); // shoved down, never popped up
         fv.hitstun = fv.hitstun.max(t.footstool_stun);
         fv.tumble = false; // a footstool never knocks down on landing

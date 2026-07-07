@@ -2,6 +2,7 @@
 //! accessors, the input-buffer lane helpers), plus the post-KO `respawn`. Split out of
 //! `lib.rs` (R5); struct field order is PRESERVED EXACTLY (positional bincode).
 
+use crate::body::SurfOwner;
 use crate::state::{Action, CharState, Lane, Slot, N_LANE};
 use crate::{Badge, Tune, Vector2, MAX_HB, MAX_PLAYERS, N_BADGE_BITS, SHIELD_MAX};
 use serde::{Deserialize, Serialize};
@@ -245,6 +246,40 @@ impl Fighter {
                     *c -= 1;
                 }
             }
+        }
+    }
+
+    /// True if standing on ANY surface (a stage platform OR drawn ink) -- the single grounded
+    /// read every FSM/physics site should route through instead of testing `ground_plat` (or
+    /// `ground_plat < 0` for airborne) directly. `ground_plat == 0` doubles as the ink-landing
+    /// sentinel (`set_ground`'s Ink arm, body/mod.rs), which this collapses along with the plain
+    /// "on PLATFORMS[0]" case -- both mean "on a floor". Stage-is-ink keystone slice A: names the
+    /// concept so a later slice can delete `ground_plat` behind this one signature.
+    #[inline]
+    pub fn grounded(&self) -> bool {
+        self.ground_plat >= 0
+    }
+
+    /// True if the surface under `grounded()` is specifically drawn ink (a `SimState.paths`
+    /// slot), not stage `PLATFORMS`. Independent of `grounded()`'s own ambiguity -- this is the
+    /// disambiguator `set_ground`'s two writable fields exist to carry.
+    #[inline]
+    pub fn on_ink(&self) -> bool {
+        self.ground_ink >= 0
+    }
+
+    /// Lossless reconstruction of `set_ground`'s owner from the two raw fields: `None` while
+    /// airborne, `Ink` when riding a drawn stroke, `Platform` otherwise (covers the `ground_plat
+    /// == 0` ink-landing sentinel by checking `ground_ink` FIRST). Read-only mirror of
+    /// `set_ground` (body/mod.rs) -- keep the two in sync if that write seam ever changes shape.
+    #[inline]
+    pub fn ground_owner(&self) -> Option<SurfOwner> {
+        if self.ground_plat < 0 {
+            None
+        } else if self.ground_ink >= 0 {
+            Some(SurfOwner::Ink(self.ground_ink as u8))
+        } else {
+            Some(SurfOwner::Platform(self.ground_plat as u8))
         }
     }
 

@@ -1241,7 +1241,7 @@ fn integrate_collide(
                              // for the continuity invariant below: "grounded" means a ground-pinning branch actually runs
                              // this call -- `ground_plat`/`ground_ink` alone can be stale (e.g. a fresh jump leaves them
                              // set until the next landing), so airborne/ledge states must win over the raw fields.
-    let grounded_before = !airborne(n.state) && !is_ledge(n.state) && n.ground_plat >= 0;
+    let grounded_before = !airborne(n.state) && !is_ledge(n.state) && n.grounded();
     if airborne(n.state) {
         n.pos += n.vel * DT;
 
@@ -1279,7 +1279,7 @@ fn integrate_collide(
     } else if is_special(n.state) {
         // specials integrate by where they launched: aerial (ground_plat < 0) falls + lands on a
         // platform top -> Landing; grounded stays pinned (the planted punch). Main floor + soft tops.
-        if n.ground_plat < 0 {
+        if !n.grounded() {
             n.pos += n.vel * DT;
             // an aerial special lands on platforms and drawn ink alike: same sweep as the
             // airborne branch (no wavedash exception here — down always reads as drop intent).
@@ -1294,7 +1294,7 @@ fn integrate_collide(
                     n.state = crate::land_transition(t, n.state); // Landing, or Continue (land_cancel)
                 }
             }
-        } else if n.ground_ink >= 0 {
+        } else if n.on_ink() {
             // special launched while standing on ink: ground_plat reads 0 there (the "grounded"
             // convention from the ink landing), so pin to the INK surface, not PLATFORMS[0]. Same
             // discontinuity hazard as the WALK arm below: `ink_floor_y_at` always hands back the
@@ -1322,7 +1322,7 @@ fn integrate_collide(
         // hanging / climbing: an ink lip re-pins to its (possibly moving) stroke each frame; a
         // stage lip stays fixed (set on grab, and at climb end).
         crate::physics::ledge_ride(n, paths, t);
-    } else if n.ground_ink >= 0 {
+    } else if n.on_ink() {
         // grounded on drawn ink: pin feet to the surface under us, walk off the ends, drop through
         // soft ink with held down (mirrors the soft-platform branch below). If the ink decayed out
         // from under us (no spanning segment), fall.
@@ -1458,7 +1458,7 @@ fn integrate_collide(
     }
 
     // teleport-class guarantee (see body::assert_grounded_continuity / on_real_floor docs).
-    let grounded_after = !airborne(n.state) && !is_ledge(n.state) && n.ground_plat >= 0;
+    let grounded_after = !airborne(n.state) && !is_ledge(n.state) && n.grounded();
     assert_grounded_continuity(
         grounded_before,
         grounded_after,

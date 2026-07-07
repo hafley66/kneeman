@@ -311,7 +311,7 @@ pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune
             SpecialKind::DiveGrab => {}
         }
     }
-    if n.ground_plat < 0 {
+    if !n.grounded() {
         if m.no_gravity {
             // floaty move (e.g. a PSI recovery): hold the burst, only bleed horizontal slowly. No
             // gravity, so it hangs instead of arcing — the opt-in air-stall, never the default.
@@ -348,9 +348,9 @@ pub(crate) fn run_special(n: &mut Fighter, slot: usize, i: &InputFrame, t: &Tune
         n.vel.x = move_toward(n.vel.x, 0.0, t.ground_friction * DT);
     }
     if n.frame >= m.hit.total() - 1 {
-        n.state = if m.kind == SpecialKind::Rise && n.ground_plat < 0 {
+        n.state = if m.kind == SpecialKind::Rise && !n.grounded() {
             CharState::Helpless
-        } else if n.ground_plat < 0 {
+        } else if !n.grounded() {
             CharState::Air
         } else {
             CharState::Stand
